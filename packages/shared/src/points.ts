@@ -136,7 +136,7 @@ export const tally = (answers: (number | null)[], keys: number[]): ExamTally => 
  * Mixed-exam grade weights always sum to 100. Changing one weight rebalances the others
  * proportionally to their current share.
  */
-export function rebalanceWeights<K extends string>(w: Record<K, number>, key: K, value: number): Record<K, number> {
+export function rebalanceWeights<K extends string>(w: Record<K, number>, key: NoInfer<K>, value: number): Record<K, number> {
   const v = Math.max(0, Math.min(100, value));
   const others = (Object.keys(w) as K[]).filter((k) => k !== key);
   const rest = others.reduce((a, k) => a + w[k], 0);
