@@ -1,0 +1,655 @@
+// «بانک سؤال»: questions (+ phone preview, add, Excel/PDF import), structure, time/points/weights.
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  COMBO_GRADE,
+  DIFFICULTIES,
+  GRADES,
+  OPTION_LABELS,
+  QUESTION_SOURCES,
+  STATEMENT_LABELS,
+  UNKNOWN_DIFFICULTY,
+  en,
+  fa,
+  fmtDate,
+  j2g,
+  mmss,
+  optionColumns,
+  parseOption,
+  rebalanceWeights,
+  sourceChip,
+  stemParts,
+  type AdminQuestionDTO,
+  type ImportRowError,
+  type OptionValue,
+} from '@mp/shared';
+import { useAdmin } from '../app';
+import { ApiError, fileUrl, get, post, put, upload } from '../api';
+import { DateFilter, Dialog, Empty, FilterRow, Icon, Labeled, MultiFilter, Seg, btnGhost, btnPrimary, card, input, linkBtn, type DateVal } from '../ui';
+import { PdfModal } from './pdf';
+
+const YEARS = Array.from({ length: 22 }, (_, i) => String(1405 - i));
+const wrap: React.CSSProperties = { maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 20, animation: 'adIn .25s ease' };
+const sel: React.CSSProperties = { ...input, appearance: 'auto' };
+
+export interface StructNode { grade: string; lesson: string; questions: number; chapters: { id: number; name: string; questions: number; topics: { id: number; name: string; questions: number }[] }[] }
+
+/** Phone preview of a question as the student app renders it. */
+export function QPreview({ q, mark }: { q: { grade: string; lesson: string; text: string; statements: string[]; options: OptionValue[]; cols?: number | null; figureUrl?: string | null; answer?: number | null }; mark?: boolean }) {
+  const cols = optionColumns(q.options, q.cols);
+  return (
+    <div style={{ flex: 'none', width: 300, borderRadius: 30, background: 'linear-gradient(160deg,#FDEFF5,#F3ECFA 60%,#EAF6F3)', padding: '16px 14px', boxShadow: 'inset 0 0 0 1px rgba(42,31,45,.06)' }}>
+      <div style={{ fontSize: 11, color: '#857685', textAlign: 'center', marginBottom: 10 }}>پیش‌نمایش در اپ</div>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+        <span style={{ fontSize: 11.5, fontWeight: 700, color: '#4E4250', background: 'rgba(255,255,255,.8)', padding: '4px 10px', borderRadius: 9 }}>{sourceChip(q.lesson, q.grade)}</span>
+      </div>
+      <div style={{ fontSize: 14, fontWeight: 700, lineHeight: 1.95, marginTop: 10, textWrap: 'pretty' } as React.CSSProperties}>
+        {stemParts(q.text).map((p, i) => (
+          <span key={i} style={p.em ? { textDecoration: 'underline', textUnderlineOffset: 5, fontWeight: 800 } : p.ltr ? { direction: 'ltr', unicodeBidi: 'isolate', whiteSpace: 'nowrap', display: 'inline-block' } : undefined}>{p.t}</span>
+        ))}
+      </div>
+      {q.statements.length ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6, padding: '9px 11px', borderRadius: 13, background: 'rgba(255,255,255,.65)' }}>
+          {q.statements.map((t, i) => (
+            <div key={i} style={{ display: 'flex', gap: 6, fontSize: 12, lineHeight: 1.8 }}>
+              <b style={{ color: '#7B52B0' }}>{STATEMENT_LABELS[i]})</b>
+              <span>{t}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {q.figureUrl ? (
+        <div style={{ marginTop: 8, borderRadius: 14, background: '#fff', padding: 8, display: 'flex', justifyContent: 'center' }}>
+          <div role="img" aria-label="شکل سؤال" style={{ width: '100%', height: 120, background: `center / contain no-repeat url(${q.figureUrl})` }} />
+        </div>
+      ) : null}
+      <div style={{ display: 'grid', gridTemplateColumns: cols === 1 ? 'minmax(0,1fr)' : `repeat(${cols},minmax(0,1fr))`, gap: 6, marginTop: 10 }}>
+        {q.options.map((o, j) => {
+          const k = mark && j === q.answer;
+          const p = parseOption(o);
+          return (
+            <div key={j} style={{ display: 'flex', alignItems: 'center', gap: 7, minHeight: 38, padding: '6px 8px', borderRadius: 13, background: k ? 'rgba(187,231,225,.6)' : 'rgba(255,255,255,.75)', boxShadow: '0 2px 8px rgba(110,60,100,.05)' }}>
+              <span style={{ flex: 'none', width: 22, height: 22, borderRadius: '50%', background: k ? '#2E8478' : 'rgba(42,31,45,.06)', color: k ? '#fff' : '#6E5F6F', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700 }}>{OPTION_LABELS[j]}</span>
+              {p.frac ? (
+                <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', lineHeight: 1.2, fontSize: 12.5, fontWeight: 600 }}>
+                  <span>{p.num}</span>
+                  <span style={{ alignSelf: 'stretch', height: 1.2, background: '#2A1F2D' }} />
+                  <span>{p.den}</span>
+                </span>
+              ) : (
+                <span style={{ fontSize: 12, lineHeight: 1.6, color: '#2A1F2D' }}>{p.text}</span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export function Bank() {
+  const { setTitle, acc } = useAdmin();
+  const [tab, setTab] = useState<'q' | 's' | 't'>('q');
+  const [struct, setStruct] = useState<{ lessons: string[]; tree: StructNode[] } | null>(null);
+  const loadStruct = useCallback(() => get<{ lessons: string[]; tree: StructNode[] }>('/structure').then(setStruct), []);
+  useEffect(() => void loadStruct(), [loadStruct]);
+  const canBank = acc('bank') === 'full';
+  useEffect(() => {
+    if (struct) setTitle('بانک سؤال', fa(struct.tree.reduce((a, n) => a + n.questions, 0)) + ' سؤال');
+  }, [struct, setTitle]);
+  if (!struct) return null;
+  return (
+    <div style={wrap}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <Seg items={[['q', 'سؤال‌ها'], ['s', 'ساختار تحصیلی'], ['t', 'زمان، امتیاز و وزن']]} value={tab} onChange={setTab} />
+      </div>
+      {acc('bank') === 'view' ? (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderRadius: 12, background: 'rgba(254,236,200,.7)', color: '#7A520D', fontSize: 13 }}>
+          <Icon name="visibility" size={18} />
+          دسترسی محدود · فقط مشاهده. برای تغییر، Owner باید دسترسی کامل بده.
+        </div>
+      ) : null}
+      {tab === 'q' ? <Questions struct={struct} canBank={canBank} onChanged={loadStruct} /> : null}
+      {tab === 's' ? <Structure struct={struct} canBank={canBank} onChanged={loadStruct} /> : null}
+      {tab === 't' ? <Scoring canBank={canBank} lessons={struct.lessons} /> : null}
+    </div>
+  );
+}
+
+function Questions({ struct, canBank, onChanged }: { struct: { lessons: string[]; tree: StructNode[] }; canBank: boolean; onChanged: () => void }) {
+  const { toast, fail } = useAdmin();
+  const [f, setF] = useState({ d: 'all' as DateVal, g: [] as string[], l: [] as string[], c: [] as string[], s: [] as string[], y: [] as string[], df: [] as string[] });
+  const [q, setQ] = useState('');
+  const [limit, setLimit] = useState(15);
+  const [data, setData] = useState<{ total: number; items: AdminQuestionDTO[]; chapters: string[] } | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
+  const [modal, setModal] = useState<null | 'add' | 'xl' | 'pdf'>(null);
+  const load = useCallback(() => {
+    const p = new URLSearchParams();
+    const add = (k: string, v: string[]) => v.length && p.set(k, v.join(','));
+    add('grade', f.g);
+    add('lesson', f.l);
+    add('chapter', f.c);
+    add('src', f.s);
+    add('year', f.y);
+    add('diff', f.df);
+    if (typeof f.d === 'string' && f.d !== 'all') p.set('days', f.d);
+    if (typeof f.d === 'object') {
+      p.set('from', j2g(f.d.from.y, f.d.from.m, f.d.from.d).toISOString());
+      p.set('to', new Date(j2g(f.d.to.y, f.d.to.m, f.d.to.d).getTime() + 864e5).toISOString());
+    }
+    if (q) p.set('q', q);
+    p.set('limit', String(limit));
+    get<{ total: number; items: AdminQuestionDTO[]; chapters: string[] }>('/questions?' + p.toString()).then(setData).catch(fail);
+  }, [f, q, limit, fail]);
+  useEffect(() => {
+    const t = setTimeout(load, q ? 250 : 0);
+    return () => clearTimeout(t);
+  }, [load, q]);
+  const items = data?.items ?? [];
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+        <div style={{ position: 'relative', width: 220 }}>
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجو در متن سؤال" style={{ ...input, height: 32, borderRadius: 14, paddingRight: 34, fontSize: 13 }} />
+          <span style={{ position: 'absolute', right: 10, top: 7 }}><Icon name="search" size={18} color="#857685" /></span>
+        </div>
+        <FilterRow>
+          <DateFilter value={f.d} onChange={(d) => setF({ ...f, d })} onError={toast} />
+          <MultiFilter label="مقطع" options={[...GRADES]} value={f.g} onChange={(g) => setF({ ...f, g })} />
+          <MultiFilter label="درس" options={struct.lessons} value={f.l} onChange={(l) => setF({ ...f, l })} />
+          <MultiFilter label="فصل" options={data?.chapters ?? []} value={f.c} onChange={(c) => setF({ ...f, c })} />
+          <MultiFilter label="منبع" options={[...QUESTION_SOURCES]} value={f.s} onChange={(s) => setF({ ...f, s })} />
+          <MultiFilter label="سال" options={YEARS} value={f.y} onChange={(y) => setF({ ...f, y })} labelOf={fa} />
+          <MultiFilter label="دشواری" options={[...DIFFICULTIES, UNKNOWN_DIFFICULTY]} value={f.df} onChange={(df) => setF({ ...f, df })} />
+        </FilterRow>
+        <div style={{ flex: 1 }} />
+        {canBank ? (
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button onClick={() => setModal('pdf')} style={btnGhost}><Icon name="picture_as_pdf" size={18} />ورود از PDF</button>
+            <button onClick={() => setModal('xl')} style={btnGhost}><Icon name="upload_file" size={18} />ورود از اکسل</button>
+            <button onClick={() => setModal('add')} style={btnPrimary}><Icon name="add" size={19} />سؤال جدید</button>
+          </div>
+        ) : null}
+      </div>
+      <div style={{ fontSize: 13, color: '#6E5F6F' }}>{fa(data?.total ?? 0)} سؤال</div>
+      <div style={{ ...card, overflow: 'hidden' }}>
+        {items.map((x) => {
+          const isOpen = open === x.id;
+          const fig = fileUrl(x.figureUrl);
+          return (
+            <div key={x.id} style={{ borderBottom: '1px solid rgba(42,31,45,.07)' }}>
+              <button className="hov" onClick={() => setOpen(isOpen ? null : x.id)} style={{ width: '100%', display: 'flex', gap: 14, alignItems: 'center', padding: '13px 20px', border: 0, background: 'transparent', cursor: 'pointer', textAlign: 'right', color: '#2A1F2D' }}>
+                {fig ? <div style={{ flex: 'none', width: 52, height: 40, borderRadius: 9, background: `#fff center / contain no-repeat url(${fig})`, boxShadow: 'inset 0 0 0 1px rgba(42,31,45,.08)' }} /> : null}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 3 }}>
+                    <span style={{ fontSize: 11.5, fontWeight: 700, color: '#4E4250', background: 'rgba(42,31,45,.05)', padding: '2px 8px', borderRadius: 7 }}>{sourceChip(x.lesson, x.grade)}</span>
+                    {x.statements.length ? <span style={{ fontSize: 11, color: '#7B52B0' }}>گزاره‌ای</span> : null}
+                    {fig ? <span style={{ fontSize: 11, color: '#2E8478' }}>شکل‌دار</span> : null}
+                    {x.pdf ? <span style={{ fontSize: 11, color: '#A52862' }}>از PDF</span> : null}
+                  </div>
+                  <div style={{ fontSize: 14, lineHeight: 1.85 }}>{x.text}</div>
+                  <div style={{ fontSize: 12, color: '#857685', marginTop: 2 }}>{[x.grade, x.lesson, x.chapter || 'بدون فصل', x.topic, x.source, x.year && fa(x.year), x.difficulty].filter(Boolean).join(' · ')}</div>
+                </div>
+                <div style={{ textAlign: 'left', whiteSpace: 'nowrap' }}>
+                  <div style={{ fontSize: 12.5 }}>پاسخ: <b>{OPTION_LABELS[x.answer]}</b></div>
+                  <div style={{ fontSize: 11.5, color: '#A598A6' }}>{fmtDate(x.createdAt)}</div>
+                </div>
+                <span style={{ flex: 'none', transition: 'transform .2s', transform: `rotate(${isOpen ? 180 : 0}deg)`, color: '#A598A6', display: 'flex' }}><Icon name="expand_more" size={20} /></span>
+              </button>
+              {isOpen ? (
+                <div style={{ padding: '0 20px 18px', display: 'flex', justifyContent: 'center', animation: 'adIn .2s ease' }}>
+                  <QPreview q={{ ...x, figureUrl: fig }} mark />
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+        {data && !items.length ? <Empty icon="inventory_2" text="سؤالی با این فیلتر نیست." /> : null}
+        {data && data.total > items.length ? (
+          <div style={{ padding: 10, textAlign: 'center' }}>
+            <button onClick={() => setLimit(limit + 20)} style={linkBtn}>نمایش بیشتر</button>
+          </div>
+        ) : null}
+      </div>
+      {modal === 'add' ? <AddQuestion struct={struct} initGrade={f.g[0]} initLesson={f.l[0]} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
+      {modal === 'xl' ? <ExcelModal kind="questions" onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
+      {modal === 'pdf' ? <PdfModal lessons={struct.lessons} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
+    </div>
+  );
+}
+
+function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struct: { lessons: string[]; tree: StructNode[] }; initGrade?: string; initLesson?: string; onClose: () => void; onDone: () => void }) {
+  const { toast } = useAdmin();
+  const [a, setA] = useState({ grade: initGrade ?? 'یازدهم', lesson: initLesson ?? 'زیست‌شناسی', chapterId: '', topicId: '', text: '', o: ['', '', '', ''], k: null as number | null, list: '', src: '', year: '', diff: '' });
+  const [fig, setFig] = useState<{ path: string; url: string } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const upd = (o: Partial<typeof a>) => (setA({ ...a, ...o }), setErr(null));
+  const node = struct.tree.find((n) => n.grade === a.grade && n.lesson === a.lesson);
+  const ch = node?.chapters.find((c) => String(c.id) === a.chapterId);
+  const statements = a.list.split('\n').map((x) => x.trim()).filter(Boolean);
+  const save = async () => {
+    if (!a.text.trim()) return setErr('متن سؤال رو بنویس.');
+    if (a.o.some((x) => !x.trim())) return setErr('هر چهار گزینه رو پر کن.');
+    if (a.k == null) return setErr('پاسخ صحیح رو با زدن روی شماره‌ی گزینه مشخص کن.');
+    try {
+      await post('/questions', {
+        grade: a.grade, lesson: a.lesson, chapterId: a.chapterId ? +a.chapterId : null, topicId: a.topicId ? +a.topicId : null,
+        text: a.text.trim(), statements, options: a.o.map((x) => x.trim()), answer: a.k, source: a.src || null, year: a.year || null, difficulty: a.diff || null, figure: fig?.path ?? null,
+      });
+      toast('سؤال به بانک اضافه شد');
+      onDone();
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : 'یه مشکلی پیش اومد.');
+    }
+  };
+  const onFig = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    if (!/image\/(png|jpeg|webp|svg\+xml)/.test(f.type)) return setErr('فرمت شکل باید PNG، JPG، WebP یا SVG باشه.');
+    if (f.size > 800 * 1024) return setErr('حجم شکل بیشتر از ۸۰۰ کیلوبایته.');
+    try {
+      setFig(await upload<{ path: string; url: string }>('/figures', f));
+      setErr(null);
+    } catch (x) {
+      setErr(x instanceof ApiError ? x.message : 'آپلود نشد.');
+    }
+  };
+  return (
+    <Dialog title="سؤال جدید" width={980} onClose={onClose} err={err} footer={<><button onClick={onClose} style={btnGhost}>انصراف</button><button onClick={save} style={btnPrimary}>افزودن به بانک</button></>}>
+      <div style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+        <div style={{ flex: 1, minWidth: 320, display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <Labeled text="مقطع *"><select value={a.grade} onChange={(e) => upd({ grade: e.target.value, chapterId: '', topicId: '' })} style={sel}>{GRADES.map((g) => <option key={g}>{g}</option>)}</select></Labeled>
+            <Labeled text="درس *"><select value={a.lesson} onChange={(e) => upd({ lesson: e.target.value, chapterId: '', topicId: '' })} style={sel}>{struct.lessons.map((l) => <option key={l}>{l}</option>)}</select></Labeled>
+            <Labeled text="فصل (اختیاری)">
+              <select value={a.chapterId} onChange={(e) => upd({ chapterId: e.target.value, topicId: '' })} style={sel}>
+                <option value="">— بدون فصل —</option>
+                {node?.chapters.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </Labeled>
+            <Labeled text="موضوع (اختیاری)">
+              {ch ? (
+                <select value={a.topicId} onChange={(e) => upd({ topicId: e.target.value })} style={sel}>
+                  <option value="">— بدون موضوع —</option>
+                  {ch.topics.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+              ) : (
+                <div style={{ ...input, display: 'flex', alignItems: 'center', color: '#A598A6', fontSize: 13 }}>اول فصل رو انتخاب کن</div>
+              )}
+            </Labeled>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px', borderRadius: 14, background: '#FAF6F9' }}>
+            <div style={{ fontSize: 13, fontWeight: 700 }}>مشخصات تکمیلی</div>
+            <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8 }}>برای فیلتر کردن سؤال‌ها در بانک و ساخت آزمون در اپ استفاده می‌شه.</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 10 }}>
+              <Labeled text="منبع سؤال (اختیاری)"><select value={a.src} onChange={(e) => upd({ src: e.target.value })} style={sel}><option value="">— انتخاب نشده —</option>{QUESTION_SOURCES.map((v) => <option key={v}>{v}</option>)}</select></Labeled>
+              <Labeled text="سال طراحی (اختیاری)"><select value={a.year} onChange={(e) => upd({ year: e.target.value })} style={sel}><option value="">— انتخاب نشده —</option>{YEARS.map((v) => <option key={v} value={v}>{fa(v)}</option>)}</select></Labeled>
+              <Labeled text="سطح دشواری (اختیاری)"><select value={a.diff} onChange={(e) => upd({ diff: e.target.value })} style={sel}><option value="">— نامشخص —</option>{DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}</select></Labeled>
+            </div>
+          </div>
+          <Labeled text="متن سؤال *"><textarea value={a.text} onChange={(e) => upd({ text: e.target.value })} rows={3} style={{ ...input, height: 'auto', padding: '10px 12px', lineHeight: 1.9, resize: 'vertical' }} /></Labeled>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <span style={{ fontSize: 12.5, color: '#6E5F6F' }}>گزینه‌ها · روی شماره‌ی گزینه‌ی درست بزن</span>
+            {a.o.map((t, j) => (
+              <div key={j} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <button onClick={() => upd({ k: j })} style={{ flex: 'none', width: 32, height: 32, borderRadius: '50%', border: 0, background: a.k === j ? '#7CCFC2' : 'rgba(42,31,45,.06)', color: a.k === j ? '#fff' : '#6E5F6F', fontWeight: 700, cursor: 'pointer' }}>{OPTION_LABELS[j]}</button>
+                <input value={t} onChange={(e) => upd({ o: a.o.map((x, i) => (i === j ? e.target.value : x)) })} style={{ ...input, height: 36 }} />
+              </div>
+            ))}
+          </div>
+          <Labeled text="گزاره‌ها (اختیاری) · هر خط یک گزاره؛ با الف، ب، ج، د نمایش داده می‌شن">
+            <textarea value={a.list} onChange={(e) => upd({ list: e.target.value })} rows={3} placeholder="برای سؤال‌های «چند مورد…»" style={{ ...input, height: 'auto', padding: '10px 12px', fontSize: 13.5, lineHeight: 1.9, resize: 'vertical' }} />
+          </Labeled>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <span style={{ fontSize: 12.5, color: '#6E5F6F' }}>شکل یا نمودار (اختیاری)</span>
+            <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+              {fig ? <div style={{ flex: 'none', width: 96, height: 72, borderRadius: 12, background: `#fff center / contain no-repeat url(${fileUrl(fig.url)})`, boxShadow: 'inset 0 0 0 1px rgba(42,31,45,.1)' }} /> : null}
+              <label style={btnGhost}>
+                <Icon name="add_photo_alternate" size={18} />{fig ? 'تغییر شکل' : 'افزودن شکل'}
+                <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={onFig} style={{ display: 'none' }} />
+              </label>
+              {fig ? <button onClick={() => setFig(null)} style={{ border: 0, background: 'transparent', color: '#9A2E48', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>حذف</button> : null}
+            </div>
+            <div style={{ fontSize: 11.5, color: '#857685', lineHeight: 1.8 }}>PNG، JPG، WebP یا SVG · پس‌زمینه‌ی سفید یا شفاف · عرض ۶۰۰ تا ۱۲۰۰ پیکسل · نسبت افقی (حداکثر ۲:۱) · حداکثر ۸۰۰ کیلوبایت. شکل زیر متن سؤال و در عرض کامل نمایش داده می‌شه.</div>
+          </div>
+          <div style={{ fontSize: 11.5, color: '#857685', lineHeight: 1.8 }}>کلمه‌هایی مثل «نادرست» و «نمی‌توان» خودکار زیرخط‌دار می‌شن. برای گزینه‌ی کسری بنویس <b>۲/۲۰</b>.</div>
+        </div>
+        <QPreview mark q={{ grade: a.grade, lesson: a.lesson, text: a.text, statements, options: a.o.map((x, j) => x || 'گزینه‌ی ' + OPTION_LABELS[j]), figureUrl: fig ? fileUrl(fig.url) : null, answer: a.k }} />
+      </div>
+    </Dialog>
+  );
+}
+
+const GUIDE_Q = [['مقطع', 'اجباری', 'یازدهم', 'دهم، یازدهم یا دوازدهم'], ['درس', 'اجباری', 'زیست‌شناسی', 'همون اسمی که در ساختار تحصیلی هست'], ['فصل', 'اختیاری', 'تنظیم عصبی', 'اگه پر بشه باید زیر همون درس باشه'], ['موضوع', 'اختیاری', 'پتانسیل عمل', 'فقط وقتی فصل پر شده'], ['متن سؤال', 'اجباری', '…', ''], ['گزینه ۱ تا ۴', 'اجباری', 'چهار ستون جدا', ''], ['پاسخ صحیح', 'اجباری', 'ب', 'الف، ب، ج یا د (عدد ۱ تا ۴ هم قبول می‌شه)'], ['پاسخ تشریحی', 'اختیاری', '…', 'بعد از آزمون به دانش‌آموز نمایش داده می‌شه']];
+const GUIDE_S = [['مقطع', 'اجباری', 'یازدهم', 'دهم، یازدهم یا دوازدهم'], ['درس', 'اجباری', 'زیست‌شناسی', 'اگه نباشه، ساخته می‌شه'], ['فصل', 'اجباری', 'تنظیم عصبی', ''], ['موضوع', 'اختیاری', 'پتانسیل عمل', 'هر موضوع در یک ردیف جدا']];
+const SAMPLE_Q = 'مقطع,درس,فصل,موضوع,متن سؤال,گزینه ۱,گزینه ۲,گزینه ۳,گزینه ۴,پاسخ صحیح,پاسخ تشریحی\nیازدهم,زیست‌شناسی,تنظیم عصبی,پتانسیل عمل,پتانسیل آرامش نورون حدوداً چند میلی‌ولت است؟,+۳۰,−۳۰,−۷۰,صفر,ج,\nیازدهم,زیست‌شناسی,حواس,,کدام گیرنده به نور حساس است؟,مکانیکی,شیمیایی,نوری,دمایی,ج,\nدهم,فیزیک,,,یکای SI نیرو کدام است؟,ژول,نیوتون,وات,پاسکال,ب,\n';
+const SAMPLE_S = 'مقطع,درس,فصل,موضوع\nیازدهم,زیست‌شناسی,ایمنی,دفاع غیراختصاصی\nیازدهم,زیست‌شناسی,ایمنی,دفاع اختصاصی\n';
+export function download(name: string, txt: string) {
+  const b = new Blob(['﻿' + txt], { type: 'text/csv;charset=utf-8' });
+  const u = URL.createObjectURL(b);
+  const a = document.createElement('a');
+  a.href = u;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 1000);
+}
+export function GuideTable({ rows }: { rows: string[][] }) {
+  return (
+    <div style={{ borderRadius: 14, overflow: 'hidden', boxShadow: '0 0 0 .5px rgba(42,31,45,.1)' }}>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+        <thead>
+          <tr style={{ background: '#FAF6F9', color: '#6E5F6F', fontSize: 12, textAlign: 'right' }}>
+            <th style={{ padding: '9px 12px', fontWeight: 500 }}>ستون</th><th style={{ padding: '9px 12px', fontWeight: 500 }} /><th style={{ padding: '9px 12px', fontWeight: 500 }}>نمونه</th><th style={{ padding: '9px 12px', fontWeight: 500 }}>توضیح</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(([c, r, e, n]) => (
+            <tr key={c} style={{ borderTop: '1px solid rgba(42,31,45,.07)' }}>
+              <td style={{ padding: '8px 12px', fontWeight: 600, whiteSpace: 'nowrap' }}>{c}</td>
+              <td style={{ padding: '8px 12px', color: r === 'اجباری' ? '#C23174' : '#857685', fontSize: 12 }}>{r}</td>
+              <td style={{ padding: '8px 12px', color: '#4E4250' }}>{e}</td>
+              <td style={{ padding: '8px 12px', color: '#857685', fontSize: 12 }}>{n}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+export function RowErrors({ ok, errors, note }: { ok: number; errors: ImportRowError[]; note?: string }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px', borderRadius: 14, background: '#FAF6F9' }}>
+      <div style={{ display: 'flex', gap: 16, fontSize: 13.5 }}>
+        <span style={{ color: '#1F6157', fontWeight: 600 }}>{fa(ok)} ردیف درست</span>
+        <span style={{ color: '#9A2E48', fontWeight: 600 }}>{fa(errors.length)} ردیف خطا</span>
+      </div>
+      {errors.length ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {errors.slice(0, 6).map((e, i) => (
+            <div key={i} style={{ fontSize: 12.5, display: 'flex', gap: 8 }}>
+              <span style={{ color: '#857685', whiteSpace: 'nowrap' }}>ردیف {fa(e.row)}</span>
+              <span>{e.message}</span>
+            </div>
+          ))}
+          <div style={{ fontSize: 12, color: '#857685' }}>{note ?? 'ردیف‌های خطادار وارد نمی‌شن؛ اصلاح کن و دوباره آپلود کن.'}</div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function ExcelModal({ kind, onClose, onDone }: { kind: 'questions' | 'structure'; onClose: () => void; onDone: () => void }) {
+  const { toast } = useAdmin();
+  const [res, setRes] = useState<{ file: string; ok: number; errors: ImportRowError[]; rows: string[][] } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const isQ = kind === 'questions';
+  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      setRes(await upload(`/import/${kind}/validate`, f));
+      setErr(null);
+    } catch (x) {
+      setErr(x instanceof ApiError ? x.message : 'فایل خونده نشد.');
+    }
+  };
+  const commit = async () => {
+    if (!res) return;
+    try {
+      const r = await post<{ created: number }>(`/import/${kind}/commit`, { rows: res.rows });
+      toast(isQ ? fa(r.created) + ' سؤال به بانک اضافه شد' : fa(r.created) + ' ردیف به ساختار تحصیلی اضافه شد');
+      onDone();
+    } catch (x) {
+      setErr(x instanceof ApiError ? x.message : 'یه مشکلی پیش اومد.');
+    }
+  };
+  return (
+    <Dialog
+      title={isQ ? 'ورود سؤال از اکسل' : 'ورود ساختار تحصیلی از اکسل'}
+      width={680}
+      onClose={onClose}
+      err={err}
+      footer={<><button onClick={onClose} style={btnGhost}>انصراف</button>{res && res.ok ? <button onClick={commit} style={btnPrimary}>افزودن {fa(res.ok)} ردیف</button> : null}</>}
+    >
+      <div style={{ fontSize: 13, color: '#6E5F6F', lineHeight: 1.9 }}>{isQ ? 'هر ردیف یک سؤال. ردیف اول عنوان ستون‌هاست. ترتیب ستون‌ها باید همین باشه.' : 'هر ردیف یک فصل یا موضوع. ردیف اول عنوان ستون‌هاست.'} فایل xlsx یا CSV (UTF-8) قبول می‌شه.</div>
+      <GuideTable rows={isQ ? GUIDE_Q : GUIDE_S} />
+      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <button onClick={() => download(isQ ? 'mamanpapli-questions-sample.csv' : 'mamanpapli-structure-sample.csv', isQ ? SAMPLE_Q : SAMPLE_S)} style={btnGhost}><Icon name="download" size={18} />دانلود فایل نمونه</button>
+        <label style={btnPrimary}><Icon name="upload_file" size={18} />انتخاب فایل<input type="file" accept=".csv,.xlsx" onChange={onFile} style={{ display: 'none' }} /></label>
+        <span style={{ fontSize: 12.5, color: '#6E5F6F', direction: 'ltr' }}>{res?.file}</span>
+      </div>
+      {res ? <RowErrors ok={res.ok} errors={res.errors} /> : null}
+    </Dialog>
+  );
+}
+
+function Structure({ struct, canBank, onChanged }: { struct: { lessons: string[]; tree: StructNode[] }; canBank: boolean; onChanged: () => void }) {
+  const { toast, fail } = useAdmin();
+  const [g, setG] = useState('یازدهم');
+  const [l, setL] = useState('زیست‌شناسی');
+  const [c, setC] = useState<number | null>(null);
+  const [adding, setAdding] = useState<null | 'c' | 't'>(null);
+  const [val, setVal] = useState('');
+  const [xl, setXl] = useState(false);
+  const node = struct.tree.find((n) => n.grade === g && n.lesson === l);
+  const cur = node?.chapters.find((x) => x.id === c);
+  const save = async (k: 'c' | 't') => {
+    const v = val.trim();
+    if (!v) return toast('اسم رو بنویس');
+    try {
+      if (k === 'c') {
+        const r = await post<{ id: number }>('/structure/chapters', { grade: g, lesson: l, name: v });
+        setC(r.id);
+      } else await post('/structure/topics', { chapterId: c, name: v });
+      toast('«' + v + '» اضافه شد');
+      setAdding(null);
+      onChanged();
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const item = (key: string | number, label: string, sub: string, on: boolean, onClick?: () => void) => (
+    <button key={key} className="hov" onClick={onClick} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 1, padding: '9px 10px', border: 0, borderRadius: 10, background: on ? 'rgba(194,49,116,.08)' : 'transparent', color: on ? '#A52862' : '#2A1F2D', cursor: onClick ? 'pointer' : 'default', textAlign: 'right' }}>
+      <span style={{ fontSize: 14, fontWeight: 600 }}>{label}</span>
+      <span style={{ fontSize: 11.5, color: '#857685' }}>{sub}</span>
+    </button>
+  );
+  const col = (title: string, sub: string, items: React.ReactNode[], empty: string, k: 'l' | 'c' | 't') => (
+    <div style={{ ...card, padding: 8, display: 'flex', flexDirection: 'column', gap: 2, minHeight: 360 }}>
+      <div style={{ padding: '8px 10px 10px' }}>
+        <div style={{ fontSize: 12, color: '#857685' }}>{sub}</div>
+        <div style={{ fontSize: 15, fontWeight: 700 }}>{title}</div>
+      </div>
+      {items}
+      {!items.length ? <div style={{ padding: '16px 10px', fontSize: 13, color: '#857685' }}>{empty}</div> : null}
+      {k !== 'l' && adding === k ? (
+        <div style={{ display: 'flex', gap: 6, padding: 6 }}>
+          <input autoFocus value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save(k)} placeholder={'اسم ' + title} style={{ ...input, height: 34 }} />
+          <button onClick={() => save(k)} style={{ ...btnPrimary, height: 34, padding: '0 14px' }}>افزودن</button>
+        </div>
+      ) : null}
+      {canBank && k !== 'l' && adding !== k && (k !== 't' || cur) ? (
+        <button onClick={() => (setAdding(k), setVal(''))} style={{ ...linkBtn, marginTop: 'auto', padding: '0 10px' }}><Icon name="add" size={18} />افزودن {title}</button>
+      ) : null}
+    </div>
+  );
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <Seg items={GRADES.map((x) => [x, x] as [string, string])} value={g} onChange={(x) => (setG(x), setC(null), setAdding(null))} />
+        <div style={{ flex: 1 }} />
+        {canBank ? <button onClick={() => setXl(true)} style={btnGhost}><Icon name="upload_file" size={18} />ورود از اکسل</button> : null}
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 14 }}>
+        {col('درس', g, struct.lessons.map((x) => {
+          const n = struct.tree.find((t) => t.grade === g && t.lesson === x);
+          return item(x, x, fa(n?.chapters.length ?? 0) + ' فصل · ' + fa(n?.questions ?? 0) + ' سؤال', l === x, () => (setL(x), setC(null), setAdding(null)));
+        }), '', 'l')}
+        {col('فصل', l, (node?.chapters ?? []).map((x) => item(x.id, x.name, fa(x.topics.length) + ' موضوع · ' + fa(x.questions) + ' سؤال', c === x.id, () => (setC(x.id), setAdding(null)))), 'فصلی تعریف نشده', 'c')}
+        {col('موضوع', cur?.name ?? '', (cur?.topics ?? []).map((t) => item(t.id, t.name, fa(t.questions) + ' سؤال', false)), cur ? 'موضوعی تعریف نشده' : 'یه فصل انتخاب کن', 't')}
+      </div>
+      {xl ? <ExcelModal kind="structure" onClose={() => setXl(false)} onDone={() => (setXl(false), onChanged())} /> : null}
+    </div>
+  );
+}
+
+interface ScoringData { lessons: { name: string; seconds: number; accPts: number; spdPts: number }[]; gradeWeights: Record<string, number>; difficultyWeights: Record<string, number> }
+function Scoring({ canBank, lessons }: { canBank: boolean; lessons: string[] }) {
+  const { toast, fail } = useAdmin();
+  const [d, setD] = useState<ScoringData | null>(null);
+  const [dwTxt, setDwTxt] = useState<Record<string, string>>({});
+  const [sim, setSim] = useState({ grade: COMBO_GRADE as string, lessons: [] as string[], n: 20 });
+  const [simRes, setSimRes] = useState<null | { alloc: { grade: string; want: number; got: number; pool: number }[]; total: number; lessons: { lesson: string; n: number; seconds: number }[]; sample: { text: string; grade: string; lesson: string }[] }>(null);
+  useEffect(() => {
+    get<ScoringData>('/settings/scoring').then((x) => (setD(x), setDwTxt(Object.fromEntries(Object.entries(x.difficultyWeights).map(([k, v]) => [k, fa(v)]))))).catch(fail);
+  }, [fail]);
+  if (!d) return null;
+  const num = (s: string) => parseInt(en(s).replace(/\D/g, '')) || 0;
+  const setL = (name: string, o: Partial<ScoringData['lessons'][number]>) => setD({ ...d, lessons: d.lessons.map((l) => (l.name === name ? { ...l, ...o } : l)) });
+  const setW = (g: string, v: number) => !isNaN(v) && setD({ ...d, gradeWeights: rebalanceWeights(d.gradeWeights as Record<string, number>, g, v) });
+  const wSum = GRADES.reduce((a, g) => a + (d.gradeWeights[g] ?? 0), 0);
+  const save = async () => {
+    try {
+      await put('/settings/scoring', d);
+      toast('زمان‌ها و وزن‌ها ذخیره شد · آزمون‌های جدید از این تنظیمات استفاده می‌کنن');
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const runSim = async () => {
+    try {
+      setSimRes(await post('/simulate', sim));
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const smallIn: React.CSSProperties = { ...input, height: 34, textAlign: 'center' };
+  const secOf = (l: string) => d.lessons.find((x) => x.name === l)?.seconds ?? 72;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div style={{ ...card, padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div style={{ fontSize: 17, fontWeight: 700, letterSpacing: -0.2 }}>زمان و امتیاز هر سؤال به تفکیک درس</div>
+        <div style={{ fontSize: 13, color: '#6E5F6F', marginBottom: 10 }}>زمان آزمون = جمع زمان سؤال‌ها بر اساس درس هر سؤال. امتیاز دقت = پاسخ‌های درست × عدد ستون دقت. امتیاز سرعت = پاسخ‌های درست × عدد ستون سرعت × ضریب سرعت (اگه آزمون در نصف زمان استاندارد یا کمتر تموم بشه کامل، و اگه به زمان استاندارد برسه صفر). امتیاز کل = دقت + سرعت؛ توی کارنامه، عملکرد، پروفایل و لیدربورد اپ نمایش داده می‌شه.</div>
+        {d.lessons.map((r) => (
+          <div key={r.name} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '10px 0', borderTop: '1px solid rgba(42,31,45,.07)' }}>
+            <span style={{ flex: 1, fontSize: 14, fontWeight: 500 }}>{r.name}</span>
+            <span style={{ fontSize: 12, color: '#857685' }}>آزمون ۲۰ سؤالی: {mmss(r.seconds * 20)}</span>
+            {([['accPts', 'دقت', 1000], ['spdPts', 'سرعت', 1000], ['seconds', 'ثانیه', 600]] as const).map(([k, lb, mx]) => (
+              <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 6, width: 130 }}>
+                <input value={fa(r[k])} disabled={!canBank} onChange={(e) => setL(r.name, { [k]: Math.min(mx, num(e.target.value)) })} inputMode="numeric" style={smallIn} />
+                <span style={{ fontSize: 12.5, color: '#857685', whiteSpace: 'nowrap' }}>{lb}</span>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+      <div style={{ ...card, padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div>
+          <div style={{ fontSize: 17, fontWeight: 700 }}>وزن سطح دشواری</div>
+          <div style={{ fontSize: 13, color: '#6E5F6F' }}>امتیاز دقت هر پاسخ درست در این ضریب ضرب می‌شه. دانش‌آموز سطح دشواری و ضریب رو موقع آزمون کنار هر سؤال می‌بینه.</div>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))', gap: 10 }}>
+          {DIFFICULTIES.map((l) => {
+            const v = d.difficultyWeights[l] ?? 1;
+            return (
+              <label key={l} style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 12, borderRadius: 14, background: '#FAF6F9' }}>
+                <span style={{ fontSize: 13, fontWeight: 600 }}>{l}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: 13, color: '#857685' }}>×</span>
+                  <input
+                    value={dwTxt[l] ?? ''}
+                    disabled={!canBank}
+                    inputMode="decimal"
+                    onChange={(e) => {
+                      setDwTxt({ ...dwTxt, [l]: e.target.value });
+                      const n = parseFloat(en(e.target.value));
+                      if (!isNaN(n)) setD({ ...d, difficultyWeights: { ...d.difficultyWeights, [l]: Math.min(5, Math.max(0, n)) } });
+                    }}
+                    style={{ ...input, height: 36, background: '#fff', padding: '0 10px', textAlign: 'center' }}
+                  />
+                </div>
+                <span style={{ fontSize: 11.5, color: '#857685' }}>مثال: زیست ۲۰ × {fa(v)} = {fa(Math.round(20 * v * 10) / 10)} امتیاز</span>
+              </label>
+            );
+          })}
+        </div>
+        <div style={{ fontSize: 12, color: '#857685' }}>سؤال‌های «نامشخص» با ضریب ×۱ حساب می‌شن.</div>
+      </div>
+      <div style={{ ...card, padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontSize: 17, fontWeight: 700, letterSpacing: -0.2 }}>وزن مقاطع در آزمون ترکیبی</div>
+            <div style={{ fontSize: 13, color: '#6E5F6F' }}>با تغییر یکی، بقیه به نسبت تنظیم می‌شن تا جمع ۱۰۰٪ بمونه. جمع فعلی: {fa(wSum.toFixed(2))}٪</div>
+          </div>
+          {canBank ? <button onClick={() => setD({ ...d, gradeWeights: { 'دهم': 33.33, 'یازدهم': 33.33, 'دوازدهم': 33.34 } })} style={linkBtn}>برگشت به ۳۳٫۳۳٪</button> : null}
+        </div>
+        {GRADES.map((g) => (
+          <div key={g} style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <span style={{ width: 70, fontSize: 14, fontWeight: 500 }}>{g}</span>
+            <input type="range" min={0} max={100} step={0.01} disabled={!canBank} value={d.gradeWeights[g] ?? 0} onChange={(e) => setW(g, parseFloat(e.target.value))} style={{ flex: 1 }} />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, width: 96 }}>
+              <input value={fa((d.gradeWeights[g] ?? 0).toFixed(2))} disabled={!canBank} onChange={(e) => setW(g, parseFloat(en(e.target.value)))} style={{ ...input, height: 32, textAlign: 'center', fontSize: 13 }} />
+              <span style={{ fontSize: 12.5, color: '#857685' }}>٪</span>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div style={{ ...card, padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div>
+          <div style={{ fontSize: 17, fontWeight: 700, letterSpacing: -0.2 }}>شبیه‌ساز موتور آزمون</div>
+          <div style={{ fontSize: 13, color: '#6E5F6F' }}>سؤال‌ها به نسبت وزن مقطع‌ها از بانک به‌صورت تصادفی انتخاب می‌شن. زمان آزمون از روی درس هر سؤال حساب می‌شه.</div>
+        </div>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          <Seg items={[...GRADES, COMBO_GRADE].map((x) => [x, x] as [string, string])} value={sim.grade} onChange={(grade) => setSim({ ...sim, grade })} />
+          <MultiFilter label="درس" options={lessons} value={sim.lessons} onChange={(ls) => setSim({ ...sim, lessons: ls })} />
+          <Seg items={[10, 20, 30, 40].map((n) => [String(n), fa(n)] as [string, string])} value={String(sim.n)} onChange={(n) => setSim({ ...sim, n: +n })} />
+          <button onClick={runSim} style={btnGhost}><Icon name="play_arrow" size={18} />اجرای شبیه‌ساز</button>
+        </div>
+        {simRes ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '12px 14px', borderRadius: 14, background: '#FAF6F9' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13.5 }}>
+              <b>{fa(simRes.alloc.reduce((a, x) => a + x.got, 0))} سؤال · {sim.grade} · {sim.lessons.length ? sim.lessons.join('، ') : 'همه‌ی درس‌ها'}</b>
+              <span>زمان آزمون: <b>{mmss(simRes.total)}</b></span>
+            </div>
+            {simRes.alloc.map((a) => (
+              <div key={a.grade} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
+                <span style={{ width: 70 }}>{a.grade}</span>
+                <div style={{ flex: 1, height: 6, borderRadius: 3, background: 'rgba(42,31,45,.07)', overflow: 'hidden' }}>
+                  <div style={{ height: '100%', width: (sim.n ? (a.got / sim.n) * 100 : 0) + '%', background: a.got < a.want ? '#E0A82E' : '#C23174' }} />
+                </div>
+                <span style={{ width: 110, textAlign: 'left' }}>{fa(a.got) + (a.got < a.want ? ' از ' + fa(a.want) : '')} سؤال</span>
+              </div>
+            ))}
+            {simRes.alloc.some((a) => a.got < a.want) ? (
+              <div style={{ fontSize: 12.5, color: '#8A5A10', display: 'flex', gap: 6, alignItems: 'center' }}>
+                <Icon name="warning" size={17} />
+                {simRes.alloc.filter((a) => a.got < a.want).map((a) => a.grade + ': فقط ' + fa(a.pool) + ' سؤال در بانک').join(' · ')}
+              </div>
+            ) : null}
+            <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12.5, color: '#6E5F6F' }}>
+              {simRes.lessons.map((x) => <span key={x.lesson}>{x.lesson}: {fa(x.n)} سؤال · {mmss(x.n * secOf(x.lesson))}</span>)}
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {simRes.sample.map((x, i) => (
+                <div key={i} style={{ fontSize: 12.5, display: 'flex', gap: 8 }}>
+                  <span style={{ color: '#857685' }}>{fa(i + 1)}</span>
+                  <span style={{ flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{x.text}</span>
+                  <span style={{ color: '#857685', whiteSpace: 'nowrap' }}>{x.grade} · {x.lesson}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </div>
+      {canBank ? (
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button onClick={save} style={btnPrimary}>ذخیره‌ی تنظیمات آزمون</button>
+        </div>
+      ) : null}
+    </div>
+  );
+}

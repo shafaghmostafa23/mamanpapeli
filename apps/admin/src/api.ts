@@ -1,0 +1,53 @@
+// Admin API client (/api/v1/admin). Same-origin in dev via the Vite proxy.
+const BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '');
+const KEY = 'mp_admin_token';
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string, public fields?: Record<string, string>) {
+    super(message);
+  }
+}
+
+let token: string | null = localStorage.getItem(KEY);
+export const getToken = () => token;
+export const setToken = (t: string | null) => {
+  token = t;
+  if (t) localStorage.setItem(KEY, t);
+  else localStorage.removeItem(KEY);
+};
+let onUnauthorized = () => {};
+export const setUnauthorizedHandler = (f: () => void) => (onUnauthorized = f);
+export const fileUrl = (u: string | null | undefined) => (u ? (/^https?:/.test(u) ? u : BASE + u) : null);
+
+export async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(BASE + '/api/v1/admin' + path, {
+      method,
+      headers: {
+        ...(body instanceof FormData || body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(token ? { authorization: 'Bearer ' + token } : {}),
+      },
+      body: body instanceof FormData ? body : body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, 'اتصال به سرور برقرار نشد.');
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    if (res.status === 401 && token) onUnauthorized();
+    throw new ApiError(res.status, data?.message ?? 'یه مشکلی پیش اومد.', data?.fields);
+  }
+  return data as T;
+}
+
+export const get = <T>(p: string) => req<T>('GET', p);
+export const post = <T>(p: string, b?: unknown) => req<T>('POST', p, b ?? {});
+export const put = <T>(p: string, b?: unknown) => req<T>('PUT', p, b ?? {});
+export const patch = <T>(p: string, b?: unknown) => req<T>('PATCH', p, b ?? {});
+export const del = <T>(p: string) => req<T>('DELETE', p);
+export const upload = <T>(p: string, f: File) => {
+  const fd = new FormData();
+  fd.append('file', f);
+  return req<T>('POST', p, fd);
+};
