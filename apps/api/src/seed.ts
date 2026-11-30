@@ -233,7 +233,20 @@ export async function seed(db: DB, cfg: Config) {
   fs.mkdirSync(dst, { recursive: true });
   for (const f of fs.readdirSync(path.join(here, '..', 'seed-assets'))) fs.copyFileSync(path.join(here, '..', 'seed-assets', f), path.join(dst, f));
   ensureDefaultAssets(db);
+
+  // clean test accounts (no history), separate from the demo cast
+  const testHash = await bcrypt.hash(TEST_PASSWORD, 10);
+  db.prepare(`INSERT INTO staff(name, phone, pass_hash, role, title, tg, bale, access, scope, fields, status) VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(
+    'ادمین تست', TEST_ADMIN_PHONE, testHash, 'Owner', 'حساب تست', '', '', JSON.stringify({ bank: 'full', app: 'full', team: 'full' }), 'all', '[]', 'active',
+  );
+  db.prepare(`INSERT INTO students(code, name, phone, pass_hash, birth, grade, field, school, mentor_id, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)`).run(
+    'PP-TEST1', 'دانش‌آموز تست', TEST_STUDENT_PHONE, testHash, '1388/01/01', 'یازدهم', 'تجربی', 'دبیرستان تست', 1, new Date().toISOString(),
+  );
 }
+
+export const TEST_PASSWORD = 'test1234';
+export const TEST_STUDENT_PHONE = '09100000001';
+export const TEST_ADMIN_PHONE = '09100000002';
 
 export async function seedIfEmpty(db: DB, cfg: Config) {
   const n = (db.prepare('SELECT COUNT(*) n FROM lessons').get() as { n: number }).n;

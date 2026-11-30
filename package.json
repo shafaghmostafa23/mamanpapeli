@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "packageManager": "pnpm@10.28.0",
   "scripts": {
+    "dev": "pnpm --parallel --filter @mp/api --filter @mp/admin --filter @mp/student run dev",
     "dev:api": "pnpm --filter @mp/api dev",
     "dev:admin": "pnpm --filter @mp/admin dev",
     "dev:student": "pnpm --filter @mp/student start",

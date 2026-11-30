@@ -14,10 +14,20 @@ Konkur practice product, Persian and RTL throughout. The repo is a pnpm monorepo
 ```bash
 pnpm install
 pnpm seed                          # creates apps/api/data/mamanpapli.db with demo data
+pnpm dev                           # API :4000 + admin :5173 + student app (web) :8081, all at once
+
+# or one at a time:
 pnpm dev:api                       # http://localhost:4000
 pnpm dev:admin                     # http://localhost:5173 (proxies /api and /uploads)
 EXPO_PUBLIC_API_URL=http://<your-LAN-IP>:4000 pnpm dev:student   # Expo; press w for web
 ```
+
+**Test accounts** (clean, no history; password `test1234`):
+
+| Where | Phone | Password |
+|---|---|---|
+| Student app (http://localhost:8081) | `09100000001` | `test1234` |
+| Admin panel (http://localhost:5173), Owner | `09100000002` | `test1234` |
 
 **Demo accounts** (all use the password `12345678`. Change these before any real deployment):
 
