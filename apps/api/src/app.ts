@@ -19,7 +19,7 @@ export async function buildApp(db: DB, cfg: Config, opts: { logger?: boolean } =
   const uploadsDir = path.resolve(cfg.uploadsDir);
   fs.mkdirSync(uploadsDir, { recursive: true });
 
-  await app.register(cors, { origin: cfg.corsOrigins });
+  await app.register(cors, { origin: cfg.corsOrigins, methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] });
   await app.register(jwt, { secret: cfg.jwtSecret });
   await app.register(multipart, { limits: { fileSize: 25 * 1048576, files: 1 } });
   await app.register(fstatic, { root: uploadsDir, prefix: '/uploads/', decorateReply: false });

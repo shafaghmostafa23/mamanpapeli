@@ -1,0 +1,104 @@
+// Thin client for /api/v1. The token lives in SecureStore on device and localStorage on web.
+import { Platform } from 'react-native';
+import * as SecureStore from 'expo-secure-store';
+import type {
+  AppConfig,
+  AvailabilityQuery,
+  AvailabilityResponse,
+  AuthResponse,
+  BuildExamBody,
+  ChatMessage,
+  CompetitionResponse,
+  ExamReview,
+  ExamSessionDTO,
+  ExamSummary,
+  NotificationDTO,
+  ProfileRequestDTO,
+  StudentProfile,
+  SubmitResponse,
+  JDate,
+} from '@mp/shared';
+
+export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
+const KEY = 'mp_token';
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string, public fields?: Record<string, string>) {
+    super(message);
+  }
+}
+
+let token: string | null = null;
+export async function loadToken() {
+  try {
+    token = Platform.OS === 'web' ? globalThis.localStorage?.getItem(KEY) ?? null : await SecureStore.getItemAsync(KEY);
+  } catch {
+    token = null;
+  }
+  return token;
+}
+export async function setToken(t: string | null) {
+  token = t;
+  try {
+    if (Platform.OS === 'web') t ? globalThis.localStorage?.setItem(KEY, t) : globalThis.localStorage?.removeItem(KEY);
+    else t ? await SecureStore.setItemAsync(KEY, t) : await SecureStore.deleteItemAsync(KEY);
+  } catch {
+    /* storage unavailable: keep the in-memory token */
+  }
+}
+
+/** Absolute URL for an uploaded file path returned by the API. */
+export const fileUrl = (u: string | null | undefined) => (u ? (/^https?:/.test(u) ? u : API_URL + u) : null);
+
+let onUnauthorized: () => void = () => {};
+export const setUnauthorizedHandler = (fn: () => void) => (onUnauthorized = fn);
+
+async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(API_URL + '/api/v1' + path, {
+      method,
+      headers: {
+        ...(body instanceof FormData ? {} : body !== undefined ? { 'content-type': 'application/json' } : {}),
+        ...(token ? { authorization: 'Bearer ' + token } : {}),
+      },
+      body: body instanceof FormData ? body : body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, 'اتصال به سرور برقرار نشد. اینترنتت رو چک کن.');
+  }
+  const data = res.status === 204 ? null : await res.json().catch(() => null);
+  if (!res.ok) {
+    if (res.status === 401 && token) onUnauthorized();
+    throw new ApiError(res.status, data?.message ?? 'یه مشکلی پیش اومد.', data?.fields);
+  }
+  return data as T;
+}
+
+export const api = {
+  config: () => req<AppConfig>('GET', '/config'),
+  signup: (b: { name: string; phone: string; password: string; password2: string; birth: JDate | null; grade: string; field: string }) =>
+    req<AuthResponse<StudentProfile>>('POST', '/auth/signup', b),
+  login: (phone: string, password: string) => req<AuthResponse<StudentProfile>>('POST', '/auth/login', { phone, password }),
+  me: () => req<StudentProfile>('GET', '/me'),
+  avatar: (fd: FormData) => req<StudentProfile>('POST', '/me/avatar', fd),
+  password: (old: string, next: string, confirm: string) => req<{ token: string }>('POST', '/me/password', { old, next, confirm }),
+  availability: (q: AvailabilityQuery) => req<AvailabilityResponse>('POST', '/builder/availability', q),
+  buildExam: (b: BuildExamBody) => req<ExamSessionDTO>('POST', '/exams', b),
+  retake: (id: number) => req<ExamSessionDTO>('POST', `/exams/${id}/retake`),
+  progress: (id: number, answers: (number | null)[], elapsed: number) => req<{ ok: true }>('PUT', `/exams/${id}/progress`, { answers, elapsed }),
+  submit: (id: number, answers: (number | null)[], elapsed: number) => req<SubmitResponse>('POST', `/exams/${id}/submit`, { answers, elapsed }),
+  exams: () => req<ExamSummary[]>('GET', '/exams'),
+  review: (id: number) => req<ExamReview>('GET', `/exams/${id}`),
+  deleteExam: (id: number) => req<{ ok: true }>('DELETE', `/exams/${id}`),
+  competition: () => req<CompetitionResponse>('GET', '/competition'),
+  chat: () => req<ChatMessage[]>('GET', '/chat'),
+  chatRead: () => req<{ ok: true }>('POST', '/chat/read'),
+  sendChat: (text: string) => req<ChatMessage>('POST', '/chat', { text }),
+  notifications: () => req<NotificationDTO[]>('GET', '/notifications'),
+  readNotification: (id?: number) => req<{ ok: true }>('POST', '/notifications/read', id ? { id } : {}),
+  profileRequest: () => req<ProfileRequestDTO | null>('GET', '/profile-request'),
+  sendProfileRequest: (b: { name: string; birth: JDate | null; grade: string; field: string; school: string; note: string }) =>
+    req<ProfileRequestDTO>('POST', '/profile-request', b),
+  cancelProfileRequest: () => req<{ ok: true }>('DELETE', '/profile-request'),
+};

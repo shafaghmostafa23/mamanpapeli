@@ -1,0 +1,264 @@
+// App state: one screen + one sheet at a time, exactly like the prototype's state machine,
+// backed by the API instead of local fixtures.
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { BackHandler, Platform } from 'react-native';
+import {
+  DEFAULT_POINTS_CONFIG,
+  type AppConfig,
+  type ChatMessage,
+  type ExamReview,
+  type ExamSessionDTO,
+  type ExamSummary,
+  type JDate,
+  type NotificationDTO,
+  type PointsConfig,
+  type ProfileRequestDTO,
+  type StudentProfile,
+  type SubmitResponse,
+} from '@mp/shared';
+import { api, ApiError, loadToken, setToken, setUnauthorizedHandler } from './api';
+import type { BgKey } from './ui/Background';
+
+export type Screen = BgKey;
+export type SheetKey =
+  | null | 'builder' | 'prep' | 'filter' | 'birth' | 'forgot' | 'nav' | 'finish' | 'timeup'
+  | 'exLessons' | 'exMore' | 'ptsInfo' | 'compInfo';
+
+export interface DateFilter { date: 'all' | '0' | '7' | '30' | 'custom'; cr: { from: JDate; to: JDate }; grades: string[]; lessons: string[] }
+
+export interface SessionState {
+  exam: ExamSessionDTO;
+  qi: number;
+  qTick: number;
+  ans: (number | null)[];
+  elapsed: number;
+  timeUpSeen: boolean;
+  timerHidden: boolean;
+}
+
+export interface State {
+  booted: boolean;
+  screen: Screen;
+  sheet: SheetKey;
+  config: AppConfig | null;
+  me: StudentProfile | null;
+  history: ExamSummary[] | null;
+  notifs: NotificationDTO[];
+  chat: ChatMessage[];
+  req: ProfileRequestDTO | null;
+  session: SessionState | null;
+  pendingExam: ExamSessionDTO | null;
+  result: SubmitResponse | null;
+  celebrate: boolean;
+  countdown: number;
+  review: ExamReview | null;
+  reviewReturn: Screen;
+  notifReturn: Screen;
+  exSel: number | null; // exam id for exLessons / exMore sheets
+  toast: string | null;
+  onb: { i: number; mode: 'first' | 'help'; ret: Screen; tick: number };
+  authMode: 'login' | 'signup';
+}
+
+const initial: State = {
+  booted: false,
+  screen: 'splash',
+  sheet: null,
+  config: null,
+  me: null,
+  history: null,
+  notifs: [],
+  chat: [],
+  req: null,
+  session: null,
+  pendingExam: null,
+  result: null,
+  celebrate: false,
+  countdown: 0,
+  review: null,
+  reviewReturn: 'exams',
+  notifReturn: 'home',
+  exSel: null,
+  toast: null,
+  onb: { i: 0, mode: 'first', ret: 'home', tick: 0 },
+  authMode: 'signup',
+};
+
+type Ctx = ReturnType<typeof useAppState>;
+const AppCtx = createContext<Ctx | null>(null);
+export const useApp = () => {
+  const c = useContext(AppCtx);
+  if (!c) throw new Error('useApp outside provider');
+  return c;
+};
+
+function useAppState() {
+  const [s, setS] = useState<State>(initial);
+  const ref = useRef(s);
+  ref.current = s;
+  const set = useCallback((p: Partial<State> | ((st: State) => Partial<State>)) => setS((st) => ({ ...st, ...(typeof p === 'function' ? p(st) : p) })), []);
+
+  const toastT = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const toast = useCallback(
+    (m: string) => {
+      clearTimeout(toastT.current);
+      set({ toast: m });
+      toastT.current = setTimeout(() => set({ toast: null }), 2400);
+    },
+    [set],
+  );
+  const fail = useCallback((e: unknown) => toast(e instanceof ApiError ? e.message : 'یه مشکلی پیش اومد.'), [toast]);
+
+  const go = useCallback((screen: Screen, extra?: Partial<State>) => set({ screen, sheet: null, ...(extra ?? {}) }), [set]);
+
+  const pointsCfg: PointsConfig = useMemo(() => {
+    const c = s.config;
+    if (!c) return DEFAULT_POINTS_CONFIG;
+    return { lessons: Object.fromEntries(c.lessons.map((l) => [l.name, l])), difficultyWeights: c.difficultyWeights };
+  }, [s.config]);
+
+  // ---------- data loading ----------
+  const loadAll = useCallback(async () => {
+    const [me, history, notifs, chat, req] = await Promise.all([api.me(), api.exams(), api.notifications(), api.chat(), api.profileRequest()]);
+    set({ me, history, notifs, chat, req });
+  }, [set]);
+  const refreshMe = useCallback(async () => set({ me: await api.me() }), [set]);
+  const refreshHistory = useCallback(async () => set({ history: await api.exams() }), [set]);
+
+  const logout = useCallback(async () => {
+    await setToken(null);
+    set({ ...initial, booted: true, config: ref.current.config, screen: 'splash' });
+  }, [set]);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      void logout();
+    });
+    (async () => {
+      const cfg = await api.config().catch(() => null);
+      const t = await loadToken();
+      if (t) {
+        try {
+          await loadAll();
+          set({ config: cfg, booted: true, screen: 'home' });
+          return;
+        } catch {
+          await setToken(null);
+        }
+      }
+      set({ config: cfg, booted: true });
+    })();
+  }, [loadAll, logout, set]);
+
+  // periodic refresh of mentor chat + notifications while signed in
+  useEffect(() => {
+    if (!s.me) return;
+    const id = setInterval(async () => {
+      try {
+        const [chat, notifs] = await Promise.all([api.chat(), api.notifications()]);
+        set({ chat, notifs });
+      } catch {
+        /* offline: keep last state */
+      }
+    }, 20000);
+    return () => clearInterval(id);
+  }, [s.me, set]);
+
+  // ---------- session timer ----------
+  useEffect(() => {
+    const id = setInterval(() => {
+      const st = ref.current;
+      if (st.screen !== 'session' || !st.session || st.sheet === 'timeup') return;
+      const el = st.session.elapsed + 1;
+      const up = !st.session.timeUpSeen && el >= st.session.exam.std;
+      set({ session: { ...st.session, elapsed: el, timeUpSeen: st.session.timeUpSeen || up }, ...(up ? { sheet: 'timeup' } : {}) });
+      if (el % 15 === 0) void api.progress(st.session.exam.id, st.session.ans, el).catch(() => {});
+    }, 1000);
+    return () => clearInterval(id);
+  }, [set]);
+
+  // ---------- android back ----------
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      const st = ref.current;
+      if (st.sheet && st.sheet !== 'timeup') {
+        set({ sheet: null });
+        return true;
+      }
+      if (st.screen === 'session') {
+        set({ sheet: 'finish' });
+        return true;
+      }
+      if (['profile', 'edit', 'pw', 'mentor', 'notifs', 'review', 'exams', 'perf', 'comp'].includes(st.screen)) {
+        go(st.screen === 'edit' || st.screen === 'pw' ? 'profile' : 'home');
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [go, set]);
+
+  // ---------- auth ----------
+  const signedIn = useCallback(
+    async (tokenStr: string, me: StudentProfile, isNew: boolean) => {
+      await setToken(tokenStr);
+      set({ me, history: isNew ? [] : null });
+      await loadAll().catch(() => {});
+      go('home');
+    },
+    [go, loadAll, set],
+  );
+
+  // ---------- exams ----------
+  const startLoading = useCallback(
+    (exam: ExamSessionDTO) => {
+      set({ pendingExam: exam, screen: 'loading', sheet: null });
+    },
+    [set],
+  );
+  const startSession = useCallback(
+    (exam: ExamSessionDTO) => {
+      set({
+        session: { exam, qi: 0, qTick: 0, ans: exam.answers.length === exam.n ? [...exam.answers] : Array(exam.n).fill(null), elapsed: exam.elapsed || 0, timeUpSeen: false, timerHidden: false },
+        screen: 'session',
+        sheet: null,
+        countdown: 0,
+      });
+      void api.progress(exam.id, Array(exam.n).fill(null), 0).catch(() => {});
+    },
+    [set],
+  );
+  const finish = useCallback(async () => {
+    const ss = ref.current.session;
+    if (!ss) return;
+    try {
+      const res = await api.submit(ss.exam.id, ss.ans, Math.max(ss.elapsed, 1));
+      set({ result: res, screen: 'results', sheet: null, celebrate: res.tier >= 60, session: null });
+      void refreshHistory();
+      void refreshMe();
+    } catch (e) {
+      fail(e);
+    }
+  }, [fail, refreshHistory, refreshMe, set]);
+
+  const openReview = useCallback(
+    async (id: number) => {
+      try {
+        const rv = await api.review(id);
+        const st = ref.current;
+        set({ review: rv, screen: 'review', sheet: null, reviewReturn: st.screen === 'review' ? st.reviewReturn : st.screen });
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [fail, set],
+  );
+
+  return { s, set, go, toast, fail, pointsCfg, loadAll, refreshMe, refreshHistory, logout, signedIn, startLoading, startSession, finish, openReview };
+}
+
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const v = useAppState();
+  return <AppCtx.Provider value={v}>{children}</AppCtx.Provider>;
+}

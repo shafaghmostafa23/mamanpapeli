@@ -1,17 +1,24 @@
 {
   "expo": {
-    "name": "student",
-    "slug": "student",
+    "name": "مامان پاپلی",
+    "slug": "mamanpapli-student",
+    "scheme": "mamanpapli",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "backgroundColor": "#FFF9FC",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": false,
+      "bundleIdentifier": "ir.mamanpapli.student",
+      "infoPlist": {
+        "NSPhotoLibraryUsageDescription": "برای انتخاب عکس پروفایل"
+      }
     },
     "android": {
+      "package": "ir.mamanpapli.student",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#FFF9FC",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
@@ -19,7 +26,15 @@
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "favicon": "./assets/favicon.png"
-    }
+      "favicon": "./assets/favicon.png",
+      "lang": "fa",
+      "dir": "rtl"
+    },
+    "plugins": [
+      "expo-font",
+      "expo-secure-store",
+      ["expo-localization", { "supportsRTL": true, "forcesRTL": true }],
+      ["expo-image-picker", { "photosPermission": "برای انتخاب عکس پروفایل" }]
+    ]
   }
 }
