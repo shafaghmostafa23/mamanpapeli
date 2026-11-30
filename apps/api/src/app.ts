@@ -1,0 +1,44 @@
+import Fastify from 'fastify';
+import cors from '@fastify/cors';
+import jwt from '@fastify/jwt';
+import multipart from '@fastify/multipart';
+import fstatic from '@fastify/static';
+import path from 'node:path';
+import fs from 'node:fs';
+import { ZodError } from 'zod';
+import type { DB } from './db.ts';
+import { HttpError, type Config } from './core.ts';
+import studentRoutes from './routes/student.ts';
+import adminRoutes from './routes/admin.ts';
+import bankRoutes from './routes/bank.ts';
+import assetRoutes, { ensureDefaultAssets } from './routes/assets.ts';
+
+export async function buildApp(db: DB, cfg: Config, opts: { logger?: boolean } = {}) {
+  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1048576 });
+  ensureDefaultAssets(db);
+  const uploadsDir = path.resolve(cfg.uploadsDir);
+  fs.mkdirSync(uploadsDir, { recursive: true });
+
+  await app.register(cors, { origin: cfg.corsOrigins });
+  await app.register(jwt, { secret: cfg.jwtSecret });
+  await app.register(multipart, { limits: { fileSize: 25 * 1048576, files: 1 } });
+  await app.register(fstatic, { root: uploadsDir, prefix: '/uploads/', decorateReply: false });
+
+  app.setErrorHandler((err, _req, reply) => {
+    if (err instanceof HttpError) return reply.status(err.status).send({ error: err.code, message: err.message, fields: err.fields });
+    if (err instanceof ZodError) return reply.status(400).send({ error: 'validation', message: 'اطلاعات فرستاده‌شده معتبر نیست.', issues: err.issues });
+    const e = err as { statusCode?: number; code?: string; message: string };
+    if (e.statusCode && e.statusCode < 500) return reply.status(e.statusCode).send({ error: e.code ?? 'bad_request', message: e.message });
+    app.log.error(err);
+    return reply.status(500).send({ error: 'internal', message: 'یه مشکلی پیش اومد. دوباره امتحان کن.' });
+  });
+
+  app.get('/api/v1/health', async () => ({ ok: true }));
+  await app.register(studentRoutes, { prefix: '/api/v1', db, uploadsDir });
+  await app.register(async (a) => {
+    await a.register(adminRoutes, { db, uploadsDir });
+    await a.register(bankRoutes, { db, uploadsDir, cfg });
+    await a.register(assetRoutes, { db, uploadsDir });
+  }, { prefix: '/api/v1/admin' });
+  return app;
+}

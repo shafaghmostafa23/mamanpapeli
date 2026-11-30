@@ -1,0 +1,223 @@
+import Database from 'better-sqlite3';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export type DB = Database.Database;
+
+const SCHEMA = /* sql */ `
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL            -- JSON
+);
+
+CREATE TABLE IF NOT EXISTS lessons (
+  id       INTEGER PRIMARY KEY,
+  name     TEXT NOT NULL UNIQUE,
+  seconds  INTEGER NOT NULL DEFAULT 72,   -- standard seconds per question
+  acc_pts  INTEGER NOT NULL DEFAULT 20,   -- accuracy points per correct answer
+  spd_pts  INTEGER NOT NULL DEFAULT 10,   -- speed points per correct answer
+  sort     INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS chapters (
+  id        INTEGER PRIMARY KEY,
+  grade     TEXT NOT NULL,
+  lesson_id INTEGER NOT NULL REFERENCES lessons(id) ON DELETE CASCADE,
+  name      TEXT NOT NULL,
+  sort      INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (grade, lesson_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS topics (
+  id         INTEGER PRIMARY KEY,
+  chapter_id INTEGER NOT NULL REFERENCES chapters(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  sort       INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (chapter_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS questions (
+  id          INTEGER PRIMARY KEY,
+  grade       TEXT NOT NULL,
+  lesson_id   INTEGER NOT NULL REFERENCES lessons(id),
+  chapter_id  INTEGER REFERENCES chapters(id) ON DELETE SET NULL,
+  topic_id    INTEGER REFERENCES topics(id) ON DELETE SET NULL,
+  text        TEXT NOT NULL,
+  statements  TEXT NOT NULL DEFAULT '[]',  -- JSON string[]
+  options     TEXT NOT NULL,               -- JSON (string | [num,den])[4]
+  cols        INTEGER,
+  answer      INTEGER NOT NULL CHECK (answer BETWEEN 0 AND 3),
+  explanation TEXT,
+  figure      TEXT,                         -- uploads path
+  source      TEXT,
+  year        TEXT,
+  difficulty  TEXT,
+  pdf_import  INTEGER REFERENCES pdf_imports(id) ON DELETE SET NULL,
+  status      TEXT NOT NULL DEFAULT 'approved',
+  created_by  INTEGER,
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS q_grade_lesson ON questions(grade, lesson_id);
+
+CREATE TABLE IF NOT EXISTS staff (
+  id         INTEGER PRIMARY KEY,
+  name       TEXT NOT NULL DEFAULT '',
+  phone      TEXT NOT NULL UNIQUE,
+  pass_hash  TEXT,
+  role       TEXT NOT NULL,
+  title      TEXT NOT NULL DEFAULT '',
+  tg         TEXT NOT NULL DEFAULT '',
+  bale       TEXT NOT NULL DEFAULT '',
+  photo      TEXT,
+  access     TEXT NOT NULL,                -- JSON {bank,app,team}
+  scope      TEXT NOT NULL DEFAULT 'assigned',
+  fields     TEXT NOT NULL DEFAULT '[]',
+  status     TEXT NOT NULL DEFAULT 'invited',
+  token_ver  INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS students (
+  id         INTEGER PRIMARY KEY,
+  code       TEXT NOT NULL UNIQUE,
+  name       TEXT NOT NULL,
+  phone      TEXT NOT NULL UNIQUE,
+  pass_hash  TEXT NOT NULL,
+  birth      TEXT,                          -- jalali yyyy/mm/dd
+  grade      TEXT NOT NULL,
+  field      TEXT NOT NULL,
+  school     TEXT NOT NULL DEFAULT '',
+  mentor_id  INTEGER REFERENCES staff(id) ON DELETE SET NULL,
+  avatar     TEXT,
+  token_ver  INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS exams (
+  id          INTEGER PRIMARY KEY,
+  student_id  INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  name        TEXT NOT NULL,
+  goal        TEXT NOT NULL DEFAULT '',
+  grade_label TEXT NOT NULL,
+  grades      TEXT NOT NULL,                -- JSON string[]
+  lessons     TEXT NOT NULL,                -- JSON string[]
+  chapter     TEXT,
+  topic       TEXT,
+  filters     TEXT,                         -- JSON
+  n           INTEGER NOT NULL,
+  std         INTEGER NOT NULL,             -- seconds
+  min_time    INTEGER NOT NULL DEFAULT 300,
+  status      TEXT NOT NULL DEFAULT 'ready',   -- ready | running | finished
+  elapsed     INTEGER NOT NULL DEFAULT 0,
+  c INTEGER, w INTEGER, b INTEGER,
+  acc_pts INTEGER, spd_pts INTEGER, avg_weight REAL,
+  msg         TEXT,                          -- JSON tier message
+  hidden      INTEGER NOT NULL DEFAULT 0,    -- removed from the student's history
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  started_at  TEXT,
+  finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS exams_student ON exams(student_id, status);
+
+CREATE TABLE IF NOT EXISTS exam_items (
+  exam_id     INTEGER NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+  idx         INTEGER NOT NULL,
+  question_id INTEGER NOT NULL REFERENCES questions(id),
+  answer      INTEGER,
+  PRIMARY KEY (exam_id, idx)
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id          INTEGER PRIMARY KEY,
+  student_id  INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  staff_id    INTEGER REFERENCES staff(id) ON DELETE SET NULL,
+  from_student INTEGER NOT NULL,
+  text        TEXT NOT NULL,
+  read_at     TEXT,
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS msg_student ON messages(student_id, id);
+
+CREATE TABLE IF NOT EXISTS profile_requests (
+  id          INTEGER PRIMARY KEY,
+  student_id  INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  status      TEXT NOT NULL DEFAULT 'pending',
+  note        TEXT NOT NULL DEFAULT '',
+  changes     TEXT NOT NULL,                -- JSON ProfileChange[]
+  reason      TEXT,
+  reviewer_id INTEGER REFERENCES staff(id) ON DELETE SET NULL,
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  reviewed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS notifications (
+  id         INTEGER PRIMARY KEY,
+  student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL,
+  title      TEXT NOT NULL,
+  body       TEXT NOT NULL,
+  icon       TEXT NOT NULL,
+  read       INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS assets (
+  id         INTEGER PRIMARY KEY,
+  slot       TEXT NOT NULL,
+  name       TEXT NOT NULL,
+  path       TEXT,                          -- NULL for the bundled default
+  mime       TEXT NOT NULL DEFAULT '',
+  size       INTEGER NOT NULL DEFAULT 0,
+  is_default INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE TABLE IF NOT EXISTS asset_live (
+  slot     TEXT PRIMARY KEY,
+  asset_id INTEGER NOT NULL REFERENCES assets(id)
+);
+
+CREATE TABLE IF NOT EXISTS pdf_imports (
+  id         INTEGER PRIMARY KEY,
+  file       TEXT NOT NULL,
+  path       TEXT NOT NULL,
+  status     TEXT NOT NULL,                 -- extracted | committed | failed
+  items      TEXT NOT NULL DEFAULT '[]',    -- JSON extracted questions
+  meta       TEXT NOT NULL DEFAULT '{}',
+  error      TEXT,
+  created_by INTEGER REFERENCES staff(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+CREATE TABLE IF NOT EXISTS comp_groups (
+  id     INTEGER PRIMARY KEY,
+  name   TEXT NOT NULL,
+  grade  TEXT NOT NULL,
+  field  TEXT NOT NULL,
+  league TEXT NOT NULL DEFAULT 'لیگ یاقوت'
+);
+CREATE TABLE IF NOT EXISTS comp_members (
+  group_id   INTEGER NOT NULL REFERENCES comp_groups(id) ON DELETE CASCADE,
+  student_id INTEGER NOT NULL UNIQUE REFERENCES students(id) ON DELETE CASCADE,
+  PRIMARY KEY (group_id, student_id)
+);
+`;
+
+export function openDb(file: string): DB {
+  if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
+  const db = new Database(file);
+  db.exec(SCHEMA);
+  return db;
+}
+
+export const j = <T>(s: string | null | undefined, fallback: T): T => {
+  if (s == null) return fallback;
+  try {
+    return JSON.parse(s) as T;
+  } catch {
+    return fallback;
+  }
+};
+export const nowIso = () => new Date().toISOString();

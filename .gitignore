@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.expo/
+web-build/
+*.log
+.env
+.env.*
+!.env.example
+apps/api/data/
+apps/api/uploads/
+ios/
+android/
+coverage/
+.DS_Store

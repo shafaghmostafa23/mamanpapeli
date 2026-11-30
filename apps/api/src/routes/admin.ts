@@ -1,0 +1,283 @@
+import type { FastifyInstance } from 'fastify';
+import bcrypt from 'bcryptjs';
+import { z } from 'zod';
+import { ROLES, parseJ, type AdminStudentDTO } from '@mp/shared';
+import type { DB } from '../db.ts';
+import { j, nowIso } from '../db.ts';
+import {
+  HttpError,
+  PHONE_MSG,
+  assertStudentVisible,
+  bad,
+  forbidden,
+  makeGuards,
+  normPhone,
+  notFound,
+  requireArea,
+  scopeFilter,
+  type StaffCtx,
+  type StaffRow,
+  type StudentRow,
+} from '../core.ts';
+import { birthText, messageDTO, notify, requestDTO, staffDTO, uploadUrl, type MessageRow, type RequestRow } from '../repo.ts';
+import { finishedExams, reviewDTO, studentPoints } from '../exams.ts';
+import { saveUpload } from '../uploads.ts';
+
+const access = z.object({ bank: z.enum(['none', 'view', 'full']), app: z.enum(['none', 'view', 'full']), team: z.enum(['none', 'view', 'full']) });
+
+function studentsFor(db: DB, me: StaffCtx): StudentRow[] {
+  const sc = scopeFilter(me);
+  return (sc == null
+    ? db.prepare('SELECT * FROM students ORDER BY id').all()
+    : db.prepare('SELECT * FROM students WHERE mentor_id = ? ORDER BY id').all(sc)) as StudentRow[];
+}
+
+function adminStudentDTO(db: DB, s: StudentRow): AdminStudentDTO {
+  const ex = db
+    .prepare(`SELECT COUNT(*) n, AVG((c - w/3.0) * 100.0 / n) avg, MAX(finished_at) last FROM exams WHERE student_id = ? AND status='finished'`)
+    .get(s.id) as { n: number; avg: number | null; last: string | null };
+  const lastEx = db.prepare(`SELECT name FROM exams WHERE student_id = ? AND status='finished' ORDER BY finished_at DESC LIMIT 1`).get(s.id) as { name: string } | undefined;
+  const lm = db.prepare('SELECT m.*, st.name by_name FROM messages m LEFT JOIN staff st ON st.id = m.staff_id WHERE m.student_id = ? ORDER BY m.id DESC LIMIT 1').get(s.id) as MessageRow | undefined;
+  const unread = (db.prepare('SELECT COUNT(*) n FROM messages WHERE student_id = ? AND from_student = 1 AND read_at IS NULL').get(s.id) as { n: number }).n;
+  const mentor = s.mentor_id ? (db.prepare('SELECT name FROM staff WHERE id = ?').get(s.mentor_id) as { name: string } | undefined) : undefined;
+  return {
+    id: s.id,
+    code: s.code,
+    name: s.name,
+    phone: s.phone,
+    grade: s.grade,
+    field: s.field,
+    school: s.school,
+    birth: birthText(s.birth),
+    mentorId: s.mentor_id,
+    mentorName: mentor?.name ?? null,
+    joinedAt: s.created_at,
+    exams: ex.n,
+    avgNeg: ex.avg,
+    lastExamAt: ex.last,
+    lastExamName: lastEx?.name ?? null,
+    lastMessage: lm ? messageDTO(lm) : null,
+    unread,
+    avatarUrl: uploadUrl(s.avatar),
+    points: studentPoints(db, s.id),
+  };
+}
+
+export default async function adminRoutes(app: FastifyInstance, { db, uploadsDir }: { db: DB; uploadsDir: string }) {
+  const { staff } = makeGuards(db);
+  const sign = (s: StaffRow) => app.jwt.sign({ kind: 'staff', id: s.id, v: s.token_ver }, { expiresIn: '14d' });
+  const getStaff = (id: number) => {
+    const s = db.prepare('SELECT * FROM staff WHERE id = ?').get(id) as StaffRow | undefined;
+    if (!s) throw notFound('عضو پیدا نشد.');
+    return s;
+  };
+
+  // ---------- public: login + accept invite ----------
+  app.post('/auth/login', async (req) => {
+    const b = z.object({ phone: z.string(), password: z.string() }).parse(req.body);
+    const phone = normPhone(b.phone);
+    if (!phone) throw bad(PHONE_MSG, { phone: PHONE_MSG });
+    const s = db.prepare('SELECT * FROM staff WHERE phone = ?').get(phone) as StaffRow | undefined;
+    if (s && s.status === 'invited') throw bad('این شماره هنوز ثبت‌نام نکرده؛ از «ثبت‌نام با دعوت» وارد شو.');
+    if (!s || !s.pass_hash || !(await bcrypt.compare(b.password, s.pass_hash))) {
+      throw new HttpError(401, 'invalid_credentials', 'شماره یا رمز عبور اشتباهه.');
+    }
+    return { token: sign(s), user: staffDTO(s) };
+  });
+
+  /** Step 1 of «ثبت‌نام با دعوت»: check the invited phone. */
+  app.post('/auth/join/check', async (req) => {
+    const { phone: raw } = z.object({ phone: z.string() }).parse(req.body);
+    const phone = normPhone(raw);
+    if (!phone) throw bad('شماره موبایل معتبر نیست.');
+    const s = db.prepare('SELECT * FROM staff WHERE phone = ?').get(phone) as StaffRow | undefined;
+    if (!s) throw bad('این شماره دعوت نشده. از مدیر تیم بخواه دعوتت کنه.');
+    if (s.status === 'active') throw bad('این شماره قبلاً ثبت‌نام کرده؛ از صفحه‌ی ورود وارد شو.');
+    return { ok: true, role: s.role };
+  });
+  app.post('/auth/join', async (req) => {
+    const b = z.object({ phone: z.string(), name: z.string(), password: z.string(), password2: z.string() }).parse(req.body);
+    const phone = normPhone(b.phone);
+    const s = phone ? (db.prepare("SELECT * FROM staff WHERE phone = ? AND status = 'invited'").get(phone) as StaffRow | undefined) : undefined;
+    if (!s) throw bad('این شماره دعوت نشده. از مدیر تیم بخواه دعوتت کنه.');
+    if (!b.name.trim()) throw bad('اسمت رو بنویس.');
+    if (b.password.length < 8) throw bad('رمز عبور حداقل ۸ کاراکتر باشه.');
+    if (b.password !== b.password2) throw bad('تکرار رمز یکی نیست.');
+    db.prepare("UPDATE staff SET name = ?, pass_hash = ?, status = 'active' WHERE id = ?").run(b.name.trim(), await bcrypt.hash(b.password, 10), s.id);
+    const n = getStaff(s.id);
+    return { token: sign(n), user: staffDTO(n) };
+  });
+
+  app.register(async (r) => {
+    r.addHook('preHandler', staff);
+
+    // ---------- me ----------
+    r.get('/me', async (req) => staffDTO(getStaff(req.staff!.id)));
+    r.patch('/me', async (req) => {
+      const b = z.object({ name: z.string(), tg: z.string().default(''), bale: z.string().default(''), title: z.string().optional(), removePhoto: z.boolean().optional() }).parse(req.body);
+      if (!b.name.trim()) throw bad('اسم رو بنویس.');
+      const clean = (x: string) => x.replace(/^@/, '').replace(/[^A-Za-z0-9_]/g, '');
+      db.prepare('UPDATE staff SET name = ?, tg = ?, bale = ?, title = COALESCE(?, title) WHERE id = ?').run(b.name.trim(), clean(b.tg), clean(b.bale), b.title ?? null, req.staff!.id);
+      if (b.removePhoto) db.prepare('UPDATE staff SET photo = NULL WHERE id = ?').run(req.staff!.id);
+      return staffDTO(getStaff(req.staff!.id));
+    });
+    r.post('/me/photo', async (req) => {
+      const f = await req.file();
+      if (!f || !f.mimetype.startsWith('image/')) throw bad('فقط تصویر');
+      const p = await saveUpload(uploadsDir, 'staff', f, 2 * 1048576, 'حجم عکس باید کمتر از ۲ مگابایت باشه.');
+      db.prepare('UPDATE staff SET photo = ? WHERE id = ?').run(p, req.staff!.id);
+      return staffDTO(getStaff(req.staff!.id));
+    });
+
+    // ---------- dashboard ----------
+    r.get('/dashboard', async (req) => {
+      const studs = studentsFor(db, req.staff!);
+      const ids = new Set(studs.map((s) => s.id));
+      const exams = (db.prepare(`SELECT student_id, n, c, w, finished_at FROM exams WHERE status='finished'`).all() as { student_id: number; n: number; c: number; w: number; finished_at: string }[]).filter((e) => ids.has(e.student_id));
+      return {
+        students: studs.map((s) => ({ id: s.id, grade: s.grade, joinedAt: s.created_at })),
+        exams: exams.map((e) => ({ studentId: e.student_id, at: e.finished_at, neg: ((e.c - e.w / 3) / e.n) * 100 })),
+      };
+    });
+
+    // ---------- profile change requests ----------
+    r.get('/requests', async (req) => {
+      const sc = scopeFilter(req.staff!);
+      const rows = db
+        .prepare(
+          `SELECT r.*, s.name student_name, st.name reviewer_name FROM profile_requests r JOIN students s ON s.id = r.student_id
+           LEFT JOIN staff st ON st.id = r.reviewer_id ${sc == null ? '' : 'WHERE s.mentor_id = ?'} ORDER BY r.id DESC`,
+        )
+        .all(...(sc == null ? [] : [sc])) as RequestRow[];
+      return rows.map(requestDTO);
+    });
+    const loadReq = (id: number, me: StaffCtx) => {
+      const rq = db.prepare('SELECT * FROM profile_requests WHERE id = ?').get(id) as RequestRow | undefined;
+      if (!rq) throw notFound('درخواست پیدا نشد.');
+      assertStudentVisible(db, me, rq.student_id);
+      if (rq.status !== 'pending') throw bad('این درخواست قبلاً بررسی شده.');
+      return rq;
+    };
+    r.post('/requests/:id/approve', async (req) => {
+      const rq = loadReq(Number((req.params as { id: string }).id), req.staff!);
+      const changes = j<{ key: string; to: string; iso?: string }[]>(rq.changes, []);
+      db.transaction(() => {
+        for (const c of changes) {
+          if (c.key === 'birth') {
+            const iso = c.iso ?? null;
+            if (iso) db.prepare('UPDATE students SET birth = ? WHERE id = ?').run(iso, rq.student_id);
+          } else if (['name', 'grade', 'field', 'school'].includes(c.key)) {
+            const v = c.key === 'grade' && c.to === 'فارغ‌التحصیل' ? 'دوازدهم' : c.to;
+            db.prepare(`UPDATE students SET ${c.key} = ? WHERE id = ?`).run(v, rq.student_id);
+          }
+        }
+        db.prepare("UPDATE profile_requests SET status = 'approved', reviewer_id = ?, reviewed_at = ? WHERE id = ?").run(req.staff!.id, nowIso(), rq.id);
+        notify(db, rq.student_id, 'request', 'درخواست تغییر اطلاعاتت تأیید شد', 'مشاورت تغییرات پروفایلت رو تأیید کرد و اعمال شد.', 'verified');
+      })();
+      return { ok: true };
+    });
+    r.post('/requests/:id/reject', async (req) => {
+      const rq = loadReq(Number((req.params as { id: string }).id), req.staff!);
+      const { reason } = z.object({ reason: z.string() }).parse(req.body);
+      if (reason.trim().length < 5) throw bad('دلیل رد رو بنویس؛ برای دانش‌آموز نمایش داده می‌شه.');
+      db.prepare("UPDATE profile_requests SET status = 'rejected', reason = ?, reviewer_id = ?, reviewed_at = ? WHERE id = ?").run(reason.trim(), req.staff!.id, nowIso(), rq.id);
+      notify(db, rq.student_id, 'request', 'درخواست تغییر اطلاعاتت رد شد', 'برای جزئیات، وضعیت درخواست رو توی پروفایل ببین.', 'cancel');
+      return { ok: true };
+    });
+
+    // ---------- students ----------
+    r.get('/students', async (req) => studentsFor(db, req.staff!).map((s) => adminStudentDTO(db, s)));
+    r.get('/mentees', async (req) =>
+      (db.prepare('SELECT * FROM students WHERE mentor_id = ? ORDER BY id').all(req.staff!.id) as StudentRow[]).map((s) => adminStudentDTO(db, s)),
+    );
+    r.get('/students/:id', async (req) => {
+      const id = Number((req.params as { id: string }).id);
+      assertStudentVisible(db, req.staff!, id);
+      const s = db.prepare('SELECT * FROM students WHERE id = ?').get(id) as StudentRow;
+      return { ...adminStudentDTO(db, s), birthJ: s.birth ? parseJ(s.birth) : null, exams: finishedExams(db, id, true).map((e) => reviewDTO(db, e)) };
+    });
+    r.put('/students/:id/mentor', async (req) => {
+      const id = Number((req.params as { id: string }).id);
+      if (req.staff!.role === 'Member') throw forbidden('فقط ادمین‌ها می‌تونن منتور رو عوض کنن.');
+      assertStudentVisible(db, req.staff!, id);
+      const { mentorId } = z.object({ mentorId: z.number().int() }).parse(req.body);
+      const m = db.prepare("SELECT * FROM staff WHERE id = ? AND status = 'active'").get(mentorId) as StaffRow | undefined;
+      if (!m) throw bad('منتور معتبر نیست.');
+      db.prepare('UPDATE students SET mentor_id = ? WHERE id = ?').run(mentorId, id);
+      return { ok: true, mentorName: m.name };
+    });
+    r.put('/students/:id/password', async (req) => {
+      const id = Number((req.params as { id: string }).id);
+      assertStudentVisible(db, req.staff!, id);
+      const s = db.prepare('SELECT mentor_id FROM students WHERE id = ?').get(id) as { mentor_id: number | null };
+      if (req.staff!.role === 'Member' && s.mentor_id !== req.staff!.id) throw forbidden();
+      const b = z.object({ password: z.string(), password2: z.string() }).parse(req.body);
+      if (b.password.length < 6) throw bad('رمز باید حداقل ۶ کاراکتر باشه.');
+      if (b.password !== b.password2) throw bad('تکرار رمز یکی نیست.');
+      db.prepare('UPDATE students SET pass_hash = ?, token_ver = token_ver + 1 WHERE id = ?').run(await bcrypt.hash(b.password, 10), id);
+      return { ok: true };
+    });
+
+    // ---------- chat ----------
+    r.get('/students/:id/chat', async (req) => {
+      const id = Number((req.params as { id: string }).id);
+      assertStudentVisible(db, req.staff!, id);
+      db.prepare('UPDATE messages SET read_at = ? WHERE student_id = ? AND from_student = 1 AND read_at IS NULL').run(nowIso(), id);
+      return (db.prepare('SELECT m.*, st.name by_name FROM messages m LEFT JOIN staff st ON st.id = m.staff_id WHERE m.student_id = ? ORDER BY m.id').all(id) as MessageRow[]).map(messageDTO);
+    });
+    r.post('/students/:id/chat', async (req) => {
+      const id = Number((req.params as { id: string }).id);
+      assertStudentVisible(db, req.staff!, id);
+      const t = z.object({ text: z.string() }).parse(req.body).text.trim();
+      if (!t) throw bad('پیام خالیه.');
+      const mid = db.prepare('INSERT INTO messages(student_id, staff_id, from_student, text) VALUES (?,?,0,?)').run(id, req.staff!.id, t).lastInsertRowid;
+      return messageDTO(db.prepare('SELECT m.*, st.name by_name FROM messages m LEFT JOIN staff st ON st.id = m.staff_id WHERE m.id = ?').get(mid) as MessageRow);
+    });
+
+    // ---------- team ----------
+    r.get('/team', async (req) => {
+      requireArea(req.staff!, 'team', 'view');
+      const rows = db.prepare('SELECT * FROM staff ORDER BY CASE role WHEN \'Owner\' THEN 0 WHEN \'Super Admin\' THEN 1 WHEN \'Admin\' THEN 2 ELSE 3 END, id').all() as StaffRow[];
+      return rows.map((s) => ({ ...staffDTO(s), students: (db.prepare('SELECT COUNT(*) n FROM students WHERE mentor_id = ?').get(s.id) as { n: number }).n }));
+    });
+    /** Active staff (for mentor pickers) — visible to everyone. */
+    r.get('/mentors', async () =>
+      (db.prepare("SELECT * FROM staff WHERE status = 'active' ORDER BY id").all() as StaffRow[]).map((s) => ({ id: s.id, name: s.name, role: s.role })),
+    );
+    r.post('/team/invite', async (req) => {
+      requireArea(req.staff!, 'team', 'full');
+      const b = z.object({ phone: z.string(), role: z.enum(['Admin', 'Member']), access, scope: z.enum(['all', 'assigned']) }).parse(req.body);
+      const phone = normPhone(b.phone);
+      if (!phone) throw bad('شماره موبایل باید ۱۱ رقم و با ۰۹ شروع بشه.');
+      if (db.prepare('SELECT 1 FROM staff WHERE phone = ?').get(phone)) throw bad('این شماره قبلاً عضو تیمه.');
+      const id = db.prepare("INSERT INTO staff(phone, role, access, scope, status) VALUES (?,?,?,?, 'invited')").run(phone, b.role, JSON.stringify(b.access), b.scope).lastInsertRowid;
+      // SMS delivery is an integration point; the invitee signs up in the panel with this phone.
+      return staffDTO(getStaff(Number(id)));
+    });
+    r.put('/team/:id', async (req) => {
+      requireArea(req.staff!, 'team', 'full');
+      const id = Number((req.params as { id: string }).id);
+      const t = getStaff(id);
+      if (t.role === 'Owner') throw forbidden('دسترسی Owner قابل تغییر نیست.');
+      if (t.role === 'Super Admin' && req.staff!.role !== 'Owner') throw forbidden();
+      const b = z.object({ role: z.enum(ROLES), access, scope: z.enum(['all', 'assigned']) }).parse(req.body);
+      if ((b.role === 'Owner' || b.role === 'Super Admin') && req.staff!.role !== 'Owner') throw forbidden('فقط Owner می‌تونه Super Admin تعیین کنه.');
+      if (b.role === 'Owner') throw forbidden('Owner فقط یکیه.');
+      db.prepare('UPDATE staff SET role = ?, access = ?, scope = ? WHERE id = ?').run(b.role, JSON.stringify(b.access), b.scope, id);
+      return staffDTO(getStaff(id));
+    });
+    r.delete('/team/:id', async (req) => {
+      requireArea(req.staff!, 'team', 'full');
+      const id = Number((req.params as { id: string }).id);
+      const t = getStaff(id);
+      if (t.role === 'Owner') throw forbidden('Owner حذف نمی‌شه.');
+      if (id === req.staff!.id) throw bad('خودت رو نمی‌تونی حذف کنی.');
+      const owner = db.prepare("SELECT id FROM staff WHERE role = 'Owner' ORDER BY id LIMIT 1").get() as { id: number };
+      db.transaction(() => {
+        db.prepare('UPDATE students SET mentor_id = ? WHERE mentor_id = ?').run(owner.id, id);
+        db.prepare('DELETE FROM staff WHERE id = ?').run(id);
+      })();
+      return { ok: true, movedTo: owner.id };
+    });
+  });
+}
