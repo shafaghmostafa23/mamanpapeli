@@ -190,7 +190,8 @@ export function Input({ error, ltr, size = 15.5, w = 400, style, multiline, ...r
           borderColor: error ? C.errRing : 'rgba(42,31,45,.07)',
           paddingHorizontal: 16,
           paddingVertical: multiline ? 12 : 0,
-          fontSize: size,
+          // iOS Safari zooms the page into inputs under 16px; keep web inputs at 16px+
+          fontSize: Platform.OS === 'web' ? Math.max(16, size) : size,
           fontFamily: FAMILY[w],
           color: C.ink,
           textAlign: 'right',

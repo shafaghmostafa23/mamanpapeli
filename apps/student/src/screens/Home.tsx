@@ -1,7 +1,7 @@
 // Home and the «آزمون‌ها» list.
 import React from 'react';
 import { Image, ScrollView, View } from 'react-native';
-import { C, fa, fmtDT, lessonColor, nf, pct, type ExamSummary } from '@mp/shared';
+import { C, fa, fmtDT, lessonColor, nf, pct, type AvatarCrop, type ExamSummary } from '@mp/shared';
 import { useApp } from '../store';
 import { fileUrl } from '../api';
 import { Icon, T, Tile3D, shadow } from '../ui/base';
@@ -9,12 +9,97 @@ import { Bars, Deco, Glass, Marquee, Press } from '../ui/kit';
 import type { DateFilter } from '../store';
 import { passFilter } from '../filters';
 
+/**
+ * Position of a photo inside a round frame of `size`: the crop's focal point (x, y in 0..1 of the image)
+ * sits at the centre, zoom z ≥ 1 over «cover», clamped so the frame is always filled.
+ */
+export function cropBox(c: AvatarCrop | null | undefined, size: number) {
+  if (!c) return null;
+  const k = (size / Math.min(c.w, c.h)) * Math.max(1, c.z);
+  const W = c.w * k;
+  const H = c.h * k;
+  const left = Math.min(0, Math.max(size - W, size / 2 - c.x * W));
+  const top = Math.min(0, Math.max(size - H, size / 2 - c.y * H));
+  return { position: 'absolute' as const, width: W, height: H, left, top };
+}
+
+/** Round photo that respects the chosen crop (falls back to «cover» centred). */
+export function CroppedPhoto({ url, crop, size }: { url: string; crop: AvatarCrop | null | undefined; size: number }) {
+  const box = cropBox(crop, size);
+  return box ? <Image source={{ uri: url }} style={box} /> : <Image source={{ uri: url }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />;
+}
+
 export function Avatar({ size, border = 3, font = 18 }: { size: number; border?: number; font?: number }) {
   const { s } = useApp();
   const url = fileUrl(s.me?.avatarUrl);
+  const inner = size - border * 2;
   return (
     <View style={{ width: size, height: size, borderRadius: size / 2, borderWidth: border, borderColor: 'rgba(255,255,255,.95)', backgroundColor: C.lilac, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', ...shadow(6, 18, 'rgb(110,60,100)', 0.12) }}>
-      {url ? <Image source={{ uri: url }} style={{ width: '100%', height: '100%' }} /> : <T s={font} w={800} c={C.lilacNight}>{s.me?.name.trim()[0] ?? 'پ'}</T>}
+      {url ? <CroppedPhoto url={url} crop={s.me?.avatarCrop} size={inner} /> : <T s={font} w={800} c={C.lilacNight}>{s.me?.name.trim()[0] ?? 'پ'}</T>}
+    </View>
+  );
+}
+
+/** Large empty-state illustration built from the app's own UI: a question card, options, score ring. */
+export function EmptyExamsArt({ size = 280 }: { size?: number }) {
+  const k = size / 280;
+  const opt = (on: boolean, w: number) => (
+    <View style={{ height: 22 * k, borderRadius: 11 * k, flexDirection: 'row', alignItems: 'center', gap: 6 * k, paddingHorizontal: 6 * k, backgroundColor: on ? 'rgba(236,224,248,.95)' : 'rgba(255,255,255,.9)', borderWidth: 1, borderColor: on ? '#B892DC' : 'rgba(42,31,45,.06)' }}>
+      <View style={{ width: 12 * k, height: 12 * k, borderRadius: 6 * k, backgroundColor: on ? C.lilacDeep : 'rgba(42,31,45,.08)' }} />
+      <View style={{ height: 5 * k, width: w * k, borderRadius: 3, backgroundColor: on ? 'rgba(123,82,176,.45)' : 'rgba(42,31,45,.12)' }} />
+    </View>
+  );
+  return (
+    <View style={{ width: size, height: size * 0.86, alignSelf: 'center' }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Deco t={8 * k} l={4 * k} s={70 * k} radius={22 * k} bg="#DABFEA" rot={16} opacity={0.8} />
+      <Deco t={150 * k} r={0} s={54 * k} radius={27 * k} bg="#BBE7E1" />
+      <Deco b={6 * k} l={30 * k} s={26 * k} radius={7 * k} bg="#FEECC8" rot={45} />
+      <Deco t={20 * k} r={40 * k} s={14 * k} radius={4 * k} bg="#F566AA" rot={45} opacity={0.7} />
+      {/* question card */}
+      <View style={{ position: 'absolute', top: 34 * k, left: 46 * k, width: 176 * k, padding: 12 * k, gap: 7 * k, borderRadius: 22 * k, backgroundColor: 'rgba(255,255,255,.95)', borderWidth: 1, borderColor: C.glassBorder, transform: [{ rotate: '-6deg' }], ...shadow(16, 34, 'rgb(110,60,100)', 0.14) }}>
+        <View style={{ flexDirection: 'row', gap: 5 * k }}>
+          <View style={{ height: 12 * k, width: 46 * k, borderRadius: 6 * k, backgroundColor: 'rgba(187,231,225,.8)' }} />
+          <View style={{ height: 12 * k, width: 30 * k, borderRadius: 6 * k, backgroundColor: 'rgba(254,236,200,.95)' }} />
+        </View>
+        <View style={{ height: 7 * k, width: '92%', borderRadius: 4, backgroundColor: 'rgba(42,31,45,.16)' }} />
+        <View style={{ height: 7 * k, width: '64%', borderRadius: 4, backgroundColor: 'rgba(42,31,45,.16)' }} />
+        <View style={{ gap: 5 * k, marginTop: 3 * k }}>
+          {opt(false, 70)}
+          {opt(true, 96)}
+          {opt(false, 56)}
+          {opt(false, 82)}
+        </View>
+      </View>
+      {/* score ring badge */}
+      <View style={{ position: 'absolute', top: 150 * k, right: 26 * k, width: 84 * k, height: 84 * k, borderRadius: 42 * k, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', borderWidth: 7 * k, borderColor: C.pinkSoft, transform: [{ rotate: '8deg' }], ...shadow(14, 28, C.pink, 0.22) }}>
+        <T s={19 * k} w={800} lh={1.2}>۸۵٪</T>
+        <T s={9 * k} c={C.text2}>نتیجه</T>
+      </View>
+      {/* pencil tile */}
+      <View style={{ position: 'absolute', top: 6 * k, right: 56 * k, transform: [{ rotate: '12deg' }] }}>
+        <Tile3D size={50 * k} radius={16 * k} icon="edit_note" iconSize={28 * k} bg={C.pink} fg="#fff" />
+      </View>
+      {/* timer chip */}
+      <View style={{ position: 'absolute', bottom: 24 * k, left: 70 * k, height: 30 * k, paddingHorizontal: 10 * k, borderRadius: 15 * k, flexDirection: 'row', alignItems: 'center', gap: 4 * k, backgroundColor: 'rgba(255,255,255,.95)', ...shadow(8, 18, 'rgb(110,60,100)', 0.1) }}>
+        <Icon name="schedule" size={15 * k} color={C.mintDeep} />
+        <T s={11 * k} w={700} c={C.mintDeep}>۱۰:۰۰</T>
+      </View>
+    </View>
+  );
+}
+
+/** Full empty state: illustration + title + text + big CTA. */
+export function EmptyExams({ onBuild, compact }: { onBuild: () => void; compact?: boolean }) {
+  const { tx } = useApp();
+  return (
+    <View style={{ alignItems: 'center', paddingVertical: compact ? 4 : 12, paddingHorizontal: 8 }}>
+      <EmptyExamsArt size={compact ? 230 : 280} />
+      <T s={compact ? 19 : 21} w={800} center style={{ marginTop: 8, letterSpacing: -0.2 }}>{tx('exams.emptyTitle')}</T>
+      <T s={13.5} c={C.text2} lh={1.9} center style={{ marginTop: 6, maxWidth: 300 }}>{tx('exams.emptyBody')}</T>
+      <Press onPress={onBuild} scale={0.96} style={{ marginTop: 18, height: 56, alignSelf: 'stretch', borderRadius: 28, backgroundColor: C.pink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, ...shadow(12, 26, C.pink, 0.28) }}>
+        <Icon name="add" size={22} color="#fff" w={500} />
+        <T s={16} w={800} c="#fff">ساخت اولین آزمون</T>
+      </Press>
     </View>
   );
 }
@@ -29,7 +114,7 @@ function GlassIconBtn({ icon, onPress, dot, label }: { icon: string; onPress: ()
 }
 
 export function Home({ openBuilder, openHelp }: { openBuilder: () => void; openHelp: () => void }) {
-  const { s, go } = useApp();
+  const { s, go, tx } = useApp();
   const hist = s.history ?? [];
   const has = hist.length > 0;
   const last = hist[hist.length - 1];
@@ -57,7 +142,7 @@ export function Home({ openBuilder, openHelp }: { openBuilder: () => void; openH
             <GlassIconBtn icon="notifications" onPress={() => go('notifs', { notifReturn: 'home' })} dot={unread} label="اعلان‌ها" />
           </View>
         </View>
-        <T s={25} w={800} lh={1.5} style={{ marginTop: 2, maxWidth: 260, letterSpacing: -0.3 }}>{has ? 'امروز وقت یه آزمون تازه‌ست' : 'اولین آزمونت رو بساز'}</T>
+        <T s={25} w={800} lh={1.5} style={{ marginTop: 2, maxWidth: 260, letterSpacing: -0.3 }}>{has ? 'امروز وقت یه آزمون تازه‌ست' : tx('home.emptyTitle')}</T>
         <Press onPress={openBuilder} scale={0.96} style={{ alignSelf: 'flex-start', marginTop: 16, height: 46, paddingHorizontal: 20, borderRadius: 23, backgroundColor: C.pink, flexDirection: 'row', alignItems: 'center', gap: 6, ...shadow(10, 22, C.pink, 0.22) }}>
           <T s={14.5} w={700} c="#fff">ساخت آزمون</T>
           <Icon name="arrow_back" size={19} color="#fff" w={400} />
@@ -70,7 +155,7 @@ export function Home({ openBuilder, openHelp }: { openBuilder: () => void; openH
             <Glass strong style={{ paddingVertical: 14, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
               <MentorAvatar size={48} font={19} dot={mUnread} />
               <View style={{ flex: 1, minWidth: 0 }}>
-                <T s={12} c={C.text2}>منتور تو</T>
+                <T s={12} w={700} c={C.pinkDark}>{tx('mentor.title')}</T>
                 <T s={15} w={700}>{mentor.name}</T>
                 <Marquee s={12.5} w={mUnread ? 700 : 400} c={mUnread ? C.pinkDark : C.text2} style={{ marginTop: 2 }}>
                   {lastMsg ? (lastMsg.fromStudent ? 'تو: ' : '') + lastMsg.text : 'پیام بده'}
@@ -94,29 +179,20 @@ export function Home({ openBuilder, openHelp }: { openBuilder: () => void; openH
                 </View>
                 <View style={{ alignItems: 'flex-end' }}>
                   <T s={28} w={800} lh={1.15}>{pct(last.neg)}</T>
-                  <T s={11} c={C.text2}>با نمره منفی</T>
+                  <T s={11} c={C.text2}>{last.kind === 'desc' ? 'درصد' : 'با نمره منفی'}</T>
                 </View>
               </View>
-              <Bars parts={[{ w: (last.c / last.n) * 100, c: C.mintBar }, { w: (last.w / last.n) * 100, c: C.wrongBar }]} />
+              <Bars parts={[{ w: (last.c / last.n) * 100, c: C.mintBar }, { w: (last.w / last.n) * 100, c: C.wrongBar }, { w: (last.b / last.n) * 100, c: C.blankBar }]} />
               <View style={{ flexDirection: 'row', gap: 14 }}>
-                <T s={12} c={C.text2}>صحیح {fa(last.c)}</T>
-                <T s={12} c={C.text2}>غلط {fa(last.w)}</T>
-                <T s={12} c={C.text2}>نزده {fa(last.b)}</T>
+                <T s={12} c={C.mintInk}>صحیح {fa(last.c)}</T>
+                <T s={12} c="#9A2E48">غلط {fa(last.w)}</T>
+                <T s={12} c={C.blankInk}>نزده {fa(last.b)}</T>
               </View>
             </Glass>
           </Press>
         ) : (
-          <Glass strong radius={24} style={{ padding: 20, flexDirection: 'row', gap: 14, alignItems: 'center' }}>
-            <View style={{ width: 64, height: 64 }}>
-              <View style={{ position: 'absolute', inset: 0, borderRadius: 20, backgroundColor: '#FEECC8', transform: [{ rotate: '-8deg' }] }} />
-              <View style={{ position: 'absolute', inset: 8, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="auto_stories" size={26} color={C.vanillaInk} />
-              </View>
-            </View>
-            <View style={{ flex: 1 }}>
-              <T s={15.5} w={700}>هنوز آزمونی ندادی</T>
-              <T s={13} c={C.text2} lh={1.8} style={{ marginTop: 2 }}>بعد از اولین آزمون، کارنامه و روند پیشرفتت اینجا نشون داده می‌شه.</T>
-            </View>
+          <Glass strong radius={28} style={{ padding: 18 }}>
+            <EmptyExams onBuild={openBuilder} compact />
           </Glass>
         )}
       </View>
@@ -167,6 +243,15 @@ export function Exams({ openBuilder, fx, chips, openFilter }: { openBuilder: () 
   const { s, set, openReview } = useApp();
   const hist = s.history ?? [];
   const list = hist.filter((x) => passFilter(x, fx)).reverse();
+  if (s.history && !hist.length)
+    return (
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, paddingTop: 6, paddingHorizontal: 20, paddingBottom: 110 }} showsVerticalScrollIndicator={false}>
+        <T s={27} w={800} style={{ letterSpacing: -0.3 }}>آزمون‌ها</T>
+        <View style={{ flex: 1, justifyContent: 'center', paddingTop: 10 }}>
+          <EmptyExams onBuild={openBuilder} />
+        </View>
+      </ScrollView>
+    );
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: 6, paddingHorizontal: 20, paddingBottom: 110, gap: 20 }} showsVerticalScrollIndicator={false}>
       <T s={27} w={800} style={{ letterSpacing: -0.3 }}>آزمون‌ها</T>
@@ -231,6 +316,10 @@ function ExamCard({ x, onMore, onLessons, onOpen }: { x: ExamSummary; onMore: ()
         <View style={{ height: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: 'rgba(42,31,45,.05)', justifyContent: 'center' }}>
           <T s={12.5} w={600} c={C.body2}>{fa(x.n)} سؤال</T>
         </View>
+        <View style={{ height: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: x.kind === 'desc' ? 'rgba(187,231,225,.55)' : 'rgba(218,191,234,.4)', justifyContent: 'center' }}>
+          <T s={12} w={700} c={x.kind === 'desc' ? C.mintInk : C.lilacInk}>{x.kind === 'desc' ? 'تشریحی' : 'تستی'}</T>
+        </View>
+        <T s={12.5} w={800}>{pct(x.neg)}</T>
         <T s={11.5} c={C.muted}>{fmtDT(x.finishedAt)}</T>
       </View>
       <Press onPress={onOpen} scale={0.98} style={{ height: 42, borderRadius: 21, backgroundColor: 'rgba(194,49,116,.08)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 }}>

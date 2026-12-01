@@ -41,7 +41,7 @@ export function Backdrop({ onPress }: { onPress: () => void }) {
 
 // ---------- prep («آزمونت آماده‌ست!») + countdown ----------
 export function Prep() {
-  const { s, set, startSession } = useApp();
+  const { s, set, startSession, tx } = useApp();
   const ex = s.pendingExam!;
   const start = () => {
     set({ sheet: null, countdown: 3 });
@@ -67,7 +67,7 @@ export function Prep() {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <View style={shadow(6, 16, C.pink, 0.18)}><Logo kind="prep" /></View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <T s={13} w={700} c={C.pink}>آزمونت آماده‌ست!</T>
+          <T s={13} w={700} c={C.pink}>{tx('prep.kicker')}{ex.kind === 'desc' ? ' · تشریحی' : ''}</T>
           <T s={21} w={800} numberOfLines={1} style={{ letterSpacing: -0.3 }}>{ex.name}</T>
         </View>
         <CloseBtn onPress={() => set({ sheet: null })} />
@@ -87,14 +87,15 @@ export function Prep() {
       </View>
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start', marginTop: 14 }}>
         <Icon name="info" size={18} color={C.text2} />
-        <T s={12.5} c={C.body2} lh={1.9} style={{ flex: 1 }}>یعنی حدود {fa(Math.round(ex.std / ex.n))} ثانیه برای هر سؤال. وقتی این زمان تموم بشه، خودت انتخاب می‌کنی ادامه بدی یا آزمون رو ببندی.</T>
+        <T s={12.5} c={C.body2} lh={1.9} style={{ flex: 1 }}>{ex.kind === 'desc' ? tx('prep.noteDesc') : tx('prep.note', { sec: Math.round(ex.std / ex.n) })}</T>
       </View>
-      <PrimaryBtn label="شروع آزمون" iconLeft="play_arrow" h={56} size={16.5} onPress={start} style={{ marginTop: 18, ...shadow(12, 28, C.pink, 0.3) }} />
+      <PrimaryBtn label={tx('prep.cta')} iconLeft="play_arrow" h={56} size={16.5} onPress={start} style={{ marginTop: 18, ...shadow(12, 28, C.pink, 0.3) }} />
     </Sheet>
   );
 }
 
 export function Countdown({ n }: { n: number }) {
+  const { tx } = useApp();
   const a = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     a.setValue(0);
@@ -109,7 +110,7 @@ export function Countdown({ n }: { n: number }) {
           <T s={96} w={800} c={C.pink} lh={1.1}>{fa(n)}</T>
         </Animated.View>
       </View>
-      <T s={16} w={600} c={C.body2} style={{ marginTop: 22 }}>آماده باش، آزمون شروع می‌شه</T>
+      <T s={16} w={600} c={C.body2} style={{ marginTop: 22 }}>{tx('countdown.text')}</T>
     </View>
   );
 }
@@ -150,31 +151,31 @@ export function NavSheet() {
 }
 
 export function FinishSheet() {
-  const { s, set, finish } = useApp();
+  const { s, set, finish, tx } = useApp();
   const ss = s.session!;
   const blanks = ss.ans.filter((x) => x == null).length;
   const [busy, setBusy] = useState(false);
   return (
     <Sheet pad={[8, 24, 38]} bg="rgba(255,251,253,.94)">
-      <T s={20} w={800}>آزمون رو تموم کنیم؟</T>
+      <T s={20} w={800}>{tx('finish.title')}</T>
       <T s={14} c="#6E5E70" lh={1.9} style={{ marginTop: 6 }}>
-        {blanks ? fa(blanks) + ' سؤال رو هنوز جواب ندادی. سؤال‌های نزده نمره‌ی منفی ندارن.' : 'به همه‌ی سؤال‌ها جواب دادی. آماده‌ی دیدن نتیجه‌ای؟'}
+        {blanks ? tx('finish.blanks', { n: blanks }) : tx('finish.done')}
       </T>
       {blanks ? (
         <Press onPress={() => set({ session: { ...ss, qi: ss.ans.findIndex((x) => x == null), qTick: ss.qTick + 1 }, sheet: null })} style={{ marginTop: 10, alignSelf: 'flex-start', backgroundColor: 'rgba(254,236,200,.8)', borderRadius: 14, paddingVertical: 8, paddingHorizontal: 12 }}>
-          <T s={12.5} w={600} c="#6B4C12">برو به اولین سؤال نزده</T>
+          <T s={12.5} w={600} c="#6B4C12">{ss.exam.kind === 'desc' ? 'برو به اولین سؤال تصحیح‌نشده' : 'برو به اولین سؤال نزده'}</T>
         </Press>
       ) : null}
       <View style={{ flexDirection: 'row', gap: 10, marginTop: 20 }}>
-        <GhostBtn flat label="ادامه آزمون" onPress={() => set({ sheet: null })} style={{ flex: 1 }} />
-        <PrimaryBtn label="پایان آزمون" h={52} size={14.5} busy={busy} onPress={async () => (setBusy(true), await finish(), setBusy(false))} style={{ flex: 1 }} />
+        <GhostBtn flat label={tx('finish.back')} onPress={() => set({ sheet: null })} style={{ flex: 1 }} />
+        <PrimaryBtn label={tx('finish.cta')} h={52} size={14.5} busy={busy} onPress={async () => (setBusy(true), await finish(), setBusy(false))} style={{ flex: 1 }} />
       </View>
     </Sheet>
   );
 }
 
 export function TimeUpSheet() {
-  const { s, set, finish } = useApp();
+  const { s, set, finish, tx } = useApp();
   const ss = s.session!;
   const answered = ss.ans.filter((x) => x != null).length;
   return (
@@ -186,12 +187,12 @@ export function TimeUpSheet() {
             <Icon name="hourglass_bottom" size={32} color={C.vanillaInk} />
           </View>
         </View>
-        <T s={16.5} w={700} lh={1.9} center style={{ marginTop: 16 }}>زمان استاندارد آزمونت تموم شده. می‌خوای آزمون رو پایان بدی یا ادامه بدی؟</T>
+        <T s={16.5} w={700} lh={1.9} center style={{ marginTop: 16 }}>{tx('timeup.body')}</T>
         <T s={12.5} c={C.text2} style={{ marginTop: 4 }}>{fa(answered)} پاسخ‌داده · {fa(ss.exam.n - answered)} نزده</T>
       </View>
       <View style={{ flexDirection: 'row', gap: 10, marginTop: 20 }}>
-        <GhostBtn flat label="ادامه آزمون" onPress={() => set({ sheet: null })} style={{ flex: 1 }} />
-        <PrimaryBtn label="پایان آزمون" h={52} size={14.5} onPress={finish} style={{ flex: 1 }} />
+        <GhostBtn flat label={tx('finish.back')} onPress={() => set({ sheet: null })} style={{ flex: 1 }} />
+        <PrimaryBtn label={tx('finish.cta')} h={52} size={14.5} onPress={finish} style={{ flex: 1 }} />
       </View>
     </Sheet>
   );
@@ -217,7 +218,7 @@ export function ExLessonsSheet() {
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <T s={12} c={C.mintInk}>درست {fa(l.c)}</T>
               <T s={12} c="#9A2E48">غلط {fa(l.w)}</T>
-              <T s={12} c={C.text2}>نزده {fa(l.b)}</T>
+              <T s={12} c={C.blankInk}>نزده {fa(l.b)}</T>
             </View>
           </View>
         ))}
@@ -279,7 +280,7 @@ export function ExMoreSheet() {
 
 // ---------- points explainer ----------
 export function PtsInfoSheet() {
-  const { s, set, pointsCfg } = useApp();
+  const { s, set, pointsCfg, tx } = useApp();
   const e = s.result!.exam;
   const sf = speedFactor(e.time, e.std);
   const l0 = e.perLesson[0]?.lesson ?? e.lessons[0]!;
@@ -293,7 +294,7 @@ export function PtsInfoSheet() {
     : fa(e.c) + ' × ' + fa(cfg?.spdPts ?? 10) + ' × ضریب ' + fa(Math.round(sf * 100)) + '٪ = ' + nf(e.points.spd);
   return (
     <Sheet maxH="88%" scroll>
-      <SheetTitle title="امتیاز چطور حساب می‌شه؟" onClose={() => set({ sheet: null })} />
+      <SheetTitle title={tx('pts.title')} onClose={() => set({ sheet: null })} />
       <View style={{ gap: 10 }}>
         <View style={{ borderRadius: 20, backgroundColor: 'rgba(218,191,234,.32)', paddingVertical: 14, paddingHorizontal: 16 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -301,7 +302,7 @@ export function PtsInfoSheet() {
             <T s={14.5} w={800} c={C.lilacNight} style={{ flex: 1 }}>امتیاز دقت</T>
             <T s={14.5} w={800} c={C.lilacNight}>{nf(e.points.acc)}+</T>
           </View>
-          <T s={13} lh={1.9} c={C.body2} style={{ marginTop: 6 }}>هر پاسخ درست، امتیاز درس خودش رو داره. پاسخ غلط و نزده امتیاز دقت نداره.</T>
+          <T s={13} lh={1.9} c={C.body2} style={{ marginTop: 6 }}>{tx('pts.acc')}</T>
           <T s={13} w={700} c={C.lilacNight} style={{ marginTop: 6 }}>{accF}</T>
         </View>
         <View style={{ borderRadius: 20, backgroundColor: 'rgba(187,231,225,.4)', paddingVertical: 14, paddingHorizontal: 16 }}>
@@ -310,7 +311,7 @@ export function PtsInfoSheet() {
             <T s={14.5} w={800} c={C.mintInk} style={{ flex: 1 }}>امتیاز سرعت</T>
             <T s={14.5} w={800} c={C.mintInk}>{nf(e.points.spd)}+</T>
           </View>
-          <T s={13} lh={1.9} c={C.body2} style={{ marginTop: 6 }}>اگه آزمون رو در نصف زمان استاندارد یا کمتر تموم کنی، امتیاز سرعت کامل می‌گیری؛ هرچی به زمان استاندارد نزدیک‌تر بشی کمتر می‌شه و بعد از اون صفره. فقط پاسخ‌های درست حساب می‌شن.</T>
+          <T s={13} lh={1.9} c={C.body2} style={{ marginTop: 6 }}>{tx('pts.spd')}</T>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 }}>
             <T s={12} c="#226A60">زمان تو {dur(e.time)}</T>
             <T s={12} c="#226A60">استاندارد {dur(e.std)}</T>
@@ -332,7 +333,7 @@ export function PtsInfoSheet() {
 }
 
 export function CompInfoSheet() {
-  const { set } = useApp();
+  const { set, tx } = useApp();
   const rules = [
     { t: 'چه کسانی توی گروهن؟', b: 'دانش‌آموزای هم‌مقطع و هم‌رشته که مشاور به این گروه اضافه کرده.', icon: 'group', bg: 'rgba(218,191,234,.5)', fg: C.lilacDeep },
     { t: 'دوره‌ی رقابت', b: 'هر دوره یک هفته‌ست (شنبه تا جمعه). رتبه‌ها هر شب به‌روز می‌شن و آخر هفته صفر می‌شن.', icon: 'event_repeat', bg: 'rgba(187,231,225,.55)', fg: C.mintDeep },
@@ -341,9 +342,9 @@ export function CompInfoSheet() {
   ];
   return (
     <Sheet maxH="84%" scroll pad={[8, 22, 36]} bg="rgba(255,251,253,.95)">
-      <SheetTitle title="گروه رقابتی چطور کار می‌کنه؟" onClose={() => set({ sheet: null })} />
+      <SheetTitle title={tx('comp.title')} onClose={() => set({ sheet: null })} />
       <View style={{ gap: 12 }}>
-        <T s={13.5} c="#6E5E70" lh={1.95}>مشاورت تو رو با چند دانش‌آموز هم‌مقطع توی یه گروه قرار می‌ده. هر آزمونی که توی اپ می‌دی، توی جدول گروه حساب می‌شه.</T>
+        <T s={13.5} c="#6E5E70" lh={1.95}>{tx('comp.intro')}</T>
         {rules.map((c) => (
           <View key={c.t} style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start', padding: 14, borderRadius: 18, backgroundColor: '#fff', ...shadow(4, 14, 'rgb(110,60,100)', 0.05) }}>
             <Tile3D size={38} radius={12} icon={c.icon} iconSize={20} bg={c.bg} fg={c.fg} />
@@ -364,7 +365,7 @@ export function CompInfoSheet() {
 
 // ---------- auth sheets ----------
 export function ForgotSheet() {
-  const { s, set } = useApp();
+  const { s, set, tx } = useApp();
   const sup = s.config?.support ?? { tg: 'mamanpapli_support', bale: 'mamanpapli' };
   const row = (hue: [number, number], fg: string, icon: string, title: string, id: string, url: string) => (
     <Press onPress={() => void Linking.openURL(url)} scale={0.98} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 18, backgroundColor: '#fff', ...shadow(4, 16, 'rgb(110,60,100)', 0.07) }}>
@@ -384,8 +385,8 @@ export function ForgotSheet() {
           <Icon name="lock_reset" size={30} color={C.mintDeep} />
         </View>
       </View>
-      <T s={20} w={800} style={{ marginTop: 14 }}>بازیابی رمز عبور</T>
-      <T s={13.5} c={C.body2} lh={1.95} style={{ marginTop: 4 }}>به پشتیبانی مامان پاپلی پیام بده و شماره موبایلی که باهاش ثبت‌نام کردی رو بفرست. همکارامون رمزت رو بازیابی می‌کنن.</T>
+      <T s={20} w={800} style={{ marginTop: 14 }}>{tx('forgot.title')}</T>
+      <T s={13.5} c={C.body2} lh={1.95} style={{ marginTop: 4 }}>{tx('forgot.body')}</T>
       <View style={{ gap: 10, marginTop: 18 }}>
         {row([201, 92], '#1E88C7', 'send', 'پیام در تلگرام', sup.tg, 'https://t.me/' + sup.tg)}
         {row([172, 47], C.mintDeep, 'chat', 'پیام در بله', sup.bale, 'https://ble.ir/' + sup.bale)}
@@ -552,7 +553,7 @@ function Confetto({ i, n, h }: { i: number; n: number; h: number }) {
 }
 
 export function Celebration() {
-  const { s, set } = useApp();
+  const { s, set, tx } = useApp();
   const R = s.result!;
   const [h, setH] = useState(900);
   const N = R.tier >= 70 ? 64 : 40;
@@ -580,12 +581,12 @@ export function Celebration() {
         </View>
         <View style={{ marginTop: 16, flexDirection: 'row', alignItems: 'baseline', gap: 8, backgroundColor: 'rgba(255,255,255,.7)', borderWidth: 1, borderColor: 'rgba(255,255,255,.95)', borderRadius: 20, paddingVertical: 10, paddingHorizontal: 20 }}>
           <T s={30} w={800}>{pct(R.exam.neg)}</T>
-          <T s={12.5} c={C.text2}>با نمره منفی</T>
+          <T s={12.5} c={C.text2}>{R.exam.kind === 'desc' ? 'درصد' : 'با نمره منفی'}</T>
         </View>
         <T s={14} c="#6E5E70" lh={1.9} center style={{ marginTop: 16, maxWidth: 290 }}>{R.message.b}</T>
       </View>
       <View style={{ width: '100%', paddingTop: 20, paddingHorizontal: 24, paddingBottom: 44 }}>
-        <PrimaryBtn label="دیدن کارنامه" onPress={() => set({ celebrate: false })} style={shadow(10, 24, C.pink, 0.25)} />
+        <PrimaryBtn label={tx('cel.cta')} onPress={() => set({ celebrate: false })} style={shadow(10, 24, C.pink, 0.25)} />
       </View>
     </View>
   );

@@ -1,13 +1,16 @@
 // Profile, change-request, password, mentor chat and notifications.
-import React, { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Linking, Platform, ScrollView, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Image, KeyboardAvoidingView, Linking, PanResponder, Platform, ScrollView, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import { C, FIELDS, SIGNUP_GRADES, ago, daysAgo, fa, fmtDT, jText, nf, type JDate } from '@mp/shared';
+import { C, DEFAULT_FIELDS, GRADES, GRADUATE, ago, daysAgo, fa, fmtDT, jText, nf, type JDate } from '@mp/shared';
 import { useApp } from '../store';
 import { api, ApiError, setToken } from '../api';
 import { Icon, T, Tile3D, shadow } from '../ui/base';
 import { Deco, Field, Glass, Header, Input, PrimaryBtn, Press, Seg } from '../ui/kit';
-import { Avatar, MentorAvatar } from './Home';
+import { Avatar, CroppedPhoto, MentorAvatar } from './Home';
+import { fileUrl } from '../api';
+import type { AvatarCrop } from '@mp/shared';
+import { Choice } from './Entry';
 
 function Row({ hue, fg, icon, label, onPress, color = C.ink, last }: { hue: [number, number]; fg: string; icon: string; label: string; onPress: () => void; color?: string; last?: boolean }) {
   return (
@@ -23,23 +26,48 @@ export function Profile({ openHelp }: { openHelp: () => void }) {
   const { s, set, go, toast, fail, refreshMe, logout } = useApp();
   const me = s.me!;
   const rq = s.req;
+  // crop editor: a new photo (not uploaded yet) or the current one
+  const [crop, setCrop] = useState<null | { uri: string; w: number; h: number; asset?: ImagePicker.ImagePickerAsset; init?: AvatarCrop | null }>(null);
+  const [busyAv, setBusyAv] = useState(false);
   const pickAvatar = async () => {
-    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.85 });
+    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: false, quality: 0.85 });
     if (r.canceled || !r.assets[0]) return;
     const a = r.assets[0];
     if (a.fileSize && a.fileSize > 5 * 1024 * 1024) return toast('حجم عکس باید کمتر از ۵ مگابایت باشه');
-    const fd = new FormData();
-    if (Platform.OS === 'web') {
-      const blob = await (await fetch(a.uri)).blob();
-      fd.append('file', blob, a.fileName ?? 'avatar.jpg');
-    } else {
-      fd.append('file', { uri: a.uri, name: a.fileName ?? 'avatar.jpg', type: a.mimeType ?? 'image/jpeg' } as unknown as Blob);
-    }
+    if (a.mimeType && !/^image\/(png|jpeg|webp)$/.test(a.mimeType)) return toast('فقط عکس JPG یا PNG');
+    const size = a.width && a.height ? { w: a.width, h: a.height } : await imgSize(a.uri);
+    if (!size) return toast('این عکس باز نشد؛ یه عکس دیگه انتخاب کن');
+    setCrop({ uri: a.uri, ...size, asset: a });
+  };
+  const adjustAvatar = async () => {
+    const url = fileUrl(me.avatarUrl);
+    if (!url) return pickAvatar();
+    const size = me.avatarCrop ? { w: me.avatarCrop.w, h: me.avatarCrop.h } : await imgSize(url);
+    if (!size) return toast('عکس باز نشد');
+    setCrop({ uri: url, ...size, init: me.avatarCrop });
+  };
+  const saveAvatar = async (c: AvatarCrop) => {
+    if (!crop || busyAv) return;
+    setBusyAv(true);
     try {
-      set({ me: await api.avatar(fd) });
-      toast('عکس پروفایلت عوض شد');
+      if (crop.asset) {
+        const a = crop.asset;
+        const fd = new FormData();
+        if (Platform.OS === 'web') {
+          const blob = await (await fetch(a.uri)).blob();
+          fd.append('file', blob, a.fileName ?? 'avatar.jpg');
+        } else {
+          fd.append('file', { uri: a.uri, name: a.fileName ?? 'avatar.jpg', type: a.mimeType ?? 'image/jpeg' } as unknown as Blob);
+        }
+        await api.avatar(fd);
+      }
+      set({ me: await api.avatarCrop(c) });
+      setCrop(null);
+      toast(crop.asset ? 'عکس پروفایلت عوض شد' : 'نمایش عکس ذخیره شد');
     } catch (e) {
       fail(e);
+    } finally {
+      setBusyAv(false);
     }
   };
   const openEdit = () => {
@@ -62,6 +90,7 @@ export function Profile({ openHelp }: { openHelp: () => void }) {
         : { bg: 'rgba(242,160,180,.25)', fg: '#9A2E48', icon: 'cancel', label: 'درخواستت رد شد', note: 'دلیل: ' + (rq.reason ?? '') }
     : null;
   return (
+    <View style={{ flex: 1 }}>
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: 6, paddingHorizontal: 20, paddingBottom: 40, gap: 16 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <Press onPress={() => go('home')} style={{ width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: C.glassBorder, backgroundColor: 'rgba(255,255,255,.86)', alignItems: 'center', justifyContent: 'center' }}>
@@ -78,7 +107,20 @@ export function Profile({ openHelp }: { openHelp: () => void }) {
             <Icon name="photo_camera" size={16} color="#fff" w={400} />
           </Press>
         </View>
-        <T s={11.5} c={C.text2} style={{ marginTop: 8 }}>{me.avatarUrl ? 'برای عوض کردن عکس، روی دوربین بزن' : 'عکس پروفایل اضافه کن · JPG یا PNG تا ۵ مگابایت'}</T>
+        {me.avatarUrl ? (
+          <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+            <Press onPress={adjustAvatar} style={{ height: 32, paddingHorizontal: 12, borderRadius: 16, backgroundColor: 'rgba(194,49,116,.08)', flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <Icon name="crop" size={16} color={C.pinkDark} />
+              <T s={12.5} w={700} c={C.pinkDark}>تنظیم نمایش عکس</T>
+            </Press>
+            <Press onPress={pickAvatar} style={{ height: 32, paddingHorizontal: 12, borderRadius: 16, backgroundColor: 'rgba(42,31,45,.05)', flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <Icon name="photo_camera" size={16} color={C.body2} />
+              <T s={12.5} w={700} c={C.body2}>عکس جدید</T>
+            </Press>
+          </View>
+        ) : (
+          <T s={11.5} c={C.text2} style={{ marginTop: 8 }}>عکس پروفایل اضافه کن · JPG یا PNG تا ۵ مگابایت</T>
+        )}
         <T s={21} w={800} style={{ marginTop: 12 }}>{me.name}</T>
         <T s={12.5} c={C.text2} style={{ marginTop: 2 }}>{me.grade} · {me.field} · <T s={12.5} c={C.text2} style={{ writingDirection: 'ltr' }}>{me.code}</T></T>
       </View>
@@ -164,14 +206,83 @@ export function Profile({ openHelp }: { openHelp: () => void }) {
         </Glass>
       </View>
     </ScrollView>
+    {crop ? <AvatarCropper src={crop} busy={busyAv} onCancel={() => setCrop(null)} onSave={saveAvatar} /> : null}
+    </View>
   );
   void refreshMe;
+}
+
+const imgSize = (uri: string) =>
+  new Promise<{ w: number; h: number } | null>((res) => Image.getSize(uri, (w, h) => res({ w, h }), () => res(null)));
+
+const FRAME = 248;
+/** Drag the photo and zoom to choose which part shows in the round profile picture. */
+function AvatarCropper({ src, busy, onCancel, onSave }: { src: { uri: string; w: number; h: number; init?: AvatarCrop | null }; busy: boolean; onCancel: () => void; onSave: (c: AvatarCrop) => void }) {
+  const [c, setC] = useState<AvatarCrop>(() => ({ x: src.init?.x ?? 0.5, y: src.init?.y ?? 0.5, z: src.init?.z ?? 1, w: src.w, h: src.h }));
+  const ref = useRef(c);
+  ref.current = c;
+  // keeps the focal point where the frame stays covered
+  const clamp = (x: AvatarCrop): AvatarCrop => {
+    const k = (FRAME / Math.min(x.w, x.h)) * x.z;
+    const hx = FRAME / 2 / (x.w * k);
+    const hy = FRAME / 2 / (x.h * k);
+    return { ...x, x: Math.min(1 - hx, Math.max(hx, x.x)), y: Math.min(1 - hy, Math.max(hy, x.y)) };
+  };
+  const start = useRef(c);
+  const pan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: () => true,
+        onPanResponderGrant: () => {
+          start.current = ref.current;
+        },
+        onPanResponderMove: (_, g) => {
+          const s0 = start.current;
+          const k = (FRAME / Math.min(s0.w, s0.h)) * s0.z;
+          setC(clamp({ ...s0, x: s0.x - g.dx / (s0.w * k), y: s0.y - g.dy / (s0.h * k) }));
+        },
+      }),
+    [],
+  );
+  const zoom = (d: number) => setC((x) => clamp({ ...x, z: Math.round(Math.min(3, Math.max(1, x.z + d)) * 100) / 100 }));
+  return (
+    <View style={{ position: 'absolute', inset: 0, zIndex: 50, backgroundColor: 'rgba(42,31,45,.92)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 }}>
+      <T s={18} w={800} c="#fff">کدوم قسمت عکس دیده بشه؟</T>
+      <T s={13} c="rgba(255,255,255,.7)" center lh={1.8} style={{ marginTop: 4 }}>عکس رو بکش و با دکمه‌ها بزرگ و کوچیکش کن.</T>
+      <View {...pan.panHandlers} style={{ width: FRAME, height: FRAME, borderRadius: FRAME / 2, overflow: 'hidden', marginTop: 22, backgroundColor: '#000', borderWidth: 3, borderColor: '#fff', ...(Platform.OS === 'web' ? ({ cursor: 'grab', touchAction: 'none', userSelect: 'none' } as object) : {}) }}>
+        <CroppedPhoto url={src.uri} crop={c} size={FRAME - 6} />
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 18 }}>
+        <Press accessibilityLabel="کوچیک‌تر" onPress={() => zoom(-0.25)} style={{ width: 46, height: 46, borderRadius: 23, backgroundColor: 'rgba(255,255,255,.14)', alignItems: 'center', justifyContent: 'center', opacity: c.z <= 1 ? 0.4 : 1 }}>
+          <Icon name="zoom_out" size={22} color="#fff" />
+        </Press>
+        <T s={14} w={700} c="#fff" style={{ minWidth: 54, textAlign: 'center' }}>{fa(Math.round(c.z * 100))}٪</T>
+        <Press accessibilityLabel="بزرگ‌تر" onPress={() => zoom(0.25)} style={{ width: 46, height: 46, borderRadius: 23, backgroundColor: 'rgba(255,255,255,.14)', alignItems: 'center', justifyContent: 'center', opacity: c.z >= 3 ? 0.4 : 1 }}>
+          <Icon name="zoom_in" size={22} color="#fff" />
+        </Press>
+        <Press accessibilityLabel="وسط‌چین" onPress={() => setC((x) => ({ ...x, x: 0.5, y: 0.5, z: 1 }))} style={{ width: 46, height: 46, borderRadius: 23, backgroundColor: 'rgba(255,255,255,.14)', alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="restart_alt" size={22} color="#fff" />
+        </Press>
+      </View>
+      <View style={{ flexDirection: 'row', gap: 10, marginTop: 26, alignSelf: 'stretch' }}>
+        <Press onPress={onCancel} style={{ flex: 1, height: 52, borderRadius: 26, backgroundColor: 'rgba(255,255,255,.14)', alignItems: 'center', justifyContent: 'center' }}>
+          <T s={15} w={700} c="#fff">انصراف</T>
+        </Press>
+        <PrimaryBtn label="ذخیره" h={52} size={15} busy={busy} onPress={() => onSave(clamp(c))} style={{ flex: 1 }} />
+      </View>
+    </View>
+  );
 }
 
 export function EditRequest({ openBirth, birth, setBirth }: { openBirth: () => void; birth: JDate | null; setBirth: (j: JDate | null) => void }) {
   const { s, set, go, toast } = useApp();
   const me = s.me!;
   const [ed, setEd] = useState({ name: me.name, grade: me.grade, field: me.field, school: me.school, note: '' });
+  // current values stay selectable even if the admin later removed them
+  const uniq = (a: string[]) => [...new Set(a)];
+  const grades = uniq([...(s.config?.signupGrades?.length ? s.config.signupGrades : [...GRADES, GRADUATE]), me.grade]);
+  const fields = uniq([...(s.config?.fields?.length ? s.config.fields : DEFAULT_FIELDS), me.field]);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => setBirth(me.birthJ), []); // eslint-disable-line react-hooks/exhaustive-deps
   const upd = (k: keyof typeof ed) => (v: string) => {
@@ -209,8 +320,8 @@ export function EditRequest({ openBirth, birth, setBirth }: { openBirth: () => v
             <Icon name="calendar_month" size={20} color={C.pinkDark} />
           </Press>
         </Field>
-        <Field label="مقطع تحصیلی"><Seg items={SIGNUP_GRADES.map((g) => [g, g] as [string, string])} value={ed.grade} onChange={upd('grade')} size={12.5} /></Field>
-        <Field label="رشته"><Seg items={FIELDS.map((g) => [g, g] as [string, string])} value={ed.field} onChange={upd('field')} /></Field>
+        <Field label="مقطع تحصیلی"><Choice items={grades} value={ed.grade} onChange={upd('grade')} /></Field>
+        <Field label="رشته"><Choice items={fields} value={ed.field} onChange={upd('field')} /></Field>
         <Field label="مدرسه"><Input value={ed.school} onChangeText={upd('school')} /></Field>
         <Field label="توضیح برای مشاور (اختیاری)"><Input value={ed.note} onChangeText={upd('note')} multiline placeholder="مثلاً: رشته‌ام رو عوض کردم" size={14.5} /></Field>
         {err ? (
@@ -281,7 +392,7 @@ export function Password() {
 }
 
 export function Mentor() {
-  const { s, set, go, fail } = useApp();
+  const { s, set, go, fail, tx } = useApp();
   const m = s.me?.mentor;
   const [draft, setDraft] = useState('');
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -305,7 +416,7 @@ export function Mentor() {
   const link = (url: string) => () => void Linking.openURL(url);
   return (
     <KeyboardAvoidingView style={{ flex: 1, minHeight: 0 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <Header title="منتور من" onBack={() => go('home')} />
+      <Header title={tx('mentor.title')} onBack={() => go('home')} />
       <Glass strong radius={24} style={{ marginHorizontal: 20, padding: 16, gap: 14 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
           <View style={shadow(6, 16, 'rgb(110,60,100)', 0.12)}><MentorAvatar size={62} font={24} border={3} /></View>
@@ -329,7 +440,7 @@ export function Mentor() {
           ) : null}
         </View>
       </Glass>
-      <T s={12} c={C.muted} center style={{ marginTop: 14, marginBottom: 4 }}>پیام‌ها فقط بین تو و منتورت دیده می‌شه</T>
+      <T s={12} c={C.muted} center style={{ marginTop: 14, marginBottom: 4 }}>{tx('mentor.note')}</T>
       <ScrollView ref={scroll} style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 6, paddingHorizontal: 20, gap: 8 }} onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: false })}>
         {s.chat.map((x) => {
           const mine = x.fromStudent;

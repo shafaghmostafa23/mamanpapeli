@@ -1,6 +1,6 @@
 // «تجربه‌ی اپ» (asset slots + support IDs) and «تیم و تنظیمات» (members, roles, access, invites).
 import React, { useCallback, useEffect, useState } from 'react';
-import { ASSET_SLOTS, fa, type AccessArea, type AccessLevel, type AssetSlotDTO, type StaffDTO, type StudentScope } from '@mp/shared';
+import { ASSET_SLOTS, TEXT_GROUPS, TEXT_SLOTS, fa, type AccessArea, type AccessLevel, type AssetSlotDTO, type StaffDTO, type StudentScope } from '@mp/shared';
 import { useAdmin } from '../app';
 import { ApiError, del, fileUrl, get, post, put, upload } from '../api';
 import { Avatar, Dialog, Icon, Labeled, Seg, btnGhost, btnPrimary, card, input, linkBtn } from '../ui';
@@ -19,7 +19,93 @@ const SCR: [string, string, string][] = [
   ['load', 'آماده‌سازی آزمون', 'بین ساخت آزمون و شروع'],
   ['cel', 'کارنامه', 'وقتی نتیجه بالای ۶۰٪ باشه'],
   ['sup', 'پشتیبانی', 'باتم‌شیت بازیابی رمز عبور'],
+  ['texts', 'متن‌ها', 'متن پاپ‌آپ‌ها، باتم‌شیت‌ها و صفحه‌ها'],
 ];
+/** Texts edited next to each screen's images. */
+const SCR_TEXTS: Record<string, string[]> = {
+  brand: ['صفحه‌ی شروع'],
+  onb: ['معرفی (اسلایدها)'],
+  load: ['لودینگ آزمون', 'شیت «آزمونت آماده‌ست»', 'شمارش معکوس'],
+  cel: ['جشن نتیجه'],
+  sup: ['شیت بازیابی رمز'],
+};
+
+/** Editable app texts, grouped by popup / bottom sheet. Empty = the default text. */
+function TextsEditor({ canApp, groups }: { canApp: boolean; groups?: string[] }) {
+  const { toast, fail } = useAdmin();
+  const [ov, setOv] = useState<Record<string, string> | null>(null);
+  const [val, setVal] = useState<Record<string, string>>({});
+  const [q, setQ] = useState('');
+  useEffect(() => {
+    get<{ overrides: Record<string, string> }>('/texts')
+      .then((r) => (setOv(r.overrides), setVal(r.overrides)))
+      .catch(fail);
+  }, [fail]);
+  if (!ov) return null;
+  const slots = TEXT_SLOTS.filter((t) => (!groups || groups.includes(t.group)) && (!q || (t.label + t.group + (val[t.key] ?? t.def)).includes(q)));
+  const keys = new Set(slots.map((t) => t.key));
+  const dirty = TEXT_SLOTS.some((t) => keys.has(t.key) && (val[t.key] ?? '') !== (ov[t.key] ?? ''));
+  const save = async () => {
+    try {
+      // send every override (other groups included) so nothing outside this view is lost
+      const r = await put<{ overrides: Record<string, string> }>('/texts', { ...ov, ...Object.fromEntries([...keys].map((k) => [k, val[k] ?? ''])) });
+      setOv(r.overrides);
+      setVal(r.overrides);
+      toast('متن‌ها ذخیره شد · اپ با باز شدن بعدی متن جدید رو نشون می‌ده');
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const gs = (groups ?? [...TEXT_GROUPS]).filter((g) => slots.some((t) => t.group === g));
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {!groups ? (
+        <div style={{ position: 'relative', maxWidth: 320 }}>
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجو در متن‌ها" style={{ ...input, height: 34, paddingRight: 34 }} />
+          <span style={{ position: 'absolute', right: 10, top: 8 }}><Icon name="search" size={18} color="#857685" /></span>
+        </div>
+      ) : null}
+      {gs.map((g) => (
+        <div key={g} style={{ ...card, padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ fontSize: 15, fontWeight: 700 }}>{g}</div>
+          {slots.filter((t) => t.group === g).map((t) => {
+            const v = val[t.key] ?? '';
+            const changed = v.trim() !== '' && v.trim() !== t.def;
+            const common = {
+              value: v,
+              placeholder: t.def,
+              disabled: !canApp,
+              maxLength: t.max,
+              onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setVal({ ...val, [t.key]: e.target.value }),
+            };
+            return (
+              <div key={t.key} style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>{t.label}</span>
+                  {t.vars?.length ? <span style={{ fontSize: 11.5, color: '#7B52B0' }}>باید داشته باشه: {t.vars.join('، ')}</span> : null}
+                  {changed && canApp ? <button onClick={() => setVal({ ...val, [t.key]: '' })} style={{ ...linkBtn, fontSize: 12 }}>برگشت به متن پیش‌فرض</button> : null}
+                </div>
+                {t.multiline ? (
+                  <textarea {...common} rows={2} style={{ ...input, height: 'auto', padding: '9px 12px', lineHeight: 1.9, resize: 'vertical' }} />
+                ) : (
+                  <input {...common} style={input} />
+                )}
+                <div style={{ fontSize: 11.5, color: '#A598A6' }}>{fa(v.length || t.def.length)} / {fa(t.max ?? 0)} {v.trim() ? '' : '· الان متن پیش‌فرض نشون داده می‌شه'}</div>
+              </div>
+            );
+          })}
+        </div>
+      ))}
+      {!gs.length ? <div style={{ fontSize: 13, color: '#857685' }}>متنی پیدا نشد.</div> : null}
+      {canApp ? (
+        <div style={{ display: 'flex', gap: 8, position: 'sticky', bottom: 12 }}>
+          <button onClick={save} disabled={!dirty} style={{ ...btnPrimary, opacity: dirty ? 1 : 0.5 }}>ذخیره‌ی متن‌ها</button>
+          {dirty ? <button onClick={() => setVal(ov)} style={btnGhost}>انصراف</button> : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 const SLOT_COLOR: Record<string, string> = { logo: '#FCE1EC', 'logo-mono': '#C23174', onb1: '#FCE1EC', onb2: '#E8DDF3', onb3: '#D9F0EC', load: '#FDE7C9', cel: '#FCE1EC' };
 const LOGO_GUIDE = [
   { t: 'اسپلش', d: '۱۲۰×۱۲۰ در مرکز صفحه', px: 88, r: 24, bs: '381px', bp: '-266px -32px', bg: 'linear-gradient(160deg,#FDEFF5,#F3ECFA)' },
@@ -98,6 +184,7 @@ export function AppExperience() {
             <div style={{ fontSize: 17, fontWeight: 700, letterSpacing: -0.2 }}>{cur[1]}</div>
             <div style={{ fontSize: 13, color: '#6E5F6F' }}>در اپ: {cur[2]}</div>
           </div>
+          {scr === 'texts' ? <TextsEditor canApp={canApp} /> : null}
           {scr === 'brand' ? (
             <div style={{ ...card, padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div style={{ fontSize: 15, fontWeight: 700 }}>راهنمای سایز لوگو</div>
@@ -117,7 +204,7 @@ export function AppExperience() {
               </div>
             </div>
           ) : null}
-          {scr !== 'sup' ? (
+          {scr === 'texts' ? null : scr !== 'sup' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               {ASSET_SLOTS.filter((x) => x.screen === scr).map((sl) => {
                 const S = slots.find((x) => x.slot === sl.id)!;
@@ -221,6 +308,12 @@ export function AppExperience() {
               ) : null}
             </div>
           )}
+          {SCR_TEXTS[scr] ? (
+            <>
+              <div style={{ fontSize: 15, fontWeight: 700, marginTop: 6 }}>متن‌های این صفحه</div>
+              <TextsEditor key={scr} canApp={canApp} groups={SCR_TEXTS[scr]} />
+            </>
+          ) : null}
         </div>
       </div>
       {delT ? (

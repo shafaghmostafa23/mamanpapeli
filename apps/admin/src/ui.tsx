@@ -1,6 +1,6 @@
 // Admin UI kit — styles copied from the v4 prototype.
 import React, { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { MONTHS, daysAgo, fa, j2g, toJalali, type JDate } from '@mp/shared';
+import { MONTHS, daysAgo, fa, j2g, toJalali, type JDate, type AvatarCrop } from '@mp/shared';
 
 export const card: CSSProperties = {
   background: '#fff',
@@ -43,7 +43,18 @@ export function Icon({ name, size = 20, color, w = 300, fill = 0, style }: { nam
 }
 
 const AVB = ['#FCE1EC', '#E8DDF3', '#D9F0EC', '#FDE7C9'];
-export function Avatar({ name, photo, i = 0, size = 38, font = 15 }: { name: string; photo?: string | null; i?: number; size?: number; font?: number }) {
+/** CSS background for a photo cropped like the student chose in the app (focal point + zoom). */
+function cropBg(photo: string, size: number, c?: AvatarCrop | null) {
+  if (!c) return `center / cover no-repeat url(${photo})`;
+  const k = (size / Math.min(c.w, c.h)) * Math.max(1, c.z);
+  const W = c.w * k;
+  const H = c.h * k;
+  const left = Math.min(0, Math.max(size - W, size / 2 - c.x * W));
+  const top = Math.min(0, Math.max(size - H, size / 2 - c.y * H));
+  return `${left}px ${top}px / ${W}px ${H}px no-repeat url(${photo})`;
+}
+
+export function Avatar({ name, photo, crop, i = 0, size = 38, font = 15 }: { name: string; photo?: string | null; crop?: AvatarCrop | null; i?: number; size?: number; font?: number }) {
   return (
     <div
       style={{
@@ -51,7 +62,7 @@ export function Avatar({ name, photo, i = 0, size = 38, font = 15 }: { name: str
         width: size,
         height: size,
         borderRadius: '50%',
-        background: photo ? `center / cover no-repeat url(${photo})` : AVB[i % 4],
+        background: photo ? cropBg(photo, size, crop) : AVB[i % 4],
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',

@@ -1,84 +1,111 @@
-// «ساخت آزمون» bottom sheet: 1) name & goal  2) grades (multi) + lessons (multi) + chapter/topic
-// + extra filters  3) question count. Availability comes from the bank via the API.
+// «ساخت آزمون» bottom sheet:
+//   1) kind (تستی / تشریحی)  2) name & goal  3) grades + lessons  4) each lesson's chapter / topic / level
+//   5) question count + summary.
+// Everything is a vertical list. Availability comes from the bank via the API, per lesson.
 import React, { useEffect, useMemo, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import {
   C,
   COMBO_GRADE,
+  DESC_DEFAULT_SECONDS,
   DIFFICULTIES,
   GRADES,
-  UNKNOWN_DIFFICULTY,
   dur,
   fa,
   lessonColor,
   standardTime,
   type AvailabilityResponse,
-  type BuilderFilters,
+  type ExamKind,
+  type LessonPick,
 } from '@mp/shared';
 import { useApp } from '../store';
 import { api, ApiError } from '../api';
 import { Icon, T, Tile3D, shadow } from '../ui/base';
 import { CloseBtn, Field, Input, Press, PrimaryBtn, Seg, Toggle } from '../ui/kit';
 
+type Step = 1 | 2 | 3 | 4 | 5;
+const STEPS = ['', 'نوع آزمون', 'نام و هدف', 'مقطع و درس', 'تنظیم هر درس', 'تعداد سؤال'];
+interface Per { chapter: string; topic: string; diff: string[] }
 interface B {
-  step: 1 | 2 | 3;
+  step: Step;
+  kind: ExamKind | null;
   name: string;
   goal: string;
   grades: string[];
-  lessons: string[];
-  chapter: string;
-  topic: string;
-  fx: BuilderFilters;
+  lessons: string[]; // in the order the student picked them
+  per: Record<string, Per>;
+  src: string[];
+  year: string[];
   count: number;
 }
-const FX0 = (): BuilderFilters => ({ src: [], year: [], diff: [] });
+const P0: Per = { chapter: '', topic: '', diff: [] };
 
 export function Builder() {
-  const { s, set, toast, startLoading, pointsCfg } = useApp();
-  const g0 = s.me && (GRADES as readonly string[]).includes(s.me.grade) ? s.me.grade : 'دوازدهم';
-  const [b, setB] = useState<B>({ step: 1, name: '', goal: '', grades: [g0], lessons: [], chapter: '', topic: '', fx: FX0(), count: 10 });
+  const { s, set, toast, tx, startLoading, pointsCfg } = useApp();
+  const activeGrades = (s.config?.grades?.length ? s.config.grades : [...GRADES]).filter((g) => (GRADES as readonly string[]).includes(g));
+  const g0 = s.me && activeGrades.includes(s.me.grade) ? s.me.grade : activeGrades[activeGrades.length - 1]!;
+  const kinds = s.config?.kinds ?? { mcq: 1, desc: 1 };
+  const [b, setB] = useState<B>({ step: 1, kind: null, name: '', goal: '', grades: [g0], lessons: [], per: {}, src: [], year: [], count: 10 });
   const [err, setErr] = useState<Record<string, string | undefined>>({});
   const [av, setAv] = useState<AvailabilityResponse | null>(null);
-  const [page, setPage] = useState<null | 'src' | 'year' | 'diff'>(null);
+  const [open, setOpen] = useState<string | null>(null); // expanded lesson in step 4
+  const [page, setPage] = useState<null | 'src' | 'year'>(null);
   const [busy, setBusy] = useState(false);
   const upd = (o: Partial<B>) => setB((x) => ({ ...x, ...o }));
-  const single = b.lessons.length === 1;
+  const perOf = (l: string) => b.per[l] ?? P0;
+  const setPer = (l: string, o: Partial<Per>) => setB((x) => ({ ...x, per: { ...x.per, [l]: { ...(x.per[l] ?? P0), ...o } } }));
 
+  const picks: LessonPick[] = useMemo(
+    () => b.lessons.map((l) => ({ lesson: l, chapter: b.per[l]?.chapter || null, topic: (b.per[l]?.chapter && b.per[l]?.topic) || null, diff: b.per[l]?.diff ?? [] })),
+    [b.lessons, b.per],
+  );
   const query = useMemo(
-    () => ({ grades: b.grades, lessons: b.lessons, chapter: single ? b.chapter || null : null, topic: single && b.chapter ? b.topic || null : null, filters: b.fx }),
-    [b.grades, b.lessons, b.chapter, b.topic, b.fx, single],
+    () => ({ kind: b.kind ?? 'mcq', grades: b.grades, lessons: b.lessons, per: picks, filters: { src: b.src, year: b.year, diff: [] } }),
+    [b.kind, b.grades, b.lessons, picks, b.src, b.year],
   );
   useEffect(() => {
-    if (!b.lessons.length) return setAv(null);
+    if (!b.kind) return;
     let live = true;
     api.availability(query).then((r) => live && setAv(r)).catch(() => {});
     return () => {
       live = false;
     };
-  }, [query, b.lessons.length]);
+  }, [query, b.kind]);
 
   const total = b.lessons.length ? (av?.total ?? 0) : 0;
   const short = b.lessons.length > 0 && av != null && b.count > total;
-  const lessonsAll = s.config?.lessons.map((l) => l.name) ?? ['زیست‌شناسی', 'شیمی', 'فیزیک', 'ریاضی'];
-  const combo = b.grades.length === 3;
-  // standard time preview: count × mean seconds of the chosen lessons
-  const std = b.lessons.length ? Math.round((standardTime(pointsCfg, b.lessons) / b.lessons.length) * b.count) : 0;
+  const lessonsAll = s.config?.lessons.map((l) => l.name) ?? [];
+  const combo = b.grades.length === GRADES.length;
+  const desc = b.kind === 'desc';
+  const std = !b.lessons.length ? 0 : desc ? DESC_DEFAULT_SECONDS * b.count : Math.round((standardTime(pointsCfg, b.lessons) / b.lessons.length) * b.count);
 
   const next = async () => {
     const e: Record<string, string> = {};
-    if (b.step === 1) {
+    if (b.step === 1 && !b.kind) e.kind = 'نوع آزمون رو انتخاب کن.';
+    if (b.step === 2) {
       if (!b.name.trim()) e.name = 'یه اسم برای آزمونت بنویس.';
-      else if (b.name.length > 40) e.name = 'نام آزمون حداکثر ۴۰ کاراکتره.';
+      else if (b.name.trim().length > 40) e.name = 'نام آزمون حداکثر ۴۰ کاراکتره.';
       if (!b.goal.trim()) e.goal = 'هدفت از این آزمون چیه؟ یه جمله کافیه.';
     }
-    if (b.step === 2 && !b.lessons.length) e.lesson = 'حداقل یه درس انتخاب کن.';
+    if (b.step === 3 && !b.lessons.length) e.lesson = 'حداقل یه درس انتخاب کن.';
     if (Object.keys(e).length) return setErr(e);
     setErr({});
-    if (b.step < 3) return upd({ step: (b.step + 1) as 2 | 3 });
-    if (short || busy) return;
+    if (b.step === 3) setOpen(b.lessons[0] ?? null);
+    if (b.step === 4 && total > 0 && b.count > total) upd({ count: Math.max(1, Math.min(total, b.count)) });
+    if (b.step < 5) return upd({ step: (b.step + 1) as Step });
+    if (short || busy || !total) return;
     setBusy(true);
     try {
-      const ex = await api.buildExam({ name: b.name.trim(), goal: b.goal.trim(), grades: b.grades, lessons: b.lessons, chapter: query.chapter, topic: query.topic, filters: b.fx, count: b.count });
+      const ex = await api.buildExam({
+        name: b.name.trim(),
+        goal: b.goal.trim(),
+        kind: b.kind ?? 'mcq',
+        grades: b.grades,
+        lessons: b.lessons,
+        per: picks,
+        filters: { src: b.src, year: b.year, diff: [] },
+        count: b.count,
+      });
       startLoading(ex);
     } catch (x) {
       toast(x instanceof ApiError ? x.message : 'یه مشکلی پیش اومد.');
@@ -87,181 +114,283 @@ export function Builder() {
     }
   };
 
-  const fxLists = {
-    src: ['منبع سؤال', s.config?.sources ?? []],
-    year: ['سال طراحی سؤال', s.config?.years ?? []],
-    diff: ['سطح دشواری', [...DIFFICULTIES, UNKNOWN_DIFFICULTY]],
-  } as const;
-  const sumOf = (k: keyof BuilderFilters) => {
-    const a = b.fx[k];
-    return a.length ? (a.length <= 2 ? a.map((x) => (k === 'year' ? fa(x) : x)).join('، ') : fa(a.length) + ' مورد') : 'همه';
-  };
-  const anyF = b.fx.src.length + b.fx.year.length + b.fx.diff.length > 0;
-  const chapters = av?.chapters ?? [];
-  const topics = chapters.find((c) => c.name === b.chapter)?.topics ?? [];
-  const summary: [string, string][] = [
-    ['نام آزمون', b.name || '—'],
-    ['مقطع', combo ? COMBO_GRADE : b.grades.join('، ')],
-    [b.lessons.length > 1 ? 'درس‌ها' : 'درس', b.lessons.join('، ') || '—'],
-    ['فصل / موضوع', [single ? b.chapter : '', single ? b.topic : ''].filter(Boolean).join(' · ') || 'همه'],
-    ['زمان استاندارد', dur(std)],
-  ];
-  const fparts = [
-    b.fx.src.length && 'منبع: ' + (b.fx.src.length > 1 ? fa(b.fx.src.length) + ' مورد' : b.fx.src[0]),
-    b.fx.year.length && 'سال: ' + (b.fx.year.length > 1 ? fa(b.fx.year.length) + ' مورد' : fa(b.fx.year[0]!)),
-    b.fx.diff.length && 'دشواری: ' + b.fx.diff.join('، '),
-  ].filter(Boolean) as string[];
-  if (fparts.length) summary.push(['فیلترها', fparts.join(' · ')]);
-
   const chk = (on: boolean, round: boolean) => (
-    <View style={{ width: round ? 20 : 18, height: round ? 20 : 18, borderRadius: round ? 10 : 6, backgroundColor: on ? C.pink : '#fff', borderWidth: 1.5, borderColor: on ? C.pink : 'rgba(42,31,45,.22)', alignItems: 'center', justifyContent: 'center' }}>
-      {on ? <Icon name="check" size={14} color="#fff" w={700} /> : null}
+    <View style={{ width: 22, height: 22, borderRadius: round ? 11 : 7, backgroundColor: on ? C.pink : '#fff', borderWidth: 1.5, borderColor: on ? C.pink : 'rgba(42,31,45,.22)', alignItems: 'center', justifyContent: 'center' }}>
+      {on ? <Icon name="check" size={15} color="#fff" w={700} /> : null}
     </View>
   );
-  const pill = (label: string, on: boolean, onPress: () => void) => (
-    <Press key={label} onPress={onPress} scale={0.96} style={{ height: 34, paddingHorizontal: 14, borderRadius: 17, justifyContent: 'center', backgroundColor: on ? 'rgba(194,49,116,.12)' : '#fff', ...(on ? { borderWidth: 1, borderColor: 'rgba(194,49,116,.25)' } : shadow(2, 8, 'rgb(110,60,100)', 0.06)) }}>
-      <T s={13} w={600} c={on ? C.pinkDark : C.ink}>{label}</T>
+  const radio = (on: boolean) => (
+    <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: on ? 6.5 : 1.5, borderColor: on ? C.pink : 'rgba(42,31,45,.22)', backgroundColor: '#fff' }} />
+  );
+  /** One row of a vertical list. */
+  const row = (key: string, label: string, sub: string | null, on: boolean, onPress: () => void, mark: React.ReactNode, last = false) => (
+    <Press key={key} scale={0.99} onPress={onPress} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 50, paddingVertical: 8, paddingHorizontal: 14, borderBottomWidth: last ? 0 : 1, borderBottomColor: 'rgba(42,31,45,.06)', backgroundColor: on ? 'rgba(194,49,116,.05)' : 'transparent' }}>
+      {mark}
+      <T s={14.5} w={on ? 700 : 500} style={{ flex: 1 }} numberOfLines={2}>{label}</T>
+      {sub ? <T s={12} c={on ? C.pinkDark : C.muted}>{sub}</T> : null}
     </Press>
   );
+  const card = (children: React.ReactNode) => (
+    <View style={{ borderRadius: 18, backgroundColor: '#fff', overflow: 'hidden', ...shadow(4, 14, 'rgb(110,60,100)', 0.06) }}>{children}</View>
+  );
+  const label = (t: string, hint?: string) => (
+    <T s={13} w={700} c={C.text2}>{t}{hint ? <T s={12.5} c={C.muted}>{' · ' + hint}</T> : null}</T>
+  );
+
+  const toggleLesson = (l: string) => {
+    const on = b.lessons.includes(l);
+    upd({ lessons: on ? b.lessons.filter((x) => x !== l) : [...b.lessons, l] });
+    setErr({});
+  };
+  const perSummary = (l: string) => {
+    const p = perOf(l);
+    return [p.chapter || 'همه‌ی فصل‌ها', p.chapter && p.topic, p.diff.length && p.diff.length < DIFFICULTIES.length ? p.diff.join('، ') : 'همه‌ی سطح‌ها'].filter(Boolean).join(' · ');
+  };
+  const fparts = [
+    b.src.length && 'منبع: ' + (b.src.length > 1 ? fa(b.src.length) + ' مورد' : b.src[0]),
+    b.year.length && 'سال: ' + (b.year.length > 1 ? fa(b.year.length) + ' مورد' : fa(b.year[0]!)),
+  ].filter(Boolean) as string[];
+  const summary: [string, string][] = [
+    ['نوع', desc ? 'تشریحی' : 'تستی'],
+    ['نام آزمون', b.name.trim() || '—'],
+    ['مقطع', combo ? COMBO_GRADE : b.grades.join('، ')],
+    ...b.lessons.map((l) => [l, perSummary(l)] as [string, string]),
+    ['زمان استاندارد', (desc ? '≈ ' : '') + dur(std)],
+  ];
+  if (fparts.length) summary.push(['فیلترها', fparts.join(' · ')]);
+  const fxLists = { src: ['منبع سؤال', s.config?.sources ?? []], year: ['سال طراحی سؤال', s.config?.years ?? []] } as const;
 
   return (
     <View style={{ flex: 1 }}>
       <View style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: 'rgba(42,31,45,.14)', alignSelf: 'center', marginTop: 8 }} />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 14, paddingHorizontal: 20 }}>
         <View style={{ flex: 1 }}>
-          <T s={19} w={800}>ساخت آزمون</T>
-          <T s={12} c={C.text2} style={{ marginTop: 1 }}>مرحله‌ی {fa(b.step)} از ۳ · {['', 'نام و هدف', 'درس و مبحث', 'تعداد سؤال'][b.step]}</T>
+          <T s={19} w={800}>ساخت آزمون{b.kind ? <T s={13} w={700} c={C.pink}>{'  ' + (desc ? 'تشریحی' : 'تستی')}</T> : null}</T>
+          <T s={12} c={C.text2} style={{ marginTop: 1 }}>مرحله‌ی {fa(b.step)} از ۵ · {STEPS[b.step]}</T>
         </View>
         <CloseBtn onPress={() => set({ sheet: null })} />
       </View>
       <View style={{ flexDirection: 'row', gap: 5, paddingTop: 14, paddingHorizontal: 20, paddingBottom: 2 }}>
-        {[1, 2, 3].map((i) => (
+        {[1, 2, 3, 4, 5].map((i) => (
           <View key={i} style={{ flex: 1, height: 4, borderRadius: 4, backgroundColor: i <= b.step ? C.pink : 'rgba(194,49,116,.12)' }} />
         ))}
       </View>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingTop: 16 }} keyboardShouldPersistTaps="handled">
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingTop: 16, gap: 18 }} keyboardShouldPersistTaps="handled">
         {b.step === 1 ? (
-          <View style={{ gap: 14 }}>
+          <>
+            <T s={17} w={800}>{tx('builder.kindTitle')}</T>
+            {(
+              [
+                ['mcq', 'تستی', tx('builder.mcq'), 'checklist', '#7B52B0', 'rgba(218,191,234,.5)'],
+                ['desc', 'تشریحی', tx('builder.desc'), 'edit_note', '#2E8478', 'rgba(187,231,225,.6)'],
+              ] as const
+            ).map(([k, t, d, icon, fg, bg]) => {
+              const on = b.kind === k;
+              const empty = kinds[k] === 0;
+              return (
+                <Press
+                  key={k}
+                  disabled={empty}
+                  onPress={() => {
+                    // changing the kind changes the pool: reset per-lesson picks
+                    upd({ kind: k, per: b.kind && b.kind !== k ? {} : b.per });
+                    setErr({});
+                  }}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 22, backgroundColor: '#fff', opacity: empty ? 0.5 : 1, borderWidth: on ? 2 : 1, borderColor: on ? C.pink : 'rgba(42,31,45,.06)', ...(on ? shadow(8, 20, C.pink, 0.14) : shadow(4, 14, 'rgb(110,60,100)', 0.06)) }}
+                >
+                  <Tile3D size={54} radius={17} icon={icon} iconSize={28} bg={bg} fg={fg} />
+                  <View style={{ flex: 1 }}>
+                    <T s={17} w={800}>{t}</T>
+                    <T s={13} c={C.text2} lh={1.8} style={{ marginTop: 2 }}>{empty ? 'فعلاً سؤال ' + t + ' توی بانک نیست.' : d}</T>
+                  </View>
+                  {radio(on)}
+                </Press>
+              );
+            })}
+            {err.kind ? <T s={12} c={C.errText}>{err.kind}</T> : null}
+          </>
+        ) : null}
+
+        {b.step === 2 ? (
+          <>
             <View style={{ gap: 6 }}>
               <T s={13} w={600} c={C.text2}>نام آزمون</T>
-              <Input value={b.name} onChangeText={(v) => (upd({ name: v }), setErr({}))} placeholder="مثلاً مرور فصل تنظیم عصبی" style={{ backgroundColor: '#fff' }} error={!!err.name} />
+              <Input value={b.name} onChangeText={(v) => (upd({ name: v }), setErr({}))} maxLength={40} placeholder="مثلاً مرور فصل تنظیم عصبی" style={{ backgroundColor: '#fff' }} error={!!err.name} />
               <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                 <T s={12} c={C.errText}>{err.name ?? ''}</T>
                 <T s={12} c={C.muted}>{fa(b.name.length)} / ۴۰</T>
               </View>
             </View>
             <Field label={<T s={13} w={600} c={C.text2}>توضیح آزمون <T s={13} c={C.muted}>(برای خودت)</T></T>} error={err.goal}>
-              <Input value={b.goal} onChangeText={(v) => (upd({ goal: v }), setErr({}))} multiline placeholder="مثلاً آمادگی برای امتحان کلاسی شنبه" size={14.5} style={{ backgroundColor: '#fff' }} error={!!err.goal} />
+              <Input value={b.goal} onChangeText={(v) => (upd({ goal: v }), setErr({}))} maxLength={200} multiline placeholder="مثلاً آمادگی برای امتحان کلاسی شنبه" style={{ backgroundColor: '#fff' }} error={!!err.goal} />
             </Field>
-          </View>
-        ) : null}
-
-        {b.step === 2 ? (
-          <View style={{ gap: 18 }}>
-            <View style={{ gap: 8 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
-                <T s={13} w={600} c={C.text2} style={{ flex: 1 }}>مقطع <T s={13} c={C.muted}>· می‌تونی چند مقطع انتخاب کنی</T></T>
-                {combo ? <View style={{ backgroundColor: 'rgba(218,191,234,.45)', paddingVertical: 3, paddingHorizontal: 10, borderRadius: 9 }}><T s={12} w={700} c={C.lilacInk}>ترکیبی</T></View> : null}
-              </View>
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                {GRADES.map((g) => {
-                  const on = b.grades.includes(g);
-                  return (
-                    <Press
-                      key={g}
-                      onPress={() => {
-                        const ng = on ? b.grades.filter((x) => x !== g) : [...b.grades, g];
-                        if (!ng.length) return toast('حداقل یه مقطع لازمه');
-                        upd({ grades: GRADES.filter((x) => ng.includes(x)) });
-                      }}
-                      style={{ flex: 1, alignItems: 'center', gap: 2, paddingTop: 12, paddingBottom: 10, paddingHorizontal: 6, borderRadius: 18, backgroundColor: '#fff', ...(on ? { borderWidth: 1.5, borderColor: C.pink, ...shadow(6, 16, C.pink, 0.12) } : shadow(4, 14, 'rgb(110,60,100)', 0.06)) }}
-                    >
-                      <View style={{ position: 'absolute', top: 8, right: 8 }}>{chk(on, false)}</View>
-                      <T s={15} w={800} style={{ marginTop: 6 }}>{g}</T>
-                      <T s={11.5} c={on ? C.pinkDark : C.muted}>{b.lessons.length && av ? fa(av.byGrade[g] ?? 0) : '—'} سؤال</T>
-                    </Press>
-                  );
-                })}
-              </View>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 12, backgroundColor: 'rgba(194,49,116,.06)' }}>
-                <T s={12.5} c={C.text2} style={{ flex: 1 }} numberOfLines={1}>{combo ? 'هر سه مقطع · ترکیبی' : b.grades.join(' + ')}</T>
-                <T s={12.5} w={800} c={C.pinkDark}>جمع {b.lessons.length && av ? fa(total) : '—'} سؤال</T>
-              </View>
-            </View>
-            <View style={{ gap: 6 }}>
-              <T s={13} w={600} c={C.text2}>درس <T s={13} c={C.muted}>· می‌تونی چند درس انتخاب کنی</T></T>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                {lessonsAll.map((l) => {
-                  const on = b.lessons.includes(l);
-                  const lc = lessonColor(l);
-                  return (
-                    <Press key={l} onPress={() => (upd({ lessons: on ? b.lessons.filter((x) => x !== l) : [...b.lessons, l], chapter: '', topic: '' }), setErr({}))} style={{ width: '48.5%', flexGrow: 1, height: 56, paddingHorizontal: 12, borderRadius: 16, backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', gap: 10, ...(on ? { borderWidth: 1.5, borderColor: C.pink, ...shadow(6, 16, C.pink, 0.12) } : shadow(4, 14, 'rgb(110,60,100)', 0.06)) }}>
-                      <Tile3D size={34} radius={11} icon={lc.icon} iconSize={19} bg={lc.bg} fg={lc.fg} />
-                      <T s={14} w={600} style={{ flex: 1 }}>{l}</T>
-                      {chk(on, true)}
-                    </Press>
-                  );
-                })}
-              </View>
-              {err.lesson ? <T s={12} c={C.errText}>{err.lesson}</T> : null}
-            </View>
-            {b.lessons.length > 1 ? (
-              <View style={{ backgroundColor: 'rgba(218,191,234,.35)', borderRadius: 12, paddingVertical: 9, paddingHorizontal: 12 }}>
-                <T s={12.5} c={C.lilacInk} lh={1.8}>{'آزمون ترکیبی از ' + b.lessons.join('، ') + ' · سؤال‌ها از همه‌ی فصل‌های این درس‌ها و به نسبت مساوی میان.'}</T>
-              </View>
-            ) : null}
-            {single ? (
-              <View style={{ gap: 6 }}>
-                <T s={13} w={600} c={C.text2}>فصل <T s={13} c={C.muted}>(اختیاری)</T></T>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {pill('همه‌ی فصل‌ها', !b.chapter, () => upd({ chapter: '', topic: '' }))}
-                  {chapters.map((c) => pill(c.name, b.chapter === c.name, () => upd({ chapter: c.name, topic: '' })))}
-                </View>
-              </View>
-            ) : null}
-            {single && b.chapter && topics.length ? (
-              <View style={{ gap: 6 }}>
-                <T s={13} w={600} c={C.text2}>موضوع <T s={13} c={C.muted}>(اختیاری)</T></T>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {pill('همه', !b.topic, () => upd({ topic: '' }))}
-                  {topics.map((t) => pill(t, b.topic === t, () => upd({ topic: t })))}
-                </View>
-              </View>
-            ) : null}
-            {b.lessons.length ? (
-              <View style={{ gap: 14 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 }}>
-                  <T s={15} w={800} style={{ flex: 1 }}>فیلترهای بیشتر <T s={12} w={500} c={C.muted}>(اختیاری)</T></T>
-                  {anyF ? <Press onPress={() => upd({ fx: FX0() })}><T s={13} w={700} c={C.pink}>پاک کردن همه</T></Press> : null}
-                </View>
-                <View style={{ gap: 8 }}>
-                  {(['src', 'year', 'diff'] as const).map((k) => {
-                    const on = b.fx[k].length > 0;
-                    return (
-                      <Press key={k} onPress={() => setPage(k)} scale={0.99} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 54, paddingHorizontal: 16, borderRadius: 18, backgroundColor: '#fff', borderWidth: on ? 1.5 : 1, borderColor: on ? 'rgba(194,49,116,.35)' : 'rgba(42,31,45,.07)' }}>
-                        <T s={15} w={600} style={{ flex: 1 }}>{fxLists[k][0]}</T>
-                        <T s={12.5} w={on ? 700 : 500} c={on ? C.pink : '#A598A6'} numberOfLines={1} style={{ maxWidth: 150 }}>{sumOf(k)}</T>
-                        <Icon name="chevron_left" size={22} color="#A598A6" />
-                      </Press>
-                    );
-                  })}
-                </View>
-              </View>
-            ) : null}
-          </View>
+          </>
         ) : null}
 
         {b.step === 3 ? (
-          <View style={{ gap: 16 }}>
+          <>
+            <View style={{ gap: 8 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <View style={{ flex: 1 }}>{label('مقطع', 'چندتایی')}</View>
+                {combo ? <View style={{ backgroundColor: 'rgba(218,191,234,.45)', paddingVertical: 3, paddingHorizontal: 10, borderRadius: 9 }}><T s={12} w={700} c={C.lilacInk}>ترکیبی</T></View> : null}
+              </View>
+              {card(
+                activeGrades.map((g, i) => {
+                  const on = b.grades.includes(g);
+                  return row(
+                    g,
+                    g,
+                    b.lessons.length && av ? fa(av.byGrade[g] ?? 0) + ' سؤال' : null,
+                    on,
+                    () => {
+                      const ng = on ? b.grades.filter((x) => x !== g) : [...b.grades, g];
+                      if (!ng.length) return toast('حداقل یه مقطع لازمه');
+                      upd({ grades: GRADES.filter((x) => ng.includes(x)) });
+                    },
+                    chk(on, false),
+                    i === activeGrades.length - 1,
+                  );
+                }),
+              )}
+            </View>
+            <View style={{ gap: 8 }}>
+              {label('درس', 'چندتایی · به ترتیب انتخاب')}
+              {lessonsAll.length ? (
+                card(
+                  lessonsAll.map((l, i) => {
+                    const on = b.lessons.includes(l);
+                    const lc = lessonColor(l);
+                    const order = b.lessons.indexOf(l);
+                    return (
+                      <Press key={l} scale={0.99} onPress={() => toggleLesson(l)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingHorizontal: 14, borderBottomWidth: i === lessonsAll.length - 1 ? 0 : 1, borderBottomColor: 'rgba(42,31,45,.06)', backgroundColor: on ? 'rgba(194,49,116,.05)' : 'transparent' }}>
+                        <Tile3D size={34} radius={11} icon={lc.icon} iconSize={19} bg={lc.bg} fg={lc.fg} />
+                        <T s={15} w={on ? 700 : 500} style={{ flex: 1 }}>{l}</T>
+                        {on && av ? <T s={12} c={C.pinkDark}>{fa(av.byLesson[l] ?? 0)} سؤال</T> : null}
+                        {on ? (
+                          <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: C.pink, alignItems: 'center', justifyContent: 'center' }}>
+                            <T s={12.5} w={800} c="#fff">{fa(order + 1)}</T>
+                          </View>
+                        ) : (
+                          chk(false, true)
+                        )}
+                      </Press>
+                    );
+                  }),
+                )
+              ) : (
+                <T s={13} c={C.text2}>برای رشته‌ی تو هنوز درسی تعریف نشده.</T>
+              )}
+              {err.lesson ? <T s={12} c={C.errText}>{err.lesson}</T> : null}
+            </View>
+            {b.lessons.length ? (
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 10, paddingHorizontal: 14, borderRadius: 14, backgroundColor: 'rgba(194,49,116,.06)' }}>
+                <T s={12.5} c={C.text2} style={{ flex: 1 }}>{b.lessons.length > 1 ? 'سؤال‌ها به نسبت مساوی از هر درس میان' : 'همه‌ی سؤال‌ها از ' + b.lessons[0]}</T>
+                <T s={12.5} w={800} c={C.pinkDark}>{av ? fa(total) : '—'} سؤال</T>
+              </View>
+            ) : null}
+          </>
+        ) : null}
+
+        {b.step === 4 ? (
+          <>
+            <T s={12.5} c={C.text2} lh={1.9}>برای هر درس جدا فصل، موضوع و سطح سؤال‌ها رو انتخاب کن. اگه چیزی انتخاب نکنی، از همه‌ی فصل‌ها و سطح‌ها میاد.</T>
+            {b.lessons.map((l, li) => {
+              const p = perOf(l);
+              const lc = lessonColor(l);
+              const isOpen = open === l;
+              const n = av?.byLesson[l];
+              const chapters = av?.chaptersByLesson[l] ?? [];
+              const topics = chapters.find((c) => c.name === p.chapter)?.topics ?? [];
+              const dc = av?.diffByLesson[l] ?? {};
+              return (
+                <View key={l} style={{ borderRadius: 20, backgroundColor: '#fff', overflow: 'hidden', borderWidth: isOpen ? 1.5 : 1, borderColor: isOpen ? 'rgba(194,49,116,.35)' : 'rgba(42,31,45,.06)', ...shadow(4, 14, 'rgb(110,60,100)', 0.06) }}>
+                  <Press scale={0.99} onPress={() => setOpen(isOpen ? null : l)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }}>
+                    <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: C.ink, alignItems: 'center', justifyContent: 'center' }}>
+                      <T s={12.5} w={800} c="#fff">{fa(li + 1)}</T>
+                    </View>
+                    <Tile3D size={34} radius={11} icon={lc.icon} iconSize={19} bg={lc.bg} fg={lc.fg} />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <T s={15} w={800}>{l}</T>
+                      <T s={12} c={C.text2} numberOfLines={1}>{perSummary(l)}</T>
+                    </View>
+                    <T s={12.5} w={700} c={n === 0 ? C.errText : C.pinkDark}>{n == null ? '—' : fa(n)} سؤال</T>
+                    <Icon name={isOpen ? 'expand_less' : 'expand_more'} size={22} color={C.text2} />
+                  </Press>
+                  {isOpen ? (
+                    <View style={{ paddingHorizontal: 14, paddingBottom: 14, gap: 14 }}>
+                      <View style={{ gap: 8 }}>
+                        {label('فصل')}
+                        <View style={{ borderRadius: 14, borderWidth: 1, borderColor: 'rgba(42,31,45,.07)', overflow: 'hidden' }}>
+                          {row('all', 'همه‌ی فصل‌ها', null, !p.chapter, () => setPer(l, { chapter: '', topic: '' }), radio(!p.chapter), !chapters.length)}
+                          {chapters.map((c, ci) => row(c.name, c.name, null, p.chapter === c.name, () => setPer(l, { chapter: c.name, topic: '' }), radio(p.chapter === c.name), ci === chapters.length - 1))}
+                        </View>
+                      </View>
+                      {p.chapter && topics.length ? (
+                        <View style={{ gap: 8 }}>
+                          {label('موضوع', 'اختیاری')}
+                          <View style={{ borderRadius: 14, borderWidth: 1, borderColor: 'rgba(42,31,45,.07)', overflow: 'hidden' }}>
+                            {row('all', 'همه‌ی موضوع‌ها', null, !p.topic, () => setPer(l, { topic: '' }), radio(!p.topic))}
+                            {topics.map((t, ti) => row(t, t, null, p.topic === t, () => setPer(l, { topic: t }), radio(p.topic === t), ti === topics.length - 1))}
+                          </View>
+                        </View>
+                      ) : null}
+                      <View style={{ gap: 8 }}>
+                        {label('سطح', 'چندتایی · هیچی = همه')}
+                        <View style={{ borderRadius: 14, borderWidth: 1, borderColor: 'rgba(42,31,45,.07)', overflow: 'hidden' }}>
+                          {DIFFICULTIES.map((d, di) => {
+                            const on = p.diff.includes(d);
+                            return row(d, d, fa(dc[d] ?? 0) + ' سؤال', on, () => setPer(l, { diff: on ? p.diff.filter((x) => x !== d) : DIFFICULTIES.filter((x) => x === d || p.diff.includes(x)) }), chk(on, false), di === DIFFICULTIES.length - 1);
+                          })}
+                        </View>
+                      </View>
+                      {n === 0 ? <T s={12.5} c={C.errText}>با این انتخاب سؤالی از {l} نیست؛ فصل یا سطح رو بازتر کن.</T> : null}
+                      {li < b.lessons.length - 1 ? (
+                        <Press onPress={() => setOpen(b.lessons[li + 1]!)} style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, height: 36, paddingHorizontal: 14, borderRadius: 18, backgroundColor: 'rgba(194,49,116,.08)' }}>
+                          <T s={13} w={700} c={C.pinkDark}>درس بعدی: {b.lessons[li + 1]}</T>
+                          <Icon name="arrow_back" size={17} color={C.pinkDark} />
+                        </Press>
+                      ) : null}
+                    </View>
+                  ) : null}
+                </View>
+              );
+            })}
+            <View style={{ gap: 8 }}>
+              {label('فیلترهای بیشتر', 'اختیاری')}
+              {card(
+                (['src', 'year'] as const).map((k, i) => {
+                  const a = b[k];
+                  const on = a.length > 0;
+                  return (
+                    <Press key={k} onPress={() => setPage(k)} scale={0.99} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 54, paddingHorizontal: 16, borderBottomWidth: i ? 0 : 1, borderBottomColor: 'rgba(42,31,45,.06)' }}>
+                      <T s={15} w={600} style={{ flex: 1 }}>{fxLists[k][0]}</T>
+                      <T s={12.5} w={on ? 700 : 500} c={on ? C.pink : '#A598A6'} numberOfLines={1} style={{ maxWidth: 150 }}>
+                        {on ? (a.length <= 2 ? a.map((x) => (k === 'year' ? fa(x) : x)).join('، ') : fa(a.length) + ' مورد') : 'همه'}
+                      </T>
+                      <Icon name="chevron_left" size={22} color="#A598A6" />
+                    </Press>
+                  );
+                }),
+              )}
+            </View>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 10, paddingHorizontal: 14, borderRadius: 14, backgroundColor: total ? 'rgba(194,49,116,.06)' : 'rgba(242,160,180,.22)' }}>
+              <T s={12.5} c={C.text2}>جمع سؤال‌های قابل انتخاب</T>
+              <T s={13} w={800} c={total ? C.pinkDark : '#9A2E48'}>{av ? fa(total) : '—'}</T>
+            </View>
+          </>
+        ) : null}
+
+        {b.step === 5 ? (
+          <>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 24, paddingVertical: 8 }}>
-              <Press onPress={() => upd({ count: Math.max(1, b.count - 1) })} style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow(4, 14, 'rgb(110,60,100)', 0.08) }}>
+              <Press accessibilityLabel="کم کردن" onPress={() => upd({ count: Math.max(1, b.count - 1) })} style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', opacity: b.count <= 1 ? 0.4 : 1, ...shadow(4, 14, 'rgb(110,60,100)', 0.08) }}>
                 <Icon name="remove" size={24} />
               </Press>
               <View style={{ alignItems: 'center', minWidth: 90 }}>
                 <T s={46} w={800} lh={1.1} c={short ? C.errText : C.ink}>{fa(b.count)}</T>
                 <T s={12} c={C.text2}>سؤال</T>
               </View>
-              <Press onPress={() => upd({ count: Math.min(50, b.count + 1) })} style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow(4, 14, 'rgb(110,60,100)', 0.08) }}>
+              <Press accessibilityLabel="زیاد کردن" onPress={() => upd({ count: Math.min(50, b.count + 1) })} style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', opacity: b.count >= 50 ? 0.4 : 1, ...shadow(4, 14, 'rgb(110,60,100)', 0.08) }}>
                 <Icon name="add" size={24} />
               </Press>
             </View>
@@ -272,58 +401,63 @@ export function Builder() {
                   <Icon name="error" size={18} color="#9A2E48" w={400} />
                   <T s={13.5} w={700} c="#9A2E48">سؤال کافی برای این انتخاب نیست</T>
                 </View>
-                <T s={12.5} c={C.body2} lh={1.8} style={{ marginTop: 4 }}>برای «{b.topic || b.chapter || b.lessons.join('، ')}» فقط {fa(total)} سؤال توی بانک هست.</T>
+                <T s={12.5} c={C.body2} lh={1.8} style={{ marginTop: 4 }}>با تنظیم‌هایی که زدی فقط {fa(total)} سؤال توی بانک هست.</T>
                 <View style={{ flexDirection: 'row', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
                   {total > 0 ? (
                     <Press onPress={() => upd({ count: total })} style={{ height: 34, paddingHorizontal: 12, borderRadius: 17, backgroundColor: '#fff', justifyContent: 'center' }}>
                       <T s={12.5} w={600} c="#9A2E48">کاهش به {fa(total)} سؤال</T>
                     </Press>
                   ) : null}
-                  {b.topic ? (
-                    <Press onPress={() => upd({ topic: '' })} style={{ height: 34, paddingHorizontal: 12, borderRadius: 17, backgroundColor: '#fff', justifyContent: 'center' }}>
-                      <T s={12.5} w={600} c="#9A2E48">حذف فیلتر موضوع</T>
-                    </Press>
-                  ) : null}
+                  <Press onPress={() => upd({ step: 4 })} style={{ height: 34, paddingHorizontal: 12, borderRadius: 17, backgroundColor: '#fff', justifyContent: 'center' }}>
+                    <T s={12.5} w={600} c="#9A2E48">تغییر تنظیم درس‌ها</T>
+                  </Press>
                 </View>
               </View>
             ) : null}
             <View style={{ borderRadius: 18, backgroundColor: '#fff', paddingVertical: 2, paddingHorizontal: 16, ...shadow(4, 14, 'rgb(110,60,100)', 0.05) }}>
-              {summary.map(([k, v]) => (
-                <View key={k} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: 'rgba(42,31,45,.05)' }}>
+              {summary.map(([k, v], i) => (
+                <View key={k + i} style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10, paddingVertical: 10, borderBottomWidth: i === summary.length - 1 ? 0 : 1, borderBottomColor: 'rgba(42,31,45,.05)' }}>
                   <T s={13} c={C.text2}>{k}</T>
                   <T s={13} w={600} style={{ flexShrink: 1, textAlign: 'left' }}>{v}</T>
                 </View>
               ))}
             </View>
-          </View>
+          </>
         ) : null}
       </ScrollView>
       <View style={{ flexDirection: 'row', gap: 10, paddingTop: 10, paddingHorizontal: 20, paddingBottom: 38 }}>
         {b.step > 1 ? (
-          <Press onPress={() => (upd({ step: (b.step - 1) as 1 | 2 }), setErr({}))} style={{ width: 54, height: 54, borderRadius: 27, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow(4, 14, 'rgb(110,60,100)', 0.08) }}>
+          <Press accessibilityLabel="مرحله‌ی قبل" onPress={() => (upd({ step: (b.step - 1) as Step }), setErr({}))} style={{ width: 54, height: 54, borderRadius: 27, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow(4, 14, 'rgb(110,60,100)', 0.08) }}>
             <Icon name="arrow_forward" size={22} />
           </Press>
         ) : null}
-        <PrimaryBtn label={b.step === 3 ? 'ساخت آزمون' : 'ادامه'} size={15.5} busy={busy} bg={b.step === 3 && short ? '#DCC9D2' : C.pink} onPress={next} style={{ flex: 1 }} />
+        <PrimaryBtn
+          label={b.step === 5 ? 'ساخت آزمون' : 'ادامه'}
+          size={15.5}
+          busy={busy}
+          bg={(b.step === 5 && (short || !total)) || (b.step === 4 && av != null && !total) ? '#DCC9D2' : C.pink}
+          onPress={next}
+          style={{ flex: 1 }}
+        />
       </View>
 
       {page ? (
         <View style={{ position: 'absolute', inset: 0, zIndex: 3, backgroundColor: '#FFFBFD', borderTopLeftRadius: 30, borderTopRightRadius: 30 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 20, paddingHorizontal: 20, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: 'rgba(42,31,45,.08)' }}>
-            <Press onPress={() => setPage(null)} style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: 'rgba(194,49,116,.08)', alignItems: 'center', justifyContent: 'center' }}>
+            <Press accessibilityLabel="برگشت" onPress={() => setPage(null)} style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: 'rgba(194,49,116,.08)', alignItems: 'center', justifyContent: 'center' }}>
               <Icon name="arrow_forward" size={22} color={C.pink} />
             </Press>
             <T s={18} w={800} style={{ flex: 1 }}>{fxLists[page][0]}</T>
-            <Press onPress={() => upd({ fx: { ...b.fx, [page]: b.fx[page].length ? [] : [...fxLists[page][1]] } })}>
-              <T s={13} w={700} c={C.pink}>{b.fx[page].length ? 'برداشتن همه' : 'انتخاب همه'}</T>
+            <Press onPress={() => upd({ [page]: b[page].length ? [] : [...fxLists[page][1]] } as Partial<B>)}>
+              <T s={13} w={700} c={C.pink}>{b[page].length ? 'برداشتن همه' : 'انتخاب همه'}</T>
             </Press>
           </View>
           <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 6, paddingHorizontal: 20 }}>
             {fxLists[page][1].map((x) => {
-              const on = b.fx[page].includes(x);
+              const on = b[page].includes(x);
               const n = av?.facets[page][x] ?? 0;
               return (
-                <Press key={x} scale={1} onPress={() => upd({ fx: { ...b.fx, [page]: on ? b.fx[page].filter((y) => y !== x) : [...b.fx[page], x] } })} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 54, borderBottomWidth: 1, borderBottomColor: 'rgba(42,31,45,.06)' }}>
+                <Press key={x} scale={1} onPress={() => upd({ [page]: on ? b[page].filter((y) => y !== x) : [...b[page], x] } as Partial<B>)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 54, borderBottomWidth: 1, borderBottomColor: 'rgba(42,31,45,.06)' }}>
                   <T s={15.5} w={600}>{page === 'year' ? fa(x) : x}</T>
                   <T s={12.5} c="#A598A6" style={{ flex: 1 }}>({fa(n)})</T>
                   <Toggle on={on} />
@@ -332,7 +466,7 @@ export function Builder() {
             })}
           </ScrollView>
           <View style={{ paddingTop: 12, paddingHorizontal: 20, paddingBottom: 38, borderTopWidth: 1, borderTopColor: 'rgba(42,31,45,.06)' }}>
-            <PrimaryBtn label={b.fx[page].length ? 'تأیید · ' + fa(total) + ' سؤال' : 'تأیید'} size={15.5} onPress={() => setPage(null)} />
+            <PrimaryBtn label={'تأیید · ' + fa(total) + ' سؤال'} size={15.5} onPress={() => setPage(null)} />
           </View>
         </View>
       ) : null}

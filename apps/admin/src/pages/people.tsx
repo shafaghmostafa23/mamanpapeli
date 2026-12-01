@@ -56,10 +56,12 @@ export function Dashboard() {
     }
   };
   const kpi = (l: string, v: string, s: string) => (
-    <div style={{ ...card, padding: '22px 24px' }}>
-      <div style={{ fontSize: 13, color: '#6E5F6F' }}>{l}</div>
-      <div style={{ fontSize: 44, fontWeight: 700, letterSpacing: -1, marginTop: 4 }}>{v}</div>
-      <div style={{ fontSize: 13, color: '#6E5F6F' }}>{s}</div>
+    <div style={{ ...card, padding: '16px 22px', display: 'flex', alignItems: 'center', gap: 16 }}>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: 14, fontWeight: 700 }}>{l}</div>
+        <div style={{ fontSize: 13, color: '#6E5F6F' }}>{s}</div>
+      </div>
+      <div style={{ fontSize: 34, fontWeight: 700, letterSpacing: -1 }}>{v}</div>
     </div>
   );
   return (
@@ -68,7 +70,7 @@ export function Dashboard() {
         <DateFilter value={d} onChange={setD} onError={toast} />
         <MultiFilter label="مقطع" options={[...GRADES]} value={g} onChange={setG} />
       </FilterRow>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(260px,1fr))', gap: 16 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {kpi('کل کاربران', fa(dU.length), d !== 'all' ? fa(dU.filter((u) => inDate(d, u.joinedAt)).length) + ' ثبت‌نام جدید در این بازه' : ownerish || me.scope === 'all' ? 'همه‌ی دانش‌آموزان' : 'دانش‌آموزانی که به تو اساین شدن')}
         {kpi('آزمون‌های برگزارشده', fa(dEx.length), dEx.length ? 'میانگین با نمره‌ی منفی ' + pct(avg) : 'آزمونی در این بازه نیست')}
       </div>
@@ -82,7 +84,7 @@ export function Dashboard() {
           return (
             <div key={r.id} style={{ display: 'flex', gap: 14, alignItems: 'flex-start', padding: '16px 22px', borderTop: '1px solid rgba(42,31,45,.08)', flexWrap: 'wrap' }}>
               <button onClick={() => go('student', r.studentId, 'dash')} style={{ display: 'flex', alignItems: 'center', gap: 12, border: 0, background: 'transparent', padding: 0, cursor: 'pointer', textAlign: 'right', color: '#2A1F2D', minWidth: 200 }}>
-                <Avatar name={r.studentName ?? ''} photo={fileUrl(u?.avatarUrl)} i={r.studentId} />
+                <Avatar name={r.studentName ?? ''} photo={fileUrl(u?.avatarUrl)} crop={u?.avatarCrop} i={r.studentId} />
                 <div>
                   <div style={{ fontSize: 14.5, fontWeight: 600 }}>{r.studentName}</div>
                   <div style={{ fontSize: 12.5, color: '#857685' }}>{u ? u.grade + ' · ' + u.field + ' · ' : ''}{fmtDT(r.at)}</div>
@@ -184,32 +186,27 @@ export function Mentees() {
         <MultiFilter label="مقطع" options={[...GRADES]} value={g} onChange={setG} />
         <MultiFilter label="درس" options={lessons} value={l} onChange={setL} />
       </FilterRow>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(280px,1fr))', gap: 14 }}>
-        {cards.map(({ u, ex, avg, last }) => {
+      <div style={{ ...card, overflow: 'hidden', display: cards.length ? 'block' : 'none' }}>
+        {cards.map(({ u, ex, avg, last }, i) => {
           const msg = u.lastMessage && u.lastMessage.fromStudent ? u.lastMessage : null;
           return (
-            <button key={u.id} onClick={() => go('student', u.id + (msg ? '?msgs' : ''), 'mentees')} style={{ ...card, border: 0, padding: 18, cursor: 'pointer', textAlign: 'right', color: '#2A1F2D', display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%' }}>
-                <Avatar name={u.name} photo={fileUrl(u.avatarUrl)} i={u.id} size={44} font={18} />
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 15, fontWeight: 600 }}>{u.name}</div>
-                  <div style={{ fontSize: 12.5, color: '#857685' }}>{u.grade} · {u.field}</div>
-                </div>
-                <div style={{ textAlign: 'left' }}>
-                  <div style={{ fontSize: 19, fontWeight: 700 }}>{avg == null ? '—' : pct(avg)}</div>
-                  <div style={{ fontSize: 11, color: '#857685' }}>میانگین</div>
-                </div>
+            <button key={u.id} className="hov" onClick={() => go('student', u.id + (msg ? '?msgs' : ''), 'mentees')} style={{ width: '100%', border: 0, borderBottom: i === cards.length - 1 ? 0 : '1px solid rgba(42,31,45,.07)', background: 'transparent', padding: '14px 20px', cursor: 'pointer', textAlign: 'right', color: '#2A1F2D', display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+              <Avatar name={u.name} photo={fileUrl(u.avatarUrl)} crop={u.avatarCrop} i={u.id} size={44} font={18} />
+              <div style={{ flex: '1 1 180px', minWidth: 0 }}>
+                <div style={{ fontSize: 15, fontWeight: 600 }}>{u.name}</div>
+                <div style={{ fontSize: 12.5, color: '#857685' }}>{u.grade} · {u.field} · {fa(ex.length)} آزمون · {last ? 'آخرین آزمون ' + fmtDate(last) : 'هنوز آزمونی نداده'}</div>
+                {msg ? (
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4, fontSize: 12.5, color: '#A52862', maxWidth: 520 }}>
+                    <span style={{ flex: 'none', width: 7, height: 7, borderRadius: '50%', background: '#C23174' }} />
+                    <span style={{ flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{msg.text}</span>
+                  </div>
+                ) : null}
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, color: '#6E5F6F', width: '100%' }}>
-                <span>{fa(ex.length)} آزمون</span>
-                <span>{last ? 'آخرین آزمون ' + fmtDate(last) : 'هنوز آزمونی نداده'}</span>
+              <div style={{ textAlign: 'left', minWidth: 70 }}>
+                <div style={{ fontSize: 19, fontWeight: 700 }}>{avg == null ? '—' : pct(avg)}</div>
+                <div style={{ fontSize: 11, color: '#857685' }}>میانگین</div>
               </div>
-              {msg ? (
-                <div style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '9px 12px', borderRadius: 12, background: 'rgba(194,49,116,.07)', fontSize: 12.5, color: '#A52862', width: '100%' }}>
-                  <span style={{ flex: 'none', width: 7, height: 7, borderRadius: '50%', background: '#C23174' }} />
-                  <span style={{ flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{msg.text}</span>
-                </div>
-              ) : null}
+              <Icon name="chevron_left" size={20} color="#A598A6" />
             </button>
           );
         })}
@@ -265,7 +262,7 @@ export function Students() {
         <FilterRow>
           <DateFilter value={d} onChange={setD} onError={toast} />
           <MultiFilter label="مقطع" options={[...GRADES]} value={g} onChange={setG} />
-          <MultiFilter label="رشته" options={['تجربی', 'ریاضی', 'انسانی']} value={f} onChange={setF} />
+          <MultiFilter label="رشته" options={[...new Set((rows ?? []).map((r) => r.field))]} value={f} onChange={setF} />
           <MultiFilter label="منتور" options={mentors.map((x) => x.name)} value={m} onChange={setM} />
         </FilterRow>
       </div>
@@ -282,7 +279,7 @@ export function Students() {
                 <tr key={u.id} style={{ borderTop: '1px solid rgba(42,31,45,.08)' }}>
                   <td style={{ padding: '10px 20px' }}>
                     <button onClick={() => go('student', u.id, 'students')} style={{ display: 'flex', alignItems: 'center', gap: 10, border: 0, background: 'transparent', padding: 0, cursor: 'pointer', color: '#2A1F2D', textAlign: 'right' }}>
-                      <Avatar name={u.name} photo={fileUrl(u.avatarUrl)} i={u.id} size={32} font={13} />
+                      <Avatar name={u.name} photo={fileUrl(u.avatarUrl)} crop={u.avatarCrop} i={u.id} size={32} font={13} />
                       <div>
                         <div style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{u.name}</div>
                         <div style={{ fontSize: 12, color: '#857685', direction: 'ltr', textAlign: 'right' }}>{fa(u.phone)}</div>
@@ -380,7 +377,7 @@ export function StudentPage() {
         {BACK_LABEL[back] ?? 'داشبورد'}
       </button>
       <div style={{ ...card, padding: '20px 22px', display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
-        <Avatar name={u.name} photo={fileUrl(u.avatarUrl)} i={u.id} size={60} font={24} />
+        <Avatar name={u.name} photo={fileUrl(u.avatarUrl)} crop={u.avatarCrop} i={u.id} size={60} font={24} />
         <div style={{ flex: 1, minWidth: 200 }}>
           <div style={{ fontSize: 20, fontWeight: 700 }}>{u.name}</div>
           <div style={{ fontSize: 13, color: '#6E5F6F', marginTop: 2 }}>{u.grade} · {u.field} · <span style={{ direction: 'ltr', display: 'inline-block' }}>{fa(u.phone)}</span></div>

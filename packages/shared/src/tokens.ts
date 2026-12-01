@@ -23,6 +23,10 @@ export const C = {
   vanillaInk: '#A8741A',
   blush: '#FEC4E0',
   wrongBar: '#F2A0B4',
+  /** unanswered («نزده») in charts: yellow */
+  blankBar: '#F5C451',
+  blankBg: 'rgba(254,236,200,.85)',
+  blankInk: '#7A520D',
   errText: '#C2415A',
   errRing: '#E8899C',
   appBg: '#FFF9FC',

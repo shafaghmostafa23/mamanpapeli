@@ -1,14 +1,14 @@
 // Splash → Onboarding (3 slides) → Auth (sign-in with mobile + password / sign-up).
 import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Image, Platform, Pressable, ScrollView, View } from 'react-native';
-import { C, FIELDS, SIGNUP_GRADES, en, jText, type JDate } from '@mp/shared';
+import { C, DEFAULT_FIELDS, GRADES, GRADUATE, en, jText, type JDate } from '@mp/shared';
 import { useApp } from '../store';
 import { api, ApiError, fileUrl } from '../api';
 import { Icon, T } from '../ui/base';
 import { Deco, Field, Glass, Input, PrimaryBtn, Press, RoundBtn, Seg, Sprite } from '../ui/kit';
 
 export function Splash() {
-  const { go, set } = useApp();
+  const { go, set, tx } = useApp();
   return (
     <View style={{ flex: 1, paddingTop: 20, paddingHorizontal: 28, paddingBottom: 44 }}>
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 20 }}>
@@ -17,12 +17,12 @@ export function Splash() {
         <Deco b={70} r={30} s={20} radius={10} bg="#BBE7E1" />
         <Deco b={120} l={40} s={38} radius={12} bg="#FEC4E0" rot={-14} opacity={0.7} />
         <Logo kind="splash" />
-        <T s={15} w={500} c={C.text2} center lh={1.9}>{'آزمون بساز، آروم جواب بده،\nپیشرفتت رو ببین.'}</T>
+        <T s={15} w={500} c={C.text2} center lh={1.9}>{tx('splash.tagline')}</T>
       </View>
       <View style={{ gap: 6 }}>
-        <PrimaryBtn label="شروع کنیم" onPress={() => go('onb', { onb: { i: 0, mode: 'first', ret: 'home', tick: 1 } })} />
+        <PrimaryBtn label={tx('splash.cta')} onPress={() => go('onb', { onb: { i: 0, mode: 'first', ret: 'home', tick: 1 } })} />
         <Press onPress={() => go('auth', { authMode: 'login' })} style={{ height: 50, alignItems: 'center', justifyContent: 'center' }}>
-          <T s={15} w={600}>حساب دارم، وارد می‌شم</T>
+          <T s={15} w={600}>{tx('splash.login')}</T>
         </Press>
       </View>
     </View>
@@ -53,7 +53,7 @@ const ONB = [
 ] as const;
 
 export function Onboarding() {
-  const { s, set, go } = useApp();
+  const { s, set, go, tx } = useApp();
   const { i, mode, ret, tick } = s.onb;
   const o = ONB[i]!;
   const last = i === ONB.length - 1;
@@ -94,8 +94,8 @@ export function Onboarding() {
         )}
       </Animated.View>
       <Animated.View style={anim}>
-        <T s={26} w={800} lh={1.45} style={{ marginTop: 30, letterSpacing: -0.3 }}>{o.t}</T>
-        <T s={15} c={C.text2} lh={1.95} style={{ marginTop: 8 }}>{o.b}</T>
+        <T s={26} w={800} lh={1.45} style={{ marginTop: 30, letterSpacing: -0.3 }}>{tx(o.slot + '.t')}</T>
+        <T s={15} c={C.text2} lh={1.95} style={{ marginTop: 8 }}>{tx(o.slot + '.b')}</T>
       </Animated.View>
       <View style={{ flex: 1 }} />
       <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
@@ -112,7 +112,12 @@ export function Onboarding() {
 export function Auth({ openBirth, birth }: { openBirth: () => void; birth: JDate | null }) {
   const { s, set, go, signedIn } = useApp();
   const isS = s.authMode === 'signup';
-  const [f, setF] = useState({ name: '', phone: '', pass: '', pass2: '', grade: 'یازدهم', field: 'تجربی' as string });
+  // grades and fields come from the admin (Bank → Structure)
+  const grades = s.config?.signupGrades?.length ? s.config.signupGrades : [...GRADES, GRADUATE];
+  const fields = s.config?.fields?.length ? s.config.fields : DEFAULT_FIELDS;
+  const [f, setF] = useState({ name: '', phone: '', pass: '', pass2: '', grade: '', field: '' });
+  const grade = grades.includes(f.grade) ? f.grade : (grades.includes('یازدهم') ? 'یازدهم' : grades[0]!);
+  const field = fields.includes(f.field) ? f.field : fields[0]!;
   const [err, setErr] = useState<Record<string, string | undefined>>({});
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -135,7 +140,7 @@ export function Auth({ openBirth, birth }: { openBirth: () => void; birth: JDate
     setBusy(true);
     try {
       const r = isS
-        ? await api.signup({ name: f.name.trim(), phone: ph, password: f.pass, password2: f.pass2, birth, grade: f.grade, field: f.field })
+        ? await api.signup({ name: f.name.trim(), phone: ph, password: f.pass, password2: f.pass2, birth, grade, field })
         : await api.login(ph, f.pass);
       await signedIn(r.token, r.user, isS);
     } catch (x) {
@@ -187,11 +192,17 @@ export function Auth({ openBirth, birth }: { openBirth: () => void; birth: JDate
                   <Icon name="calendar_month" size={20} color={C.pinkDark} />
                 </Press>
               </Field>
-              <Field label="مقطع تحصیلی">
-                <Seg items={SIGNUP_GRADES.map((g) => [g, g] as [string, string])} value={f.grade} onChange={upd('grade')} size={12.5} style={{ borderRadius: 13 }} />
+              <Field label="مقطع تحصیلی" error={err.grade}>
+                <Choice items={grades} value={grade} onChange={upd('grade')} />
               </Field>
-              <Field label="رشته">
-                <Seg items={FIELDS.map((g) => [g, g] as [string, string])} value={f.field} onChange={upd('field')} style={{ borderRadius: 13 }} />
+              <Field label="رشته" error={err.field}>
+                {fields.length > 1 ? (
+                  <Choice items={fields} value={field} onChange={upd('field')} />
+                ) : (
+                  <View style={{ height: 46, borderRadius: 13, backgroundColor: 'rgba(42,31,45,.04)', paddingHorizontal: 16, justifyContent: 'center' }}>
+                    <T s={15} w={600}>{field}</T>
+                  </View>
+                )}
               </Field>
             </>
           ) : (
@@ -204,6 +215,22 @@ export function Auth({ openBirth, birth }: { openBirth: () => void; birth: JDate
       <View style={{ paddingTop: 10, paddingHorizontal: 24, paddingBottom: 40 }}>
         <PrimaryBtn label={busy ? 'کمی صبر کن…' : isS ? 'ثبت‌نام' : 'ورود'} busy={busy} onPress={submit} disabled={busy} />
       </View>
+    </View>
+  );
+}
+/** Segmented choice for up to 4 short items; longer lists wrap as chips so nothing gets squeezed. */
+export function Choice({ items, value, onChange }: { items: string[]; value: string; onChange: (v: string) => void }) {
+  if (items.length <= 4) return <Seg items={items.map((g) => [g, g] as [string, string])} value={value} onChange={onChange} size={items.length > 3 ? 12.5 : 13.5} style={{ borderRadius: 13 }} />;
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+      {items.map((g) => {
+        const on = g === value;
+        return (
+          <Press key={g} onPress={() => onChange(g)} scale={0.96} style={{ height: 38, paddingHorizontal: 14, borderRadius: 19, justifyContent: 'center', backgroundColor: on ? C.pink : 'rgba(255,255,255,.85)', borderWidth: 1, borderColor: on ? C.pink : 'rgba(42,31,45,.08)' }}>
+            <T s={13.5} w={600} c={on ? '#fff' : C.ink}>{g}</T>
+          </Press>
+        );
+      })}
     </View>
   );
 }

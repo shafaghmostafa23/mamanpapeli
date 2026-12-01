@@ -17,10 +17,9 @@ import {
 import { useApp } from '../store';
 import { Icon, T, shadow } from '../ui/base';
 import { Bars, Deco, Glass, GhostBtn, Header, Marquee, Press, PrimaryBtn } from '../ui/kit';
-import { Figure, OptionGrid, OptionText, QuestionMeta, Statements, Stem, colsOf } from '../ui/Question';
+import { Figure, OptionGrid, OptionText, QuestionMeta, Statements, Stem } from '../ui/Question';
 import { Logo } from './Entry';
 
-const LOAD_MSGS = ['داریم سؤال‌ها رو از بانک انتخاب می‌کنیم…', 'زمان استاندارد رو حساب می‌کنیم…', 'آزمونت تقریباً آماده‌ست!'];
 
 function Float({ children, delay, dur: d, rot = 0 }: { children: React.ReactNode; delay: number; dur: number; rot?: number }) {
   const v = useRef(new Animated.Value(0)).current;
@@ -39,7 +38,7 @@ function Float({ children, delay, dur: d, rot = 0 }: { children: React.ReactNode
 }
 
 export function Loading() {
-  const { s, set } = useApp();
+  const { s, set, tx } = useApp();
   const [step, setStep] = useState(0);
   useEffect(() => {
     let i = 0;
@@ -63,7 +62,7 @@ export function Loading() {
         <View style={{ position: 'absolute', bottom: 34, right: 30, width: 18, height: 18 }}><Float delay={600} dur={2800} rot={45}><View style={{ flex: 1, borderRadius: 5, backgroundColor: '#F566AA', opacity: 0.6 }} /></Float></View>
         <View style={{ position: 'absolute', top: 60, left: 60, ...shadow(20, 44, C.pink, 0.18) }}><Logo kind="loading" /></View>
       </View>
-      <T s={17} w={700} center style={{ marginTop: 28, minHeight: 28 }}>{LOAD_MSGS[step]}</T>
+      <T s={17} w={700} center style={{ marginTop: 28, minHeight: 28 }}>{tx('load.' + (step + 1))}</T>
       <View style={{ marginTop: 16, width: 160, height: 4, borderRadius: 4, backgroundColor: 'rgba(42,31,45,.07)', overflow: 'hidden' }}>
         <View style={{ height: '100%', width: `${((step + 1) / 3) * 100}%`, backgroundColor: C.pink, borderRadius: 4 }} />
       </View>
@@ -101,8 +100,13 @@ export function Session() {
     ans[qi] = null;
     set({ session: { ...ss, ans } });
   };
+  const desc = exam.kind === 'desc';
+  const reveal = () => {
+    const revealed = [...ss.revealed];
+    revealed[qi] = true;
+    set({ session: { ...ss, revealed } });
+  };
   const sel = ss.ans[qi];
-  const cols = colsOf(q);
   const diff = difficultyView(q.difficulty, pointsCfg.difficultyWeights);
   const last = qi === n - 1;
   const timer = ss.timerHidden
@@ -118,7 +122,7 @@ export function Session() {
         </Press>
         <View style={{ flex: 1, alignItems: 'center' }}>
           <T s={15} w={700}>سؤال {fa(qi + 1)} از {fa(n)}</T>
-          <T s={11.5} c={C.text2}>{fa(answered)} پاسخ‌داده · {fa(n - answered)} نزده</T>
+          <T s={11.5} c={C.text2}>{fa(answered)} {desc ? 'تصحیح‌شده' : 'پاسخ‌داده'} · {fa(n - answered)} {desc ? 'مونده' : 'نزده'}</T>
         </View>
         <Press onPress={() => set({ session: { ...ss, timerHidden: !ss.timerHidden } })} style={{ height: 36, minWidth: 84, borderWidth: 1, borderColor: C.glassBorder, borderRadius: 18, backgroundColor: timer.bg, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 12 }}>
           <Icon name={timer.icon} size={17} color={timer.fg} />
@@ -133,7 +137,18 @@ export function Session() {
             <Statements list={q.statements} s={15.5} />
             <Figure url={q.figureUrl} />
           </View>
-          <OptionGrid cols={cols}>
+          {desc ? (
+            <DescAnswer
+              seconds={q.seconds}
+              answer={exam.answerTexts[qi] ?? ''}
+              revealed={!!ss.revealed[qi]}
+              grade={sel ?? null}
+              onReveal={reveal}
+              onGrade={pick}
+              onClear={clear}
+            />
+          ) : (
+          <OptionGrid cols={1}>
             {q.options.map((o, i) => {
               const on = sel === i;
               return (
@@ -166,7 +181,8 @@ export function Session() {
               );
             })}
           </OptionGrid>
-          {sel != null ? (
+          )}
+          {sel != null && !desc ? (
             <Press onPress={clear} style={{ marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 6, alignSelf: 'flex-start' }}>
               <Icon name="undo" size={17} color={C.text2} />
               <T s={13} w={500} c={C.text2}>پاک کردن پاسخ</T>
@@ -227,6 +243,7 @@ export function Results() {
   const { s, set, go, openReview } = useApp();
   const R = s.result!;
   const e = R.exam;
+  const desc = e.kind === 'desc';
   const stat = (l: string, v: string, dot: string) => (
     <View style={{ flex: 1, borderRadius: 18, borderWidth: 1, borderColor: C.glassBorder, backgroundColor: 'rgba(255,255,255,.8)', padding: 12, alignItems: 'center' }}>
       <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot, marginBottom: 6 }} />
@@ -258,24 +275,26 @@ export function Results() {
         <Glass strong radius={28} style={{ paddingVertical: 22, paddingHorizontal: 18, alignItems: 'center' }}>
           <ScoreRing p={Math.max(0, e.neg)}>
             <T s={30} w={800} lh={1.15}>{pct(e.neg)}</T>
-            <T s={11.5} c={C.text2}>با نمره منفی</T>
+            <T s={11.5} c={C.text2}>{desc ? 'درصد' : 'با نمره منفی'}</T>
           </ScoreRing>
           <View style={{ flexDirection: 'row', gap: 10, marginTop: 16, alignSelf: 'stretch' }}>
-            <View style={{ flex: 1, borderRadius: 16, backgroundColor: 'rgba(218,191,234,.32)', padding: 10, alignItems: 'center' }}>
-              <T s={11.5} c={C.lilacInk}>بدون نمره منفی</T>
-              <T s={18} w={800}>{pct(e.raw)}</T>
-            </View>
+            {desc ? null : (
+              <View style={{ flex: 1, borderRadius: 16, backgroundColor: 'rgba(218,191,234,.32)', padding: 10, alignItems: 'center' }}>
+                <T s={11.5} c={C.lilacInk}>بدون نمره منفی</T>
+                <T s={18} w={800}>{pct(e.raw)}</T>
+              </View>
+            )}
             <View style={{ flex: 1, borderRadius: 16, backgroundColor: 'rgba(187,231,225,.4)', padding: 10, alignItems: 'center' }}>
               <T s={11.5} c="#226A60">زمان صرف‌شده</T>
               <T s={15} w={800} style={{ marginTop: 2 }}>{dur(e.time)}</T>
             </View>
           </View>
-          <T s={11.5} c={C.text2} style={{ marginTop: 10 }}>هر ۳ پاسخ غلط، ۱ پاسخ صحیح رو حذف می‌کنه.</T>
+          <T s={11.5} c={C.text2} style={{ marginTop: 10 }}>{desc ? 'آزمون تشریحی نمره‌ی منفی نداره؛ درصد = سؤال‌های درست حل‌شده.' : 'هر ۳ پاسخ غلط، ۱ پاسخ صحیح رو حذف می‌کنه.'}</T>
         </Glass>
         <View style={{ flexDirection: 'row', gap: 8 }}>
-          {stat('صحیح', fa(e.c), C.mintBar)}
-          {stat('غلط', fa(e.w), C.wrongBar)}
-          {stat('نزده', fa(e.b), '#D7CCD6')}
+          {stat(desc ? 'درست حل‌شده' : 'صحیح', fa(e.c), C.mintBar)}
+          {stat(desc ? 'غلط' : 'غلط', fa(e.w), C.wrongBar)}
+          {stat(desc ? 'بی‌جواب' : 'نزده', fa(e.b), C.blankBar)}
         </View>
         <View style={{ borderRadius: 22, padding: 16, flexDirection: 'row', gap: 12, alignItems: 'center', backgroundColor: 'rgba(200,225,254,.6)' }}>
           <View style={{ width: 56, height: 56, borderRadius: 16, backgroundColor: 'rgba(255,255,255,.7)', alignItems: 'center', justifyContent: 'center' }}>
@@ -298,13 +317,14 @@ export function Results() {
 const ST = {
   correct: { l: 'درست', i: 'check', bg: 'rgba(187,231,225,.6)', fg: C.mintInk },
   wrong: { l: 'غلط', i: 'close', bg: 'rgba(242,160,180,.28)', fg: '#9A2E48' },
-  blank: { l: 'نزده', i: 'remove', bg: 'rgba(42,31,45,.06)', fg: C.body2 },
+  blank: { l: 'نزده', i: 'remove', bg: C.blankBg, fg: C.blankInk },
 } as const;
 type St = keyof typeof ST;
 
 export function Review() {
   const { s, go, pointsCfg } = useApp();
   const X = s.review as ExamReview;
+  const desc = X.kind === 'desc';
   const [f, setF] = useState<'all' | St>('all');
   const stOf = (i: number): St => (X.items[i]!.user == null ? 'blank' : X.items[i]!.user === X.items[i]!.answer ? 'correct' : 'wrong');
   const cnt = useMemo(() => {
@@ -320,11 +340,17 @@ export function Review() {
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: 4, paddingHorizontal: 20, paddingBottom: 40, gap: 12 }} stickyHeaderIndices={[1]}>
         <Glass style={{ padding: 16 }}>
           <View style={{ flexDirection: 'row', gap: 8 }}>
-            {[
-              [pct(X.neg), 'با نمره منفی', 20],
-              [pct(X.raw), 'بدون نمره منفی', 20],
-              [dur(X.time), 'زمان', 15],
-            ].map(([v, l, sz]) => (
+            {(desc
+              ? [
+                  [pct(X.neg), 'درصد', 20],
+                  [dur(X.time), 'زمان', 15],
+                ]
+              : [
+                  [pct(X.neg), 'با نمره منفی', 20],
+                  [pct(X.raw), 'بدون نمره منفی', 20],
+                  [dur(X.time), 'زمان', 15],
+                ]
+            ).map(([v, l, sz]) => (
               <View key={l as string} style={{ flex: 1, alignItems: 'center' }}>
                 <T s={sz as number} w={800} center style={{ marginTop: sz === 15 ? 3 : 0 }}>{v}</T>
                 <T s={11} c={C.text2} center style={{ marginTop: sz === 15 ? 3 : 0 }}>{l}</T>
@@ -332,7 +358,7 @@ export function Review() {
             ))}
           </View>
           <View style={{ marginTop: 14 }}>
-            <Bars parts={[{ w: (X.c / X.n) * 100, c: C.mintBar }, { w: (X.w / X.n) * 100, c: C.wrongBar }]} />
+            <Bars parts={[{ w: (X.c / X.n) * 100, c: C.mintBar }, { w: (X.w / X.n) * 100, c: C.wrongBar }, { w: (X.b / X.n) * 100, c: C.blankBar }]} />
           </View>
         </Glass>
         <View style={{ flexDirection: 'row', backgroundColor: 'rgba(250,240,246,.92)', borderRadius: 14, padding: 3 }}>
@@ -349,8 +375,13 @@ export function Review() {
           const S = ST[st];
           const q = it.question;
           const L = OPTION_LABELS;
-          const foot =
-            st === 'blank'
+          const foot = desc
+            ? st === 'blank'
+              ? 'این سؤال رو تصحیح نکردی.'
+              : st === 'correct'
+                ? 'خودت زدی که درست حل کردی.'
+                : 'خودت زدی که غلط حل کردی؛ پاسخ رو یه بار دیگه مرور کن.'
+            : st === 'blank'
               ? 'این سؤال رو نزدی · پاسخ درست: گزینه‌ی ' + L[it.answer] + ' (نمره‌ی منفی نداشت)'
               : st === 'correct'
                 ? 'آفرین! گزینه‌ی ' + L[it.answer] + ' رو درست انتخاب کردی.'
@@ -375,8 +406,17 @@ export function Review() {
                 <Statements list={q.statements} s={12.5} />
                 <Figure url={q.figureUrl} />
               </View>
+              {desc ? (
+                <View style={{ flexDirection: 'row', gap: 8, paddingVertical: 10, paddingHorizontal: 12, borderRadius: 14, backgroundColor: 'rgba(187,231,225,.35)' }}>
+                  <Icon name="lightbulb" size={18} color={C.mintDeep} />
+                  <View style={{ flex: 1 }}>
+                    <T s={12} w={700} c={C.mintInk}>پاسخ</T>
+                    <T s={13.5} lh={1.95} style={{ marginTop: 2 }}>{it.answerText || '—'}</T>
+                  </View>
+                </View>
+              ) : null}
               {/* options always stacked so long answers load fully */}
-              <View style={{ gap: 7 }}>
+              <View style={{ gap: 7, display: desc ? 'none' : 'flex' }}>
                 {q.options.map((o, j) => {
                   const isC = j === it.answer;
                   const isU = j === it.user;
@@ -421,6 +461,54 @@ export function Review() {
           </View>
         ) : null}
       </ScrollView>
+    </View>
+  );
+}
+/** Descriptive question: solve on paper → open the model answer → grade yourself. */
+function DescAnswer({ seconds, answer, revealed, grade, onReveal, onGrade, onClear }: { seconds: number | null; answer: string; revealed: boolean; grade: number | null; onReveal: () => void; onGrade: (v: number) => void; onClear: () => void }) {
+  const mins = seconds ? Math.max(1, Math.round(seconds / 60)) : null;
+  if (!revealed)
+    return (
+      <View style={{ marginTop: 18, gap: 12 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: 18, backgroundColor: 'rgba(255,255,255,.7)', borderWidth: 1, borderColor: C.glassBorder }}>
+          <Icon name="draw" size={22} color={C.lilacDeep} />
+          <T s={13.5} c={C.body2} lh={1.9} style={{ flex: 1 }}>این سؤال رو روی کاغذ حل کن{mins ? '؛ زمان پیشنهادی حدود ' + fa(mins) + ' دقیقه‌ست' : ''}. بعد پاسخ رو ببین و خودت تصحیح کن.</T>
+        </View>
+        <Press onPress={onReveal} style={{ height: 54, borderRadius: 27, backgroundColor: C.ink, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+          <Icon name="visibility" size={20} color="#fff" />
+          <T s={15} w={700} c="#fff">نمایش پاسخ</T>
+        </Press>
+      </View>
+    );
+  const btn = (v: 1 | 0, label: string, icon: string, bg: string, on: string, fg: string) => {
+    const sel = grade === v;
+    return (
+      <Press onPress={() => onGrade(v)} scale={0.97} style={{ flex: 1, minHeight: 58, borderRadius: 18, alignItems: 'center', justifyContent: 'center', gap: 2, backgroundColor: sel ? on : bg, borderWidth: sel ? 0 : 1, borderColor: 'rgba(42,31,45,.06)', ...(sel ? shadow(8, 18, on, 0.3) : {}) }}>
+        <Icon name={icon} size={22} color={sel ? '#fff' : fg} fill={sel} />
+        <T s={14} w={700} c={sel ? '#fff' : fg}>{label}</T>
+      </Press>
+    );
+  };
+  return (
+    <View style={{ marginTop: 18, gap: 12 }}>
+      <View style={{ flexDirection: 'row', gap: 8, padding: 14, borderRadius: 18, backgroundColor: 'rgba(187,231,225,.45)' }}>
+        <Icon name="lightbulb" size={20} color={C.mintDeep} />
+        <View style={{ flex: 1 }}>
+          <T s={12.5} w={700} c={C.mintInk}>پاسخ</T>
+          <T s={15} lh={2} style={{ marginTop: 2 }}>{answer || '—'}</T>
+        </View>
+      </View>
+      <T s={13.5} w={700} c={C.body2}>جوابت رو با پاسخ مقایسه کن. درست حل کردی؟</T>
+      <View style={{ flexDirection: 'row', gap: 10 }}>
+        {btn(1, 'درست حل کردم', 'thumb_up', 'rgba(187,231,225,.4)', C.mintDeep, C.mintInk)}
+        {btn(0, 'غلط حل کردم', 'thumb_down', 'rgba(242,160,180,.22)', C.errText, '#9A2E48')}
+      </View>
+      {grade != null ? (
+        <Press onPress={onClear} style={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 6, alignSelf: 'flex-start' }}>
+          <Icon name="undo" size={17} color={C.text2} />
+          <T s={13} w={500} c={C.text2}>پاک کردن تصحیح</T>
+        </Press>
+      ) : null}
     </View>
   );
 }

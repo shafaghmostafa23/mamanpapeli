@@ -4,6 +4,9 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { BackHandler, Platform } from 'react-native';
 import {
   DEFAULT_POINTS_CONFIG,
+  TEXT_DEFAULTS,
+  fa,
+  fillText,
   type AppConfig,
   type ChatMessage,
   type ExamReview,
@@ -28,6 +31,8 @@ export interface DateFilter { date: 'all' | '0' | '7' | '30' | 'custom'; cr: { f
 
 export interface SessionState {
   exam: ExamSessionDTO;
+  /** descriptive: which model answers the student has opened */
+  revealed: boolean[];
   qi: number;
   qTick: number;
   ans: (number | null)[];
@@ -119,9 +124,26 @@ function useAppState() {
 
   // ---------- data loading ----------
   const loadAll = useCallback(async () => {
-    const [me, history, notifs, chat, req] = await Promise.all([api.me(), api.exams(), api.notifications(), api.chat(), api.profileRequest()]);
-    set({ me, history, notifs, chat, req });
+    const [me, history, notifs, chat, req, config] = await Promise.all([
+      api.me(),
+      api.exams(),
+      api.notifications(),
+      api.chat(),
+      api.profileRequest(),
+      api.meConfig().catch(() => null),
+    ]);
+    // the signed-in config only lists the lessons of the student's field
+    set((st) => ({ me, history, notifs, chat, req, config: config ?? st.config }));
   }, [set]);
+
+  /** Admin-editable text (App Experience → Texts) with `{var}` placeholders; digits shown in Persian. */
+  const tx = useCallback(
+    (key: string, vars?: Record<string, string | number>) => {
+      const t = ref.current.config?.texts?.[key] ?? TEXT_DEFAULTS[key] ?? key;
+      return fillText(t, vars ? Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, typeof v === 'number' ? fa(v) : v])) : undefined);
+    },
+    [],
+  );
   const refreshMe = useCallback(async () => set({ me: await api.me() }), [set]);
   const refreshHistory = useCallback(async () => set({ history: await api.exams() }), [set]);
 
@@ -139,14 +161,15 @@ function useAppState() {
       const t = await loadToken();
       if (t) {
         try {
+          set({ config: cfg });
           await loadAll();
-          set({ config: cfg, booted: true, screen: 'home' });
+          set({ booted: true, screen: 'home' });
           return;
         } catch {
           await setToken(null);
         }
       }
-      set({ config: cfg, booted: true });
+      set((st) => ({ config: st.config ?? cfg, booted: true }));
     })();
   }, [loadAll, logout, set]);
 
@@ -219,13 +242,15 @@ function useAppState() {
   );
   const startSession = useCallback(
     (exam: ExamSessionDTO) => {
+      const ans = exam.answers.length === exam.n ? [...exam.answers] : Array(exam.n).fill(null);
       set({
-        session: { exam, qi: 0, qTick: 0, ans: exam.answers.length === exam.n ? [...exam.answers] : Array(exam.n).fill(null), elapsed: exam.elapsed || 0, timeUpSeen: false, timerHidden: false },
+        session: { exam, revealed: ans.map((a) => a != null), qi: 0, qTick: 0, ans, elapsed: exam.elapsed || 0, timeUpSeen: false, timerHidden: false },
         screen: 'session',
         sheet: null,
         countdown: 0,
       });
-      void api.progress(exam.id, Array(exam.n).fill(null), 0).catch(() => {});
+      // marks the exam as started without wiping answers of a resumed exam
+      void api.progress(exam.id, ans, exam.elapsed || 0).catch(() => {});
     },
     [set],
   );
@@ -255,7 +280,7 @@ function useAppState() {
     [fail, set],
   );
 
-  return { s, set, go, toast, fail, pointsCfg, loadAll, refreshMe, refreshHistory, logout, signedIn, startLoading, startSession, finish, openReview };
+  return { s, set, go, tx, toast, fail, pointsCfg, loadAll, refreshMe, refreshHistory, logout, signedIn, startLoading, startSession, finish, openReview };
 }
 
 export function AppProvider({ children }: { children: React.ReactNode }) {

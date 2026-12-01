@@ -17,6 +17,7 @@ import type {
   StudentProfile,
   SubmitResponse,
   JDate,
+  AvatarCrop
 } from '@mp/shared';
 
 /**
@@ -90,6 +91,8 @@ export const api = {
     req<AuthResponse<StudentProfile>>('POST', '/auth/signup', b),
   login: (phone: string, password: string) => req<AuthResponse<StudentProfile>>('POST', '/auth/login', { phone, password }),
   me: () => req<StudentProfile>('GET', '/me'),
+  meConfig: () => req<AppConfig>('GET', '/me/config'),
+  avatarCrop: (c: AvatarCrop) => req<StudentProfile>('PUT', '/me/avatar-crop', c),
   avatar: (fd: FormData) => req<StudentProfile>('POST', '/me/avatar', fd),
   password: (old: string, next: string, confirm: string) => req<{ token: string }>('POST', '/me/password', { old, next, confirm }),
   availability: (q: AvailabilityQuery) => req<AvailabilityResponse>('POST', '/builder/availability', q),

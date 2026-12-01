@@ -19,6 +19,7 @@ import {
   sourceChip,
   stemParts,
   type AdminQuestionDTO,
+  type Taxonomy,
   type ImportRowError,
   type OptionValue,
 } from '@mp/shared';
@@ -31,11 +32,14 @@ const YEARS = Array.from({ length: 22 }, (_, i) => String(1405 - i));
 const wrap: React.CSSProperties = { maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 20, animation: 'adIn .25s ease' };
 const sel: React.CSSProperties = { ...input, appearance: 'auto' };
 
+export interface StructData { lessons: string[]; lessonFields: Record<string, string[]>; taxonomy: Taxonomy; tree: StructNode[] }
 export interface StructNode { grade: string; lesson: string; questions: number; chapters: { id: number; name: string; questions: number; topics: { id: number; name: string; questions: number }[] }[] }
 
 /** Phone preview of a question as the student app renders it. */
-export function QPreview({ q, mark }: { q: { grade: string; lesson: string; text: string; statements: string[]; options: OptionValue[]; cols?: number | null; figureUrl?: string | null; answer?: number | null }; mark?: boolean }) {
-  const cols = optionColumns(q.options, q.cols);
+export function QPreview({ q, mark }: { q: { grade: string; lesson: string; text: string; statements: string[]; options: OptionValue[]; cols?: number | null; figureUrl?: string | null; answer?: number | null; kind?: string; answerText?: string | null; seconds?: number | null }; mark?: boolean }) {
+  // the app always stacks options one under another
+  const cols = 1;
+  void optionColumns;
   return (
     <div style={{ flex: 'none', width: 300, borderRadius: 30, background: 'linear-gradient(160deg,#FDEFF5,#F3ECFA 60%,#EAF6F3)', padding: '16px 14px', boxShadow: 'inset 0 0 0 1px rgba(42,31,45,.06)' }}>
       <div style={{ fontSize: 11, color: '#857685', textAlign: 'center', marginBottom: 10 }}>پیش‌نمایش در اپ</div>
@@ -62,7 +66,17 @@ export function QPreview({ q, mark }: { q: { grade: string; lesson: string; text
           <div role="img" aria-label="شکل سؤال" style={{ width: '100%', height: 120, background: `center / contain no-repeat url(${q.figureUrl})` }} />
         </div>
       ) : null}
-      <div style={{ display: 'grid', gridTemplateColumns: cols === 1 ? 'minmax(0,1fr)' : `repeat(${cols},minmax(0,1fr))`, gap: 6, marginTop: 10 }}>
+      {q.kind === 'desc' ? (
+        <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div style={{ fontSize: 11.5, color: '#6E5F6F', background: 'rgba(255,255,255,.75)', borderRadius: 12, padding: '7px 10px' }}>تشریحی · زمان حل {q.seconds ? fa(Math.round(q.seconds / 60)) + ' دقیقه' : '—'}</div>
+          <div style={{ fontSize: 12, lineHeight: 1.9, background: 'rgba(187,231,225,.55)', borderRadius: 12, padding: '8px 10px', whiteSpace: 'pre-wrap' }}><b style={{ color: '#1F6157' }}>پاسخ: </b>{q.answerText || '—'}</div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <span style={{ flex: 1, textAlign: 'center', fontSize: 11.5, fontWeight: 700, color: '#1F6157', background: 'rgba(187,231,225,.4)', borderRadius: 11, padding: '7px 0' }}>درست حل کردم</span>
+            <span style={{ flex: 1, textAlign: 'center', fontSize: 11.5, fontWeight: 700, color: '#9A2E48', background: 'rgba(242,160,180,.22)', borderRadius: 11, padding: '7px 0' }}>غلط حل کردم</span>
+          </div>
+        </div>
+      ) : null}
+      <div style={{ display: q.kind === 'desc' ? 'none' : 'grid', gridTemplateColumns: cols === 1 ? 'minmax(0,1fr)' : `repeat(${cols},minmax(0,1fr))`, gap: 6, marginTop: 10 }}>
         {q.options.map((o, j) => {
           const k = mark && j === q.answer;
           const p = parseOption(o);
@@ -89,8 +103,8 @@ export function QPreview({ q, mark }: { q: { grade: string; lesson: string; text
 export function Bank() {
   const { setTitle, acc } = useAdmin();
   const [tab, setTab] = useState<'q' | 's' | 't'>('q');
-  const [struct, setStruct] = useState<{ lessons: string[]; tree: StructNode[] } | null>(null);
-  const loadStruct = useCallback(() => get<{ lessons: string[]; tree: StructNode[] }>('/structure').then(setStruct), []);
+  const [struct, setStruct] = useState<StructData | null>(null);
+  const loadStruct = useCallback(() => get<StructData>('/structure').then(setStruct), []);
   useEffect(() => void loadStruct(), [loadStruct]);
   const canBank = acc('bank') === 'full';
   useEffect(() => {
@@ -115,9 +129,9 @@ export function Bank() {
   );
 }
 
-function Questions({ struct, canBank, onChanged }: { struct: { lessons: string[]; tree: StructNode[] }; canBank: boolean; onChanged: () => void }) {
+function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank: boolean; onChanged: () => void }) {
   const { toast, fail } = useAdmin();
-  const [f, setF] = useState({ d: 'all' as DateVal, g: [] as string[], l: [] as string[], c: [] as string[], s: [] as string[], y: [] as string[], df: [] as string[] });
+  const [f, setF] = useState({ d: 'all' as DateVal, k: 'all' as 'all' | 'mcq' | 'desc', g: [] as string[], l: [] as string[], c: [] as string[], s: [] as string[], y: [] as string[], df: [] as string[] });
   const [q, setQ] = useState('');
   const [limit, setLimit] = useState(15);
   const [data, setData] = useState<{ total: number; items: AdminQuestionDTO[]; chapters: string[] } | null>(null);
@@ -132,6 +146,7 @@ function Questions({ struct, canBank, onChanged }: { struct: { lessons: string[]
     add('src', f.s);
     add('year', f.y);
     add('diff', f.df);
+    if (f.k !== 'all') p.set('kind', f.k);
     if (typeof f.d === 'string' && f.d !== 'all') p.set('days', f.d);
     if (typeof f.d === 'object') {
       p.set('from', j2g(f.d.from.y, f.d.from.m, f.d.from.d).toISOString());
@@ -153,6 +168,7 @@ function Questions({ struct, canBank, onChanged }: { struct: { lessons: string[]
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجو در متن سؤال" style={{ ...input, height: 32, borderRadius: 14, paddingRight: 34, fontSize: 13 }} />
           <span style={{ position: 'absolute', right: 10, top: 7 }}><Icon name="search" size={18} color="#857685" /></span>
         </div>
+        <Seg items={[['all', 'همه'], ['mcq', 'تستی'], ['desc', 'تشریحی']]} value={f.k} onChange={(k) => setF({ ...f, k })} />
         <FilterRow>
           <DateFilter value={f.d} onChange={(d) => setF({ ...f, d })} onError={toast} />
           <MultiFilter label="مقطع" options={[...GRADES]} value={f.g} onChange={(g) => setF({ ...f, g })} />
@@ -183,6 +199,7 @@ function Questions({ struct, canBank, onChanged }: { struct: { lessons: string[]
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 3 }}>
                     <span style={{ fontSize: 11.5, fontWeight: 700, color: '#4E4250', background: 'rgba(42,31,45,.05)', padding: '2px 8px', borderRadius: 7 }}>{sourceChip(x.lesson, x.grade)}</span>
+                    <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 7, color: x.kind === 'desc' ? '#1F6157' : '#4A3570', background: x.kind === 'desc' ? 'rgba(187,231,225,.6)' : 'rgba(218,191,234,.45)' }}>{x.kind === 'desc' ? 'تشریحی' : 'تستی'}</span>
                     {x.statements.length ? <span style={{ fontSize: 11, color: '#7B52B0' }}>گزاره‌ای</span> : null}
                     {fig ? <span style={{ fontSize: 11, color: '#2E8478' }}>شکل‌دار</span> : null}
                     {x.pdf ? <span style={{ fontSize: 11, color: '#A52862' }}>از PDF</span> : null}
@@ -191,7 +208,7 @@ function Questions({ struct, canBank, onChanged }: { struct: { lessons: string[]
                   <div style={{ fontSize: 12, color: '#857685', marginTop: 2 }}>{[x.grade, x.lesson, x.chapter || 'بدون فصل', x.topic, x.source, x.year && fa(x.year), x.difficulty].filter(Boolean).join(' · ')}</div>
                 </div>
                 <div style={{ textAlign: 'left', whiteSpace: 'nowrap' }}>
-                  <div style={{ fontSize: 12.5 }}>پاسخ: <b>{OPTION_LABELS[x.answer]}</b></div>
+                  <div style={{ fontSize: 12.5 }}>{x.kind === 'desc' ? <>زمان حل: <b>{fa(Math.round((x.seconds ?? 0) / 60))} دقیقه</b></> : <>پاسخ: <b>{OPTION_LABELS[x.answer]}</b></>}</div>
                   <div style={{ fontSize: 11.5, color: '#A598A6' }}>{fmtDate(x.createdAt)}</div>
                 </div>
                 <span style={{ flex: 'none', transition: 'transform .2s', transform: `rotate(${isOpen ? 180 : 0}deg)`, color: '#A598A6', display: 'flex' }}><Icon name="expand_more" size={20} /></span>
@@ -218,9 +235,10 @@ function Questions({ struct, canBank, onChanged }: { struct: { lessons: string[]
   );
 }
 
-function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struct: { lessons: string[]; tree: StructNode[] }; initGrade?: string; initLesson?: string; onClose: () => void; onDone: () => void }) {
+function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struct: StructData; initGrade?: string; initLesson?: string; onClose: () => void; onDone: () => void }) {
   const { toast } = useAdmin();
-  const [a, setA] = useState({ grade: initGrade ?? 'یازدهم', lesson: initLesson ?? 'زیست‌شناسی', chapterId: '', topicId: '', text: '', o: ['', '', '', ''], k: null as number | null, list: '', src: '', year: '', diff: '' });
+  const [a, setA] = useState({ kind: 'mcq' as 'mcq' | 'desc', grade: initGrade ?? 'یازدهم', lesson: initLesson ?? struct.lessons[0] ?? '', chapterId: '', topicId: '', text: '', o: ['', '', '', ''], k: null as number | null, list: '', src: '', year: '', diff: '', ans: '', min: '5' });
+  const desc = a.kind === 'desc';
   const [fig, setFig] = useState<{ path: string; url: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const upd = (o: Partial<typeof a>) => (setA({ ...a, ...o }), setErr(null));
@@ -229,12 +247,19 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
   const statements = a.list.split('\n').map((x) => x.trim()).filter(Boolean);
   const save = async () => {
     if (!a.text.trim()) return setErr('متن سؤال رو بنویس.');
-    if (a.o.some((x) => !x.trim())) return setErr('هر چهار گزینه رو پر کن.');
-    if (a.k == null) return setErr('پاسخ صحیح رو با زدن روی شماره‌ی گزینه مشخص کن.');
+    const mins = Number(en(a.min));
+    if (desc) {
+      if (!a.ans.trim()) return setErr('پاسخ تشریحی رو بنویس؛ دانش‌آموز جوابش رو با این مقایسه می‌کنه.');
+      if (!(mins >= 0.5 && mins <= 60)) return setErr('زمان حل باید بین نیم دقیقه و ۶۰ دقیقه باشه.');
+    } else {
+      if (a.o.some((x) => !x.trim())) return setErr('هر چهار گزینه رو پر کن.');
+      if (a.k == null) return setErr('پاسخ صحیح رو با زدن روی شماره‌ی گزینه مشخص کن.');
+    }
     try {
       await post('/questions', {
-        grade: a.grade, lesson: a.lesson, chapterId: a.chapterId ? +a.chapterId : null, topicId: a.topicId ? +a.topicId : null,
-        text: a.text.trim(), statements, options: a.o.map((x) => x.trim()), answer: a.k, source: a.src || null, year: a.year || null, difficulty: a.diff || null, figure: fig?.path ?? null,
+        kind: a.kind, grade: a.grade, lesson: a.lesson, chapterId: a.chapterId ? +a.chapterId : null, topicId: a.topicId ? +a.topicId : null,
+        text: a.text.trim(), statements, options: desc ? [] : a.o.map((x) => x.trim()), answer: desc ? null : a.k, source: a.src || null, year: a.year || null, difficulty: a.diff || null, figure: fig?.path ?? null,
+        answerText: desc ? a.ans.trim() : null, seconds: desc ? Math.round(mins * 60) : null,
       });
       toast('سؤال به بانک اضافه شد');
       onDone();
@@ -259,6 +284,9 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
     <Dialog title="سؤال جدید" width={980} onClose={onClose} err={err} footer={<><button onClick={onClose} style={btnGhost}>انصراف</button><button onClick={save} style={btnPrimary}>افزودن به بانک</button></>}>
       <div style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 320, display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <Labeled text="نوع سؤال *">
+            <Seg items={[['mcq', 'تستی (چهارگزینه‌ای)'], ['desc', 'تشریحی']]} value={a.kind} onChange={(kind) => upd({ kind })} />
+          </Labeled>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <Labeled text="مقطع *"><select value={a.grade} onChange={(e) => upd({ grade: e.target.value, chapterId: '', topicId: '' })} style={sel}>{GRADES.map((g) => <option key={g}>{g}</option>)}</select></Labeled>
             <Labeled text="درس *"><select value={a.lesson} onChange={(e) => upd({ lesson: e.target.value, chapterId: '', topicId: '' })} style={sel}>{struct.lessons.map((l) => <option key={l}>{l}</option>)}</select></Labeled>
@@ -289,7 +317,17 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
             </div>
           </div>
           <Labeled text="متن سؤال *"><textarea value={a.text} onChange={(e) => upd({ text: e.target.value })} rows={3} style={{ ...input, height: 'auto', padding: '10px 12px', lineHeight: 1.9, resize: 'vertical' }} /></Labeled>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {desc ? (
+            <>
+              <Labeled text="پاسخ تشریحی * · بعد از «نمایش پاسخ» به دانش‌آموز نشون داده می‌شه">
+                <textarea value={a.ans} onChange={(e) => upd({ ans: e.target.value })} rows={5} maxLength={5000} style={{ ...input, height: 'auto', padding: '10px 12px', lineHeight: 1.9, resize: 'vertical' }} />
+              </Labeled>
+              <Labeled text="زمان حل (دقیقه) * · جمع زمان سؤال‌ها، زمان استاندارد آزمون می‌شه">
+                <input value={a.min} onChange={(e) => upd({ min: e.target.value })} inputMode="decimal" style={{ ...input, width: 140 }} />
+              </Labeled>
+            </>
+          ) : null}
+          <div style={{ display: desc ? 'none' : 'flex', flexDirection: 'column', gap: 6 }}>
             <span style={{ fontSize: 12.5, color: '#6E5F6F' }}>گزینه‌ها · روی شماره‌ی گزینه‌ی درست بزن</span>
             {a.o.map((t, j) => (
               <div key={j} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -315,7 +353,7 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
           </div>
           <div style={{ fontSize: 11.5, color: '#857685', lineHeight: 1.8 }}>کلمه‌هایی مثل «نادرست» و «نمی‌توان» خودکار زیرخط‌دار می‌شن. برای گزینه‌ی کسری بنویس <b>۲/۲۰</b>.</div>
         </div>
-        <QPreview mark q={{ grade: a.grade, lesson: a.lesson, text: a.text, statements, options: a.o.map((x, j) => x || 'گزینه‌ی ' + OPTION_LABELS[j]), figureUrl: fig ? fileUrl(fig.url) : null, answer: a.k }} />
+        <QPreview mark q={{ kind: a.kind, answerText: a.ans, seconds: Math.round(Number(en(a.min)) * 60) || null, grade: a.grade, lesson: a.lesson, text: a.text, statements, options: desc ? [] : a.o.map((x, j) => x || 'گزینه‌ی ' + OPTION_LABELS[j]), figureUrl: fig ? fileUrl(fig.url) : null, answer: a.k }} />
       </div>
     </Dialog>
   );
@@ -427,10 +465,120 @@ export function ExcelModal({ kind, onClose, onDone }: { kind: 'questions' | 'str
   );
 }
 
-function Structure({ struct, canBank, onChanged }: { struct: { lessons: string[]; tree: StructNode[] }; canBank: boolean; onChanged: () => void }) {
+/** Fields (رشته), active grades and which lessons belong to which field: drives sign-up and the app's builder. */
+function TaxonomyPanel({ struct, canBank, onChanged }: { struct: StructData; canBank: boolean; onChanged: () => void }) {
+  const { toast, fail } = useAdmin();
+  const [t, setT] = useState<Taxonomy>(struct.taxonomy);
+  const [nf, setNf] = useState('');
+  const [nl, setNl] = useState('');
+  useEffect(() => setT(struct.taxonomy), [struct.taxonomy]);
+  const dirty = JSON.stringify(t) !== JSON.stringify(struct.taxonomy);
+  const saveTax = async () => {
+    try {
+      await put('/structure/taxonomy', t);
+      toast('رشته‌ها و مقطع‌ها ذخیره شد · ثبت‌نام و اپ همین الان از این‌ها استفاده می‌کنن');
+      onChanged();
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const addField = () => {
+    const v = nf.trim();
+    if (!v) return;
+    if (t.fields.includes(v)) return toast('این رشته وجود داره');
+    setT({ ...t, fields: [...t.fields, v] });
+    setNf('');
+  };
+  const setLessonFields = async (lesson: string, fields: string[]) => {
+    try {
+      await put('/structure/lessons/fields', { lesson, fields });
+      onChanged();
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const addLesson = async () => {
+    const v = nl.trim();
+    if (!v) return toast('اسم درس رو بنویس');
+    try {
+      await post('/structure/lessons', { name: v, fields: [] });
+      setNl('');
+      toast('درس «' + v + '» اضافه شد');
+      onChanged();
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const chip = (label: string, on: boolean, onClick?: () => void, onRemove?: () => void) => (
+    <span key={label} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, height: 30, padding: '0 12px', borderRadius: 15, fontSize: 13, fontWeight: 600, background: on ? 'rgba(194,49,116,.1)' : 'rgba(42,31,45,.05)', color: on ? '#A52862' : '#6E5F6F', cursor: onClick && canBank ? 'pointer' : 'default' }} onClick={canBank ? onClick : undefined}>
+      {on ? <Icon name="check" size={15} /> : null}
+      {label}
+      {onRemove && canBank ? <button aria-label={'حذف ' + label} onClick={(e) => (e.stopPropagation(), onRemove())} style={{ border: 0, background: 'transparent', color: '#9A2E48', cursor: 'pointer', display: 'flex', padding: 0 }}><Icon name="close" size={15} /></button> : null}
+    </span>
+  );
+  return (
+    <div style={{ ...card, padding: 18, display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div>
+        <div style={{ fontSize: 15, fontWeight: 800 }}>رشته‌ها و مقطع‌ها</div>
+        <div style={{ fontSize: 12.5, color: '#6E5F6F', lineHeight: 1.9 }}>همین‌ها توی فرم ثبت‌نام اپ نشون داده می‌شن. هر درس فقط برای رشته‌هایی که تیک خورده دیده می‌شه (بدون تیک = همه‌ی رشته‌ها).</div>
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ fontSize: 13, fontWeight: 700 }}>رشته‌ها</div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          {t.fields.map((f) => chip(f, true, undefined, t.fields.length > 1 ? () => setT({ ...t, fields: t.fields.filter((x) => x !== f) }) : undefined))}
+          {canBank ? (
+            <span style={{ display: 'inline-flex', gap: 6 }}>
+              <input value={nf} onChange={(e) => setNf(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addField()} placeholder="رشته‌ی جدید" maxLength={30} style={{ ...input, height: 30, width: 130, fontSize: 13 }} />
+              <button onClick={addField} style={{ ...btnGhost, height: 30, padding: '0 10px' }}><Icon name="add" size={16} />افزودن</button>
+            </span>
+          ) : null}
+        </div>
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ fontSize: 13, fontWeight: 700 }}>مقطع‌های فعال در ثبت‌نام و ساخت آزمون</div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {GRADES.map((g) => chip(g, t.grades.includes(g), () => {
+            const on = t.grades.includes(g);
+            if (on && t.grades.length === 1) return toast('حداقل یه مقطع باید فعال باشه');
+            setT({ ...t, grades: GRADES.filter((x) => (x === g ? !on : t.grades.includes(x))) });
+          }))}
+          {chip('فارغ‌التحصیل', t.graduate, () => setT({ ...t, graduate: !t.graduate }))}
+        </div>
+      </div>
+      {canBank && dirty ? (
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button onClick={saveTax} style={btnPrimary}>ذخیره‌ی رشته‌ها و مقطع‌ها</button>
+          <button onClick={() => setT(struct.taxonomy)} style={btnGhost}>انصراف</button>
+        </div>
+      ) : null}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 0, borderRadius: 14, boxShadow: 'inset 0 0 0 1px rgba(42,31,45,.08)', overflow: 'hidden' }}>
+        {struct.lessons.map((l) => {
+          const lf = struct.lessonFields[l] ?? [];
+          return (
+            <div key={l} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderBottom: '1px solid rgba(42,31,45,.06)', flexWrap: 'wrap' }}>
+              <div style={{ width: 140, fontSize: 14, fontWeight: 700 }}>{l}</div>
+              <div style={{ flex: 1, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                {struct.taxonomy.fields.map((f) => chip(f, lf.includes(f), () => setLessonFields(l, lf.includes(f) ? lf.filter((x) => x !== f) : [...lf, f])))}
+                {!lf.length ? <span style={{ fontSize: 12, color: '#857685' }}>برای همه‌ی رشته‌ها</span> : null}
+              </div>
+            </div>
+          );
+        })}
+        {canBank ? (
+          <div style={{ display: 'flex', gap: 8, padding: '10px 14px', alignItems: 'center' }}>
+            <input value={nl} onChange={(e) => setNl(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addLesson()} placeholder="درس جدید (مثلاً ادبیات)" maxLength={40} style={{ ...input, height: 34, maxWidth: 260 }} />
+            <button onClick={addLesson} style={{ ...btnGhost, height: 34 }}><Icon name="add" size={17} />افزودن درس</button>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function Structure({ struct, canBank, onChanged }: { struct: StructData; canBank: boolean; onChanged: () => void }) {
   const { toast, fail } = useAdmin();
   const [g, setG] = useState('یازدهم');
-  const [l, setL] = useState('زیست‌شناسی');
+  const [l, setL] = useState(struct.lessons[0] ?? '');
   const [c, setC] = useState<number | null>(null);
   const [adding, setAdding] = useState<null | 'c' | 't'>(null);
   const [val, setVal] = useState('');
@@ -479,6 +627,7 @@ function Structure({ struct, canBank, onChanged }: { struct: { lessons: string[]
   );
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      <TaxonomyPanel struct={struct} canBank={canBank} onChanged={onChanged} />
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <Seg items={GRADES.map((x) => [x, x] as [string, string])} value={g} onChange={(x) => (setG(x), setC(null), setAdding(null))} />
         <div style={{ flex: 1 }} />

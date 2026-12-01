@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
+    <!-- no page zoom: the app is a fixed mobile layout; inputs are 16px+ so iOS doesn't zoom on focus -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#FFF9FC" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>مامان پاپلی</title>
+    <style id="expo-reset">
+      html,
+      body {
+        height: 100%;
+        background: #fff9fc;
+        /* stop double-tap zoom and rubber-band scrolling of the whole page */
+        touch-action: manipulation;
+        overscroll-behavior: none;
+        -webkit-text-size-adjust: 100%;
+        text-size-adjust: 100%;
+      }
+      body {
+        overflow: hidden;
+        margin: 0;
+      }
+      #root {
+        display: flex;
+        height: 100%;
+        flex: 1;
+      }
+      input,
+      textarea {
+        font-size: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <noscript>برای اجرای مامان پاپلی جاوااسکریپت رو روشن کن.</noscript>
+    <div id="root"></div>
+  </body>
+</html>
