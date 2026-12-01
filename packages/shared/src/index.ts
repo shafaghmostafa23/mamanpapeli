@@ -4,4 +4,5 @@ export * from './constants.ts';
 export * from './tokens.ts';
 export * from './question.ts';
 export * from './points.ts';
+export * from './texts.ts';
 export type * from './api.ts';

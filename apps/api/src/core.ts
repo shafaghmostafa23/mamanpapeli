@@ -149,6 +149,7 @@ export interface StudentRow {
   school: string;
   mentor_id: number | null;
   avatar: string | null;
+  avatar_crop: string | null;
   token_ver: number;
   created_at: string;
 }

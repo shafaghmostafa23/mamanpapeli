@@ -3,7 +3,7 @@
 // the file from the server; if it was live the slot falls back to the default.
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ASSET_SLOTS, fa, type AssetSlotDTO } from '@mp/shared';
+import { ASSET_SLOTS, TEXT_DEFAULTS, TEXT_SLOTS, fa, type AssetSlotDTO } from '@mp/shared';
 import type { DB } from '../db.ts';
 import { bad, makeGuards, notFound, requireArea } from '../core.ts';
 import { getSetting, setSetting, uploadUrl } from '../repo.ts';
@@ -108,5 +108,27 @@ export default async function assetRoutes(app: FastifyInstance, { db, uploadsDir
     if (v.tg.length < 4 || v.bale.length < 4) throw bad('آیدی‌ها باید حداقل ۴ کاراکتر باشن');
     setSetting(db, 'support', v);
     return v;
+  });
+
+  /** Popup / sheet / intro texts: overrides over the defaults in @mp/shared (TEXT_SLOTS). */
+  app.get('/texts', async (req) => {
+    requireArea(req.staff!, 'app', 'view');
+    return { overrides: getSetting(db, 'texts'), defaults: TEXT_DEFAULTS };
+  });
+  app.put('/texts', async (req) => {
+    requireArea(req.staff!, 'app', 'full');
+    const b = z.record(z.string(), z.string()).parse(req.body);
+    const out: Record<string, string> = {};
+    for (const slot of TEXT_SLOTS) {
+      const v = b[slot.key];
+      if (v == null) continue;
+      const t = v.replace(/\r/g, '').trim();
+      if (!t || t === slot.def) continue; // empty = back to default
+      if (slot.max && t.length > slot.max) throw bad('«' + slot.label + '» حداکثر ' + fa(slot.max) + ' کاراکتره.');
+      for (const ph of slot.vars ?? []) if (!t.includes(ph)) throw bad('«' + slot.label + '» باید ' + ph + ' رو داشته باشه.');
+      out[slot.key] = t;
+    }
+    setSetting(db, 'texts', out);
+    return { overrides: out, defaults: TEXT_DEFAULTS };
   });
 }

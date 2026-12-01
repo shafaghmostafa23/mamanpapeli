@@ -282,7 +282,30 @@ export function openDb(file: string): DB {
   const db = driver === 'better' ? openBetter(file) : openNode(file);
   db.exec('PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
+  migrate(db);
   return db;
+}
+
+/** Idempotent upgrades of databases created by earlier versions. */
+function migrate(db: DB) {
+  const cols = (t: string) => new Set((db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((c) => c.name));
+  const add = (t: string, col: string, def: string) => {
+    if (!cols(t).has(col)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${col} ${def}`);
+  };
+  add('questions', 'kind', "TEXT NOT NULL DEFAULT 'mcq'"); // mcq | desc
+  add('questions', 'answer_text', 'TEXT'); // descriptive model answer
+  add('questions', 'seconds', 'INTEGER'); // descriptive solve time
+  add('exams', 'kind', "TEXT NOT NULL DEFAULT 'mcq'");
+  add('exams', 'per', 'TEXT'); // JSON LessonPick[]
+  add('lessons', 'fields', "TEXT NOT NULL DEFAULT '[]'"); // JSON string[]; [] = every field
+  add('students', 'avatar_crop', 'TEXT'); // JSON AvatarCrop
+  db.exec('CREATE INDEX IF NOT EXISTS q_kind ON questions(kind)');
+  // five difficulty levels → three
+  db.exec(`UPDATE questions SET difficulty = CASE
+      WHEN difficulty IN ('آسان','نسبتاً ساده','نسبتاً آسان') THEN 'ساده'
+      WHEN difficulty IN ('نسبتاً دشوار','نسبتاً سخت','دشوار','خیلی سخت') THEN 'سخت'
+      ELSE difficulty END
+    WHERE difficulty IN ('آسان','نسبتاً ساده','نسبتاً آسان','نسبتاً دشوار','نسبتاً سخت','دشوار','خیلی سخت')`);
 }
 
 export const j = <T>(s: string | null | undefined, fallback: T): T => {

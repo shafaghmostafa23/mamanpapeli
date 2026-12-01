@@ -6,8 +6,8 @@ export const COMBO_GRADE = 'ترکیبی';
 export const GRADUATE = 'فارغ‌التحصیل';
 export const SIGNUP_GRADES = ['دهم', 'یازدهم', 'دوازدهم', GRADUATE] as const;
 
-export const FIELDS = ['تجربی', 'ریاضی', 'انسانی'] as const;
-export type Field = (typeof FIELDS)[number];
+/** Fields (رشته) are managed in the admin (Bank → Structure). This is only the first-run default. */
+export const DEFAULT_FIELDS = ['تجربی'];
 
 /** Short lesson names used in the source chip ("زیست ۲ · یازدهم"). */
 export const LESSON_SHORT: Record<string, string> = {
@@ -33,23 +33,32 @@ export const QUESTION_SOURCES = [
   'سؤالات من',
 ] as const;
 
-export const DIFFICULTIES = ['ساده', 'نسبتاً ساده', 'متوسط', 'نسبتاً دشوار', 'دشوار'] as const;
+export const DIFFICULTIES = ['ساده', 'متوسط', 'سخت'] as const;
 export type Difficulty = (typeof DIFFICULTIES)[number];
 export const UNKNOWN_DIFFICULTY = 'نامشخص';
 
-/** Older labels mapped onto the five current levels. */
+/** Older labels (five-level scale and synonyms) mapped onto the three current levels. */
 export const DIFFICULTY_ALIASES: Record<string, Difficulty> = {
   'آسان': 'ساده',
-  'سخت': 'دشوار',
-  'خیلی سخت': 'دشوار',
-  'نسبتاً سخت': 'نسبتاً دشوار',
-  'نسبتاً آسان': 'نسبتاً ساده',
+  'نسبتاً ساده': 'ساده',
+  'نسبتاً آسان': 'ساده',
+  'نسبتاً دشوار': 'سخت',
+  'نسبتاً سخت': 'سخت',
+  'دشوار': 'سخت',
+  'خیلی سخت': 'سخت',
 };
 export const normDifficulty = (d: string | null | undefined): Difficulty | null => {
   if (!d) return null;
-  const x = DIFFICULTY_ALIASES[d] ?? d;
+  const x = DIFFICULTY_ALIASES[d.trim()] ?? d.trim();
   return (DIFFICULTIES as readonly string[]).includes(x) ? (x as Difficulty) : null;
 };
+
+/** Exam / question kinds: multiple choice (تستی) or descriptive, self-graded (تشریحی). */
+export const EXAM_KINDS = ['mcq', 'desc'] as const;
+export type ExamKind = (typeof EXAM_KINDS)[number];
+export const KIND_LABEL: Record<ExamKind, string> = { mcq: 'تستی', desc: 'تشریحی' };
+/** Default solve time for a descriptive question (seconds). */
+export const DESC_DEFAULT_SECONDS = 300;
 
 export const OPTION_LABELS = ['الف', 'ب', 'ج', 'د'] as const;
 export const STATEMENT_LABELS = ['الف', 'ب', 'ج', 'د', 'ه'] as const;
@@ -80,11 +89,17 @@ export const FALLBACK_LESSON_SETTINGS: LessonSettings = { seconds: 72, accPts: 2
 
 export const DEFAULT_DIFFICULTY_WEIGHTS: Record<Difficulty, number> = {
   'ساده': 0.8,
-  'نسبتاً ساده': 0.9,
   'متوسط': 1,
-  'نسبتاً دشوار': 1.2,
-  'دشوار': 1.5,
+  'سخت': 1.3,
 };
+/** Maps a stored weights object (possibly on the old five-level keys) onto the three levels. */
+export function normDifficultyWeights(w: Record<string, number> | null | undefined): Record<Difficulty, number> {
+  const out = { ...DEFAULT_DIFFICULTY_WEIGHTS };
+  if (!w) return out;
+  for (const d of DIFFICULTIES) if (typeof w[d] === 'number') out[d] = w[d]!;
+  if (typeof w['سخت'] !== 'number' && typeof w['دشوار'] === 'number') out['سخت'] = w['دشوار']!;
+  return out;
+}
 
 export const DEFAULT_GRADE_WEIGHTS: Record<Grade, number> = { 'دهم': 33.33, 'یازدهم': 33.33, 'دوازدهم': 33.34 };
 

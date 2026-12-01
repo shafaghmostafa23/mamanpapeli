@@ -8,10 +8,13 @@ import {
   messageFor,
   negScore,
   rawScore,
-  standardTime,
+  itemsTime,
   type AvailabilityQuery,
   type AvailabilityResponse,
   type BuildExamBody,
+  type ChapterInfo,
+  type ExamKind,
+  type LessonPick,
   type ExamReview,
   type ExamSessionDTO,
   type ExamSummary,
@@ -25,85 +28,129 @@ import { Q_SELECT, getSetting, pointsConfig, questionDTO, type QuestionRow } fro
 export const MIN_TIME = 300;
 export const MAX_COUNT = 50;
 
-interface PoolQuery extends AvailabilityQuery { studentId?: number }
+const BASE = `FROM questions q JOIN lessons l ON l.id = q.lesson_id LEFT JOIN chapters c ON c.id = q.chapter_id LEFT JOIN topics t ON t.id = q.topic_id`;
+const IN = (n: number) => Array(n).fill('?').join(',');
 
-function poolWhere(q: PoolQuery, opts: { skipFacet?: 'src' | 'year' | 'diff' } = {}) {
-  const where: string[] = ["q.status = 'approved'"];
-  const args: unknown[] = [];
-  const grades = q.grades?.length ? q.grades : [...GRADES];
-  where.push(`q.grade IN (${grades.map(() => '?').join(',')})`);
-  args.push(...grades);
-  if (q.lessons?.length) {
-    where.push(`l.name IN (${q.lessons.map(() => '?').join(',')})`);
-    args.push(...q.lessons);
+/**
+ * The lessons of an exam with their own chapter / topic / difficulty, in the student's order.
+ * Built from `per` when sent; older clients send `lessons` + a single-lesson chapter/topic and a global difficulty filter.
+ */
+export function picksOf(q: AvailabilityQuery): LessonPick[] {
+  const lessons = [...new Set(q.lessons ?? [])];
+  const per = new Map((q.per ?? []).map((p) => [p.lesson, p]));
+  const gDiff = q.filters?.diff ?? [];
+  return lessons.map((lesson) => {
+    const p = per.get(lesson);
+    const legacy = lessons.length === 1 && !p ? { chapter: q.chapter ?? null, topic: q.chapter ? (q.topic ?? null) : null } : {};
+    const chapter = (p?.chapter ?? legacy.chapter ?? null) || null;
+    return {
+      lesson,
+      chapter,
+      topic: chapter ? (p?.topic ?? legacy.topic ?? null) || null : null,
+      diff: p?.diff?.length ? p.diff : gDiff,
+    };
+  });
+}
+
+function diffSql(diff: string[], args: unknown[]): string | null {
+  if (!diff.length) return null;
+  const known = diff.filter((d) => d !== UNKNOWN_DIFFICULTY);
+  const parts: string[] = [];
+  if (known.length) {
+    parts.push(`q.difficulty IN (${IN(known.length)})`);
+    args.push(...known);
   }
-  // chapter/topic only narrow a single-lesson exam
-  if (q.lessons?.length === 1 && q.chapter) {
-    where.push('c.name = ?');
-    args.push(q.chapter);
-    if (q.topic) {
-      where.push('t.name = ?');
-      args.push(q.topic);
-    }
+  if (diff.includes(UNKNOWN_DIFFICULTY)) parts.push('q.difficulty IS NULL');
+  return '(' + parts.join(' OR ') + ')';
+}
+
+function poolWhere(q: AvailabilityQuery, opts: { skipFacet?: 'src' | 'year' | 'diff'; only?: string; allGrades?: boolean } = {}) {
+  const where: string[] = ["q.status = 'approved'", 'q.kind = ?'];
+  const args: unknown[] = [q.kind === 'desc' ? 'desc' : 'mcq'];
+  const grades = opts.allGrades || !q.grades?.length ? [...GRADES] : q.grades;
+  where.push(`q.grade IN (${IN(grades.length)})`);
+  args.push(...grades);
+  const picks = picksOf(q).filter((p) => !opts.only || p.lesson === opts.only);
+  if (picks.length) {
+    const ors = picks.map((p) => {
+      const c: string[] = ['l.name = ?'];
+      args.push(p.lesson);
+      if (p.chapter) {
+        c.push('c.name = ?');
+        args.push(p.chapter);
+        if (p.topic) {
+          c.push('t.name = ?');
+          args.push(p.topic);
+        }
+      }
+      if (opts.skipFacet !== 'diff') {
+        const d = diffSql(p.diff ?? [], args);
+        if (d) c.push(d);
+      }
+      return '(' + c.join(' AND ') + ')';
+    });
+    where.push('(' + ors.join(' OR ') + ')');
   }
   const F = q.filters;
   if (F?.src?.length && opts.skipFacet !== 'src') {
-    where.push(`q.source IN (${F.src.map(() => '?').join(',')})`);
+    where.push(`q.source IN (${IN(F.src.length)})`);
     args.push(...F.src);
   }
   if (F?.year?.length && opts.skipFacet !== 'year') {
-    where.push(`q.year IN (${F.year.map(() => '?').join(',')})`);
+    where.push(`q.year IN (${IN(F.year.length)})`);
     args.push(...F.year);
-  }
-  if (F?.diff?.length && opts.skipFacet !== 'diff') {
-    const known = F.diff.filter((d) => d !== UNKNOWN_DIFFICULTY);
-    const parts: string[] = [];
-    if (known.length) {
-      parts.push(`q.difficulty IN (${known.map(() => '?').join(',')})`);
-      args.push(...known);
-    }
-    if (F.diff.includes(UNKNOWN_DIFFICULTY)) parts.push('q.difficulty IS NULL');
-    where.push('(' + parts.join(' OR ') + ')');
   }
   return { sql: where.join(' AND '), args };
 }
 
+function chaptersOf(db: DB, lesson: string, grades: string[]): ChapterInfo[] {
+  const rows = db
+    .prepare(
+      `SELECT c.name cn, t.name tn FROM chapters c JOIN lessons l ON l.id = c.lesson_id LEFT JOIN topics t ON t.chapter_id = c.id
+       WHERE l.name = ? AND c.grade IN (${IN(grades.length)}) ORDER BY c.grade, c.sort, c.id, t.sort, t.id`,
+    )
+    .all(lesson, ...grades) as { cn: string; tn: string | null }[];
+  const m = new Map<string, string[]>();
+  rows.forEach((r) => {
+    if (!m.has(r.cn)) m.set(r.cn, []);
+    if (r.tn && !m.get(r.cn)!.includes(r.tn)) m.get(r.cn)!.push(r.tn);
+  });
+  return [...m.entries()].map(([name, topics]) => ({ name, topics }));
+}
+
 export function availability(db: DB, q: AvailabilityQuery): AvailabilityResponse {
-  const base = `FROM questions q JOIN lessons l ON l.id = q.lesson_id LEFT JOIN chapters c ON c.id = q.chapter_id LEFT JOIN topics t ON t.id = q.topic_id`;
+  const count = (w: { sql: string; args: unknown[] }) => (db.prepare(`SELECT COUNT(*) n ${BASE} WHERE ${w.sql}`).get(...w.args) as { n: number }).n;
   // per-grade counts are shown for all three grades, even unselected ones
-  const all = poolWhere({ ...q, grades: [...GRADES] });
-  const byGradeRows = db.prepare(`SELECT q.grade g, COUNT(*) n ${base} WHERE ${all.sql} GROUP BY q.grade`).all(...all.args) as { g: string; n: number }[];
+  const all = poolWhere(q, { allGrades: true });
+  const byGradeRows = db.prepare(`SELECT q.grade g, COUNT(*) n ${BASE} WHERE ${all.sql} GROUP BY q.grade`).all(...all.args) as { g: string; n: number }[];
   const byGrade: Record<string, number> = Object.fromEntries(GRADES.map((g) => [g, 0]));
   byGradeRows.forEach((r) => (byGrade[r.g] = r.n));
-  const sel = poolWhere(q);
-  const total = (db.prepare(`SELECT COUNT(*) n ${base} WHERE ${sel.sql}`).get(...sel.args) as { n: number }).n;
-  const facet = (col: string, k: 'src' | 'year' | 'diff') => {
-    const w = poolWhere(q, { skipFacet: k });
-    const rows = db.prepare(`SELECT ${col} v, COUNT(*) n ${base} WHERE ${w.sql} GROUP BY ${col}`).all(...w.args) as { v: string | null; n: number }[];
+  const total = q.lessons?.length ? count(poolWhere(q)) : 0;
+  const facet = (col: string, k: 'src' | 'year' | 'diff', only?: string) => {
+    const w = poolWhere(q, { skipFacet: k, only });
+    const rows = db.prepare(`SELECT ${col} v, COUNT(*) n ${BASE} WHERE ${w.sql} GROUP BY ${col}`).all(...w.args) as { v: string | null; n: number }[];
     return Object.fromEntries(rows.map((r) => [r.v ?? (k === 'diff' ? UNKNOWN_DIFFICULTY : ''), r.n]));
   };
-  // chapters for a single lesson (structure, not question counts)
-  let chapters: AvailabilityResponse['chapters'] = [];
-  if (q.lessons?.length === 1) {
-    const grades = q.grades?.length ? q.grades : [...GRADES];
-    const rows = db
-      .prepare(
-        `SELECT c.name cn, t.name tn FROM chapters c JOIN lessons l ON l.id = c.lesson_id LEFT JOIN topics t ON t.chapter_id = c.id
-         WHERE l.name = ? AND c.grade IN (${grades.map(() => '?').join(',')}) ORDER BY c.grade, c.sort, c.id, t.sort, t.id`,
-      )
-      .all(q.lessons[0], ...grades) as { cn: string; tn: string | null }[];
-    const m = new Map<string, string[]>();
-    rows.forEach((r) => {
-      if (!m.has(r.cn)) m.set(r.cn, []);
-      if (r.tn && !m.get(r.cn)!.includes(r.tn)) m.get(r.cn)!.push(r.tn);
-    });
-    chapters = [...m.entries()].map(([name, topics]) => ({ name, topics }));
+  const grades = q.grades?.length ? q.grades : [...GRADES];
+  const picks = picksOf(q);
+  const byLesson: Record<string, number> = {};
+  const diffByLesson: Record<string, Record<string, number>> = {};
+  const chaptersByLesson: Record<string, ChapterInfo[]> = {};
+  for (const p of picks) {
+    byLesson[p.lesson] = count(poolWhere(q, { only: p.lesson }));
+    diffByLesson[p.lesson] = facet('q.difficulty', 'diff', p.lesson);
+    chaptersByLesson[p.lesson] = chaptersOf(db, p.lesson, grades);
   }
   return {
     total,
     byGrade,
-    facets: { src: facet('q.source', 'src'), year: facet('q.year', 'year'), diff: facet('q.difficulty', 'diff') },
-    chapters,
+    byLesson,
+    facets: q.lessons?.length
+      ? { src: facet('q.source', 'src'), year: facet('q.year', 'year'), diff: facet('q.difficulty', 'diff') }
+      : { src: {}, year: {}, diff: {} },
+    chapters: picks.length === 1 ? chaptersByLesson[picks[0]!.lesson]! : [],
+    chaptersByLesson,
+    diffByLesson,
   };
 }
 
@@ -131,14 +178,13 @@ export function pickQuestions(db: DB, studentId: number, b: BuildExamBody): numb
     .prepare(
       `SELECT q.id, q.grade, l.name lesson,
          (SELECT COUNT(*) FROM exam_items ei JOIN exams e ON e.id = ei.exam_id WHERE ei.question_id = q.id AND e.student_id = ?) seen
-       FROM questions q JOIN lessons l ON l.id = q.lesson_id LEFT JOIN chapters c ON c.id = q.chapter_id LEFT JOIN topics t ON t.id = q.topic_id
-       WHERE ${w.sql}`,
+       ${BASE} WHERE ${w.sql}`,
     )
     .all(studentId, ...w.args) as { id: number; grade: string; lesson: string; seen: number }[];
   const ordered = (xs: typeof rows) => shuffle(xs).sort((a, c) => a.seen - c.seen);
   const picked = new Set<number>();
+  const ls = picksOf(b).map((p) => p.lesson);
   grades.forEach((g, gi) => {
-    const ls = b.lessons;
     const lq = apportion(gq[gi]!, ls.map(() => 1));
     ls.forEach((l, li) => {
       ordered(rows.filter((r) => r.grade === g && r.lesson === l))
@@ -167,35 +213,41 @@ export function buildExam(db: DB, studentId: number, b: BuildExamBody): number {
   if (!(b.goal ?? '').trim()) errs.goal = 'هدفت از این آزمون چیه؟ یه جمله کافیه.';
   if (!b.lessons?.length) errs.lesson = 'حداقل یه درس انتخاب کن.';
   if (!b.grades?.length) errs.grade = 'حداقل یه مقطع لازمه';
-  if (!(b.count >= 1 && b.count <= MAX_COUNT)) errs.count = 'تعداد سؤال باید بین ۱ و ۵۰ باشه.';
+  if (!(Number.isInteger(b.count) && b.count >= 1 && b.count <= MAX_COUNT)) errs.count = 'تعداد سؤال باید بین ۱ و ۵۰ باشه.';
   if (Object.keys(errs).length) throw bad(Object.values(errs)[0]!, errs);
+  const kind: ExamKind = b.kind === 'desc' ? 'desc' : 'mcq';
   const grades = GRADES.filter((g) => b.grades.includes(g));
-  const ids = pickQuestions(db, studentId, { ...b, grades });
+  if (!grades.length) throw bad('مقطع معتبر نیست.', { grade: 'مقطع معتبر نیست.' });
+  const per = picksOf(b);
+  const body = { ...b, kind, grades, per };
+  const ids = pickQuestions(db, studentId, body);
   if (ids.length < b.count) {
     throw bad('سؤال کافی برای این انتخاب نیست', { count: String(ids.length) });
   }
   const cfg = pointsConfig(db);
-  const qLessons = db
-    .prepare(`SELECT l.name FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE q.id IN (${ids.map(() => '?').join(',')})`)
-    .all(...ids) as { name: string }[];
-  const std = standardTime(cfg, qLessons.map((r) => r.name));
-  const single = b.lessons.length === 1;
+  const qs = db
+    .prepare(`SELECT l.name lesson, q.kind, q.seconds FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE q.id IN (${IN(ids.length)})`)
+    .all(...ids) as { lesson: string; kind: string; seconds: number | null }[];
+  const std = itemsTime(cfg, qs.map((r) => ({ lesson: r.lesson, seconds: r.kind === 'desc' ? r.seconds : null })));
+  const one = per.length === 1 ? per[0]! : null;
   const tx = db.transaction(() => {
     const r = db
       .prepare(
-        `INSERT INTO exams(student_id, name, goal, grade_label, grades, lessons, chapter, topic, filters, n, std, min_time)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO exams(student_id, kind, name, goal, grade_label, grades, lessons, chapter, topic, filters, per, n, std, min_time)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         studentId,
+        kind,
         name,
         b.goal.trim(),
         gradeLabel(grades),
         JSON.stringify(grades),
-        JSON.stringify(b.lessons),
-        single ? b.chapter || null : null,
-        single && b.chapter ? b.topic || null : null,
+        JSON.stringify(per.map((p) => p.lesson)),
+        one?.chapter ?? null,
+        one?.chapter ? (one.topic ?? null) : null,
         b.filters ? JSON.stringify(b.filters) : null,
+        JSON.stringify(per),
         ids.length,
         std,
         Math.min(MIN_TIME, std),
@@ -209,7 +261,7 @@ export function buildExam(db: DB, studentId: number, b: BuildExamBody): number {
 }
 
 export interface ExamRow {
-  id: number; student_id: number; name: string; goal: string; grade_label: string; grades: string; lessons: string;
+  id: number; student_id: number; kind: string; per: string | null; name: string; goal: string; grade_label: string; grades: string; lessons: string;
   chapter: string | null; topic: string | null; filters: string | null; n: number; std: number; min_time: number;
   status: string; elapsed: number; c: number | null; w: number | null; b: number | null; acc_pts: number | null;
   spd_pts: number | null; avg_weight: number | null; msg: string | null; hidden: number; created_at: string;
@@ -232,8 +284,10 @@ function itemsOf(db: DB, examId: number) {
 
 export function sessionDTO(db: DB, e: ExamRow): ExamSessionDTO {
   const it = itemsOf(db, e.id);
+  const desc = e.kind === 'desc';
   return {
     id: e.id,
+    kind: desc ? 'desc' : 'mcq',
     name: e.name,
     goal: e.goal,
     gradeLabel: e.grade_label,
@@ -244,6 +298,7 @@ export function sessionDTO(db: DB, e: ExamRow): ExamSessionDTO {
     std: e.std,
     min: e.min_time,
     questions: it.map((x) => questionDTO(x.q)),
+    answerTexts: it.map((x) => (desc ? (x.q.answer_text ?? '') : null)),
     answers: it.map((x) => x.user),
     elapsed: e.elapsed,
     status: e.status as ExamSessionDTO['status'],
@@ -253,8 +308,9 @@ export function sessionDTO(db: DB, e: ExamRow): ExamSessionDTO {
 export function saveProgress(db: DB, e: ExamRow, answers: (number | null)[], elapsed: number) {
   if (e.status === 'finished') throw bad('این آزمون تموم شده.');
   const up = db.prepare('UPDATE exam_items SET answer = ? WHERE exam_id = ? AND idx = ?');
+  const max = e.kind === 'desc' ? 1 : 3; // descriptive: 1 = solved correctly, 0 = wrong
   db.transaction(() => {
-    answers.slice(0, e.n).forEach((a, i) => up.run(a != null && a >= 0 && a <= 3 ? a : null, e.id, i));
+    answers.slice(0, e.n).forEach((a, i) => up.run(a != null && Number.isInteger(a) && a >= 0 && a <= max ? a : null, e.id, i));
     db.prepare(`UPDATE exams SET status = 'running', elapsed = ?, started_at = COALESCE(started_at, ?) WHERE id = ?`).run(
       Math.max(0, Math.round(elapsed)),
       nowIso(),
@@ -271,17 +327,20 @@ export function submitExam(db: DB, e: ExamRow, answers: (number | null)[], elaps
   const scored = it.map((x) => {
     const ok = x.user != null && x.user === x.q.answer;
     if (x.user != null) ok ? c++ : w++;
-    return { lesson: x.q.lesson, difficulty: x.q.difficulty, correct: ok };
+    return { lesson: x.q.lesson, difficulty: x.q.difficulty, correct: ok, seconds: x.q.kind === 'desc' ? x.q.seconds : null };
   });
   const time = Math.max(1, Math.round(elapsed));
   const p = computePoints(scored, time, pointsConfig(db));
-  const neg = negScore(c, w, e.n);
+  const neg = scoreOf(e.kind, c, w, e.n);
   const msg = messageFor(neg, e.id);
   db.prepare(
     `UPDATE exams SET status='finished', c=?, w=?, b=?, acc_pts=?, spd_pts=?, avg_weight=?, std=?, elapsed=?, msg=?, finished_at=? WHERE id=?`,
   ).run(c, w, e.n - c - w, p.acc, p.spd, p.avgWeight, p.std, time, JSON.stringify(msg), nowIso(), e.id);
   return { msg, neg };
 }
+
+/** Mcq exams use negative marking (3 wrong cancel 1 right); self-graded descriptive exams don't. */
+export const scoreOf = (kind: string, c: number, w: number, n: number) => (kind === 'desc' ? rawScore(c, n) : negScore(c, w, n));
 
 export function summaryDTO(db: DB, e: ExamRow): ExamSummary {
   const it = itemsOf(db, e.id);
@@ -296,6 +355,7 @@ export function summaryDTO(db: DB, e: ExamRow): ExamSummary {
   const w = e.w ?? 0;
   return {
     id: e.id,
+    kind: e.kind === 'desc' ? 'desc' : 'mcq',
     name: e.name,
     goal: e.goal,
     gradeLabel: e.grade_label,
@@ -306,7 +366,7 @@ export function summaryDTO(db: DB, e: ExamRow): ExamSummary {
     w,
     b: e.b ?? e.n - c - w,
     time: e.elapsed,
-    neg: negScore(c, w, e.n),
+    neg: scoreOf(e.kind, c, w, e.n),
     raw: rawScore(c, e.n),
     points: { acc: e.acc_pts ?? 0, spd: e.spd_pts ?? 0, total: (e.acc_pts ?? 0) + (e.spd_pts ?? 0) },
     avgWeight: e.avg_weight ?? 1,
@@ -321,6 +381,7 @@ export function reviewDTO(db: DB, e: ExamRow): ExamReview {
   const items: ReviewItem[] = it.map((x) => ({
     question: questionDTO(x.q),
     answer: x.q.answer,
+    answerText: x.q.answer_text,
     explanation: x.q.explanation,
     user: x.user,
   }));

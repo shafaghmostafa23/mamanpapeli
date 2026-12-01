@@ -1,5 +1,5 @@
 // REST contract for /api/v1 — DTOs shared by the API and both clients.
-import type { AccessArea, AccessLevel, Role, StudentScope, LessonSettings } from './constants.ts';
+import type { AccessArea, AccessLevel, ExamKind, Role, StudentScope, LessonSettings } from './constants.ts';
 import type { OptionValue } from './question.ts';
 import type { JDate } from './jalali.ts';
 
@@ -22,9 +22,13 @@ export interface StudentProfile {
   field: string;
   school: string;
   avatarUrl: string | null;
+  avatarCrop: AvatarCrop | null;
   mentor: MentorCard | null;
   points: { acc: number; spd: number; total: number };
 }
+/** Which part of the profile photo is shown: focal point (0..1) of the image at the centre, zoom ≥ 1, image size. */
+export interface AvatarCrop { x: number; y: number; z: number; w: number; h: number }
+
 export interface MentorCard {
   id: number;
   name: string;
@@ -44,8 +48,19 @@ export interface AppConfig {
   assets: Record<string, string | null>; // slot id → live url (null = bundled default)
   sources: string[];
   years: string[];
+  /** fields (رشته) and grades (مقطع) offered in sign-up and the builder; managed in the admin */
+  fields: string[];
+  grades: string[];
+  signupGrades: string[];
+  /** popup / sheet / intro texts (admin overrides merged over the defaults) */
+  texts: Record<string, string>;
+  /** how many questions of each kind the bank has */
+  kinds: Record<ExamKind, number>;
 }
-export interface LessonInfo extends LessonSettings { name: string }
+export interface LessonInfo extends LessonSettings { name: string; fields: string[] }
+
+/** Admin → Structure: fields, active grades and whether «فارغ‌التحصیل» is offered in sign-up. */
+export interface Taxonomy { fields: string[]; grades: string[]; graduate: boolean }
 
 export interface StructureNode {
   grade: string;
@@ -68,9 +83,13 @@ export interface QuestionDTO {
   source: string | null; // منبع سؤال
   year: string | null;
   difficulty: string | null;
+  kind: ExamKind;
+  /** solve time of a descriptive question (seconds) */
+  seconds: number | null;
 }
 export interface AdminQuestionDTO extends QuestionDTO {
   answer: number;
+  answerText: string | null;
   explanation: string | null;
   pdf: boolean;
   usage: number; // how many times used in exams
@@ -93,6 +112,10 @@ export interface QuestionInput {
   year?: string | null;
   difficulty?: string | null;
   figure?: string | null; // uploaded path
+  kind?: ExamKind;
+  /** descriptive: the model answer the student compares with */
+  answerText?: string | null;
+  seconds?: number | null;
 }
 
 // ---------- exam builder ----------
@@ -101,32 +124,53 @@ export interface BuilderFilters {
   year: string[];
   diff: string[];
 }
+/** Per-lesson settings of the builder, in the order the student picked the lessons. */
+export interface LessonPick {
+  lesson: string;
+  chapter?: string | null;
+  topic?: string | null;
+  diff?: string[];
+}
 export interface BuildExamBody {
   name: string;
   goal: string;
+  kind?: ExamKind;
   grades: string[];
   lessons: string[];
+  /** per-lesson chapter / topic / difficulty (overrides chapter/topic) */
+  per?: LessonPick[];
+  /** legacy single-lesson narrowing */
   chapter?: string | null;
   topic?: string | null;
   filters?: BuilderFilters;
   count: number;
 }
 export interface AvailabilityQuery {
+  kind?: ExamKind;
   grades: string[];
   lessons: string[];
+  per?: LessonPick[];
   chapter?: string | null;
   topic?: string | null;
   filters?: BuilderFilters;
 }
+export interface ChapterInfo { name: string; topics: string[] }
 export interface AvailabilityResponse {
   total: number;
   byGrade: Record<string, number>;
+  /** questions per lesson with that lesson's own chapter/topic/difficulty applied */
+  byLesson: Record<string, number>;
   facets: { src: Record<string, number>; year: Record<string, number>; diff: Record<string, number> };
-  chapters: { name: string; topics: string[] }[];
+  /** chapters of the first lesson (legacy) */
+  chapters: ChapterInfo[];
+  chaptersByLesson: Record<string, ChapterInfo[]>;
+  /** difficulty counts per lesson (with that lesson's chapter/topic applied) */
+  diffByLesson: Record<string, Record<string, number>>;
 }
 
 export interface ExamSessionDTO {
   id: number;
+  kind: ExamKind;
   name: string;
   goal: string;
   gradeLabel: string;
@@ -137,6 +181,9 @@ export interface ExamSessionDTO {
   std: number; // seconds
   min: number; // seconds
   questions: QuestionDTO[];
+  /** descriptive exams only: model answers, revealed by the student before self-grading */
+  answerTexts: (string | null)[];
+  /** mcq: option index · descriptive: 1 = solved correctly, 0 = wrong · null = not answered */
   answers: (number | null)[];
   elapsed: number;
   status: 'ready' | 'running' | 'finished';
@@ -146,6 +193,7 @@ export interface SubmitBody { answers: (number | null)[]; elapsed: number }
 
 export interface ExamSummary {
   id: number;
+  kind: ExamKind;
   name: string;
   goal: string;
   gradeLabel: string;
@@ -166,7 +214,8 @@ export interface ExamSummary {
 }
 export interface ReviewItem {
   question: QuestionDTO;
-  answer: number; // correct
+  answer: number; // correct (descriptive: always 1)
+  answerText: string | null;
   explanation: string | null;
   user: number | null;
 }
@@ -179,6 +228,7 @@ export interface LeaderRow {
   name: string;
   ini: string;
   avatarUrl: string | null;
+  avatarCrop: AvatarCrop | null;
   exams: number;
   acc: number; // accuracy percent
   secPerQ: number;
@@ -186,7 +236,7 @@ export interface LeaderRow {
   me: boolean;
 }
 export interface CompetitionResponse {
-  group: { name: string; size: number; league: string };
+  group: { name: string; size: number };
   period: { label: string; daysLeft: number; from: string; to: string };
   rows: LeaderRow[];
 }
@@ -243,6 +293,7 @@ export interface AdminStudentDTO {
   lastMessage: ChatMessage | null;
   unread: number;
   avatarUrl: string | null;
+  avatarCrop: AvatarCrop | null;
   points: { acc: number; spd: number; total: number };
 }
 

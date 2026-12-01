@@ -46,13 +46,13 @@ const TP = (c: string) =>
 /** Real questions from the student prototype (konkur sample PDF + nervous system set). */
 type SQ = { t: string; o: OptionValue[]; a: number; g: string; l: string; ch?: string; tp?: string; list?: string[]; fig?: string; cols?: number; exp?: string; d?: string; src?: string; y?: string };
 const REAL: SQ[] = [
-  { g: 'یازدهم', l: 'زیست‌شناسی', ch: 'تنظیم شیمیایی', t: SAMPLE_PDF_QUESTIONS[0]!.text, o: SAMPLE_PDF_QUESTIONS[0]!.options, a: 0, exp: 'تستوسترون در افزایش توده‌ی استخوانی و تراکم آن نقش داره؛ کورتیزول طولانی‌مدت باعث تجزیه‌ی پروتئین‌های ماهیچه می‌شه، نه تولید.', d: 'نسبتاً دشوار', src: 'کنکور داخل کشور', y: '1404' },
-  { g: 'یازدهم', l: 'زیست‌شناسی', ch: 'تنظیم شیمیایی', t: SAMPLE_PDF_QUESTIONS[2]!.text, list: SAMPLE_PDF_QUESTIONS[2]!.statements, o: ['۴', '۳', '۲', '۱'], a: 2, d: 'دشوار', src: 'آزمون‌های آزمایشی', y: '1404' },
-  { g: 'یازدهم', l: 'زیست‌شناسی', ch: 'دستگاه حرکتی', t: SAMPLE_PDF_QUESTIONS[1]!.text, o: SAMPLE_PDF_QUESTIONS[1]!.options, a: 0, d: 'دشوار', src: 'آزمون‌های آزمایشی', y: '1404' },
+  { g: 'یازدهم', l: 'زیست‌شناسی', ch: 'تنظیم شیمیایی', t: SAMPLE_PDF_QUESTIONS[0]!.text, o: SAMPLE_PDF_QUESTIONS[0]!.options, a: 0, exp: 'تستوسترون در افزایش توده‌ی استخوانی و تراکم آن نقش داره؛ کورتیزول طولانی‌مدت باعث تجزیه‌ی پروتئین‌های ماهیچه می‌شه، نه تولید.', d: 'سخت', src: 'کنکور داخل کشور', y: '1404' },
+  { g: 'یازدهم', l: 'زیست‌شناسی', ch: 'تنظیم شیمیایی', t: SAMPLE_PDF_QUESTIONS[2]!.text, list: SAMPLE_PDF_QUESTIONS[2]!.statements, o: ['۴', '۳', '۲', '۱'], a: 2, d: 'سخت', src: 'آزمون‌های آزمایشی', y: '1404' },
+  { g: 'یازدهم', l: 'زیست‌شناسی', ch: 'دستگاه حرکتی', t: SAMPLE_PDF_QUESTIONS[1]!.text, o: SAMPLE_PDF_QUESTIONS[1]!.options, a: 0, d: 'سخت', src: 'آزمون‌های آزمایشی', y: '1404' },
   { g: 'دهم', l: 'ریاضی', ch: 'قضیه‌ی تالس، تشابه', tp: 'قضیه‌ی تالس', t: SAMPLE_PDF_QUESTIONS[3]!.text, fig: 'sample/q-fig-22.png', o: ['۱۶', '۱۸', '۲۰', '۲۴'], cols: 2, a: 3, exp: 'طبق تالس، با AF = FL = LC طول پاره‌خط‌های موازی به نسبت فاصله از رأس بزرگ می‌شن؛ پس x شش برابر KL و برابر ۲۴ است.', d: 'متوسط', src: 'آزمون‌های آزمایشی', y: '1403' },
-  { g: 'دهم', l: 'ریاضی', ch: 'قضیه‌ی تالس، تشابه', tp: 'تشابه مثلث‌ها', t: SAMPLE_PDF_QUESTIONS[4]!.text, fig: 'sample/q-fig-23.png', o: SAMPLE_PDF_QUESTIONS[4]!.options, a: 1, cols: 4, d: 'نسبتاً دشوار', src: 'آزمون‌های آزمایشی', y: '1403' },
+  { g: 'دهم', l: 'ریاضی', ch: 'قضیه‌ی تالس، تشابه', tp: 'تشابه مثلث‌ها', t: SAMPLE_PDF_QUESTIONS[4]!.text, fig: 'sample/q-fig-23.png', o: SAMPLE_PDF_QUESTIONS[4]!.options, a: 1, cols: 4, d: 'سخت', src: 'آزمون‌های آزمایشی', y: '1403' },
   { g: 'دهم', l: 'ریاضی', ch: 'قضیه‌ی تالس، تشابه', tp: 'قضیه‌ی تالس', t: SAMPLE_PDF_QUESTIONS[5]!.text, fig: 'sample/q-fig-24.png', o: ['۸', '۸٫۷۵', '۹', '۹٫۵'], cols: 2, a: 2, d: 'متوسط', src: 'تألیفی', y: '1403' },
-  { g: 'دهم', l: 'ریاضی', ch: 'قضیه‌ی تالس، تشابه', tp: 'تشابه مثلث‌ها', t: SAMPLE_PDF_QUESTIONS[6]!.text, fig: 'sample/q-fig-25.png', o: ['۱۰', '۲۰', '۱۲', '۲۴'], cols: 2, a: 0, d: 'نسبتاً ساده', src: 'آزمون‌های آزمایشی', y: '1402' },
+  { g: 'دهم', l: 'ریاضی', ch: 'قضیه‌ی تالس، تشابه', tp: 'تشابه مثلث‌ها', t: SAMPLE_PDF_QUESTIONS[6]!.text, fig: 'sample/q-fig-25.png', o: ['۱۰', '۲۰', '۱۲', '۲۴'], cols: 2, a: 0, d: 'ساده', src: 'آزمون‌های آزمایشی', y: '1402' },
   { g: 'دهم', l: 'ریاضی', ch: 'قضیه‌ی تالس، تشابه', tp: 'نسبت و تناسب', t: SAMPLE_PDF_QUESTIONS[7]!.text, o: SAMPLE_PDF_QUESTIONS[7]!.options, cols: 4, a: 1, d: 'ساده', src: 'امتحان نهایی', y: '1402' },
   ...([
     ['کدام بخش نورون، پیام عصبی را دریافت و به سمت جسم یاخته‌ای هدایت می‌کند؟', ['آکسون', 'دندریت', 'پایانه‌ی آکسون', 'غلاف میلین'], 1, 'یاخته‌های بافت عصبی'],
@@ -67,7 +67,7 @@ const REAL: SQ[] = [
     ['هدایت جهشی پیام عصبی در کدام نوع رشته‌های عصبی رخ می‌دهد؟', ['رشته‌های بدون میلین', 'رشته‌های میلین‌دار', 'فقط دندریت‌ها', 'فقط نورون‌های رابط'], 1, 'پتانسیل عمل'],
     ['بخش خودمختار دستگاه عصبی محیطی از کدام دو بخش تشکیل شده است؟', ['حسی و حرکتی', 'مخ و مخچه', 'سمپاتیک و پاراسمپاتیک', 'پیکری و احشایی'], 2, 'ساختار دستگاه عصبی'],
     ['پردازش اطلاعات بینایی عمدتاً در کدام لوب مخ انجام می‌شود؟', ['پیشانی', 'گیجگاهی', 'آهیانه', 'پس‌سری'], 3, 'ساختار دستگاه عصبی'],
-  ] as [string, string[], number, string][]).map(([t, o, a, tp], i): SQ => ({ g: 'یازدهم', l: 'زیست‌شناسی', ch: 'تنظیم عصبی', tp, t, o, a, d: DIFFICULTIES[(i * 3) % 5], src: QUESTION_SOURCES[i % 5], y: String(1404 - (i % 4)) })),
+  ] as [string, string[], number, string][]).map(([t, o, a, tp], i): SQ => ({ g: 'یازدهم', l: 'زیست‌شناسی', ch: 'تنظیم عصبی', tp, t, o, a, d: DIFFICULTIES[(i * 3) % DIFFICULTIES.length], src: QUESTION_SOURCES[i % 5], y: String(1404 - (i % 4)) })),
 ];
 
 /** Generic stems per lesson used to fill the rest of the bank (from the admin prototype). */
@@ -129,8 +129,20 @@ export async function seed(db: DB, cfg: Config) {
             const cid = id % 7 === 0 ? null : chId(g, l, ch);
             const tps = TP(ch);
             insQ.run(g, lessonId(db, l), cid, id % 3 === 0 ? null : tpId(cid, tps[id % tps.length]), t, '[]', JSON.stringify(o), null, a, null, null,
-              QUESTION_SOURCES[(id * 5) % 6], String(1405 - ((id * 3) % 14)), id % 11 === 0 ? null : DIFFICULTIES[(id * 7) % 5], ago((id * 13) % 95));
+              QUESTION_SOURCES[(id * 5) % 6], String(1405 - ((id * 3) % 14)), id % 11 === 0 ? null : DIFFICULTIES[(id * 7) % DIFFICULTIES.length], ago((id * 13) % 95));
           }
+
+    // descriptive (تشریحی) samples: model answer + own solve time
+    const insD = db.prepare(`INSERT INTO questions(grade, lesson_id, chapter_id, text, options, answer, answer_text, seconds, kind, source, difficulty, created_at) VALUES (?,?,?,?,'[]',1,?,?,'desc',?,?,?)`);
+    const DESC: [string, string, string, string, string, number, string][] = [
+      ['یازدهم', 'زیست‌شناسی', 'تنظیم عصبی', 'نقش غلاف میلین در هدایت پیام عصبی را توضیح دهید.', 'غلاف میلین عایق است و پیام عصبی از یک گره رانویه به گره بعدی می‌جهد (هدایت جهشی)؛ پس سرعت هدایت بیشتر می‌شود و انرژی کمتری مصرف می‌شود.', 240, 'متوسط'],
+      ['یازدهم', 'زیست‌شناسی', 'تنظیم عصبی', 'تفاوت پتانسیل آرامش و پتانسیل عمل را بنویسید.', 'در پتانسیل آرامش درون یاخته نسبت به بیرون منفی است (حدود ۷۰− میلی‌ولت). در پتانسیل عمل با باز شدن کانال‌های سدیمی، درون یاخته به‌طور موقت مثبت می‌شود و سپس با خروج پتاسیم به حالت آرامش برمی‌گردد.', 300, 'سخت'],
+      ['دهم', 'شیمی', 'کیهان زادگاه الفبای هستی', 'ایزوتوپ چیست؟ یک مثال بزنید.', 'اتم‌های یک عنصر با عدد اتمی یکسان و عدد جرمی متفاوت (تعداد نوترون متفاوت). مثال: ¹H، ²H و ³H.', 180, 'ساده'],
+      ['دوازدهم', 'فیزیک', 'حرکت بر خط راست', 'متحرکی با شتاب ثابت ۲ متر بر مجذور ثانیه از حال سکون شروع به حرکت می‌کند. جابه‌جایی آن در ۵ ثانیه‌ی اول چقدر است؟', 'Δx = ½·a·t² = ½ × 2 × 25 = 25 متر', 240, 'متوسط'],
+      ['یازدهم', 'ریاضی', 'تابع', 'دامنه‌ی تابع f(x) = √(4 − x²) را به دست آورید.', '4 − x² ≥ 0 ⟹ −2 ≤ x ≤ 2؛ پس دامنه [−2, 2] است.', 200, 'متوسط'],
+      ['دوازدهم', 'زیست‌شناسی', '', 'چرا رونویسی در یوکاریوت‌ها پیچیده‌تر از پروکاریوت‌هاست؟ دو دلیل بنویسید.', '۱) وجود هسته و جدایی مکانی رونویسی و ترجمه ۲) نیاز به عوامل رونویسی و پیرایش RNA (حذف اینترون‌ها).', 300, 'سخت'],
+    ];
+    DESC.forEach(([g, l, ch, t, ans, sec, d], i) => insD.run(g, lessonId(db, l), chId(g, l, ch || undefined), t, ans, sec, 'تألیفی', d, ago(10 + i)));
 
     // staff
     const insS = db.prepare(`INSERT INTO staff(name, phone, pass_hash, role, title, tg, bale, access, scope, fields, status) VALUES (?,?,?,?,?,?,?,?,?,?,?)`);

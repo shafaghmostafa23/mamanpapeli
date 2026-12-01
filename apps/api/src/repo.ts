@@ -1,7 +1,15 @@
 // Data-access helpers and row → DTO mappers.
 import {
   DEFAULT_DIFFICULTY_WEIGHTS,
+  DEFAULT_FIELDS,
   DEFAULT_GRADE_WEIGHTS,
+  GRADES,
+  GRADUATE,
+  TEXT_DEFAULTS,
+  normDifficultyWeights,
+  type AvatarCrop,
+  type ExamKind,
+  type Taxonomy,
   jText,
   parseJ,
   type AdminQuestionDTO,
@@ -23,16 +31,31 @@ export interface Settings {
   support: { tg: string; bale: string };
   difficultyWeights: Record<string, number>;
   gradeWeights: Record<string, number>;
+  taxonomy: Taxonomy;
+  /** admin overrides of popup / sheet texts (key → text) */
+  texts: Record<string, string>;
 }
 const SETTING_DEFAULTS: Settings = {
   support: { tg: 'mamanpapli_support', bale: 'mamanpapli' },
   difficultyWeights: DEFAULT_DIFFICULTY_WEIGHTS,
   gradeWeights: DEFAULT_GRADE_WEIGHTS,
+  taxonomy: { fields: DEFAULT_FIELDS, grades: [...GRADES], graduate: true },
+  texts: {},
 };
 export function getSetting<K extends keyof Settings>(db: DB, key: K): Settings[K] {
   const r = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
-  return r ? j(r.value, SETTING_DEFAULTS[key]) : SETTING_DEFAULTS[key];
+  const v = r ? j(r.value, SETTING_DEFAULTS[key]) : SETTING_DEFAULTS[key];
+  if (key === 'difficultyWeights') return normDifficultyWeights(v as Record<string, number>) as Settings[K];
+  if (key === 'taxonomy') {
+    const t = v as Taxonomy;
+    const grades = GRADES.filter((g) => (t.grades ?? []).includes(g));
+    return { fields: t.fields?.length ? t.fields : DEFAULT_FIELDS, grades: grades.length ? grades : [...GRADES], graduate: t.graduate !== false } as Settings[K];
+  }
+  return v;
 }
+/** Grades offered in sign-up: the active grades (+ «فارغ‌التحصیل» when enabled). */
+export const signupGrades = (t: Taxonomy) => [...t.grades, ...(t.graduate ? [GRADUATE] : [])];
+export const allTexts = (db: DB) => ({ ...TEXT_DEFAULTS, ...getSetting(db, 'texts') });
 export function setSetting<K extends keyof Settings>(db: DB, key: K, value: Settings[K]) {
   db.prepare('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
     key,
@@ -41,7 +64,14 @@ export function setSetting<K extends keyof Settings>(db: DB, key: K, value: Sett
 }
 
 // ---------- lessons ----------
-export interface LessonRow { id: number; name: string; seconds: number; acc_pts: number; spd_pts: number; sort: number }
+export interface LessonRow { id: number; name: string; seconds: number; acc_pts: number; spd_pts: number; sort: number; fields: string }
+export const lessonFields = (l: LessonRow) => j<string[]>(l.fields, []);
+/** Lessons a student of `field` can see ([] on the lesson = every field). */
+export const lessonsForField = (db: DB, field: string | null) =>
+  lessons(db).filter((l) => {
+    const f = lessonFields(l);
+    return !field || !f.length || f.includes(field);
+  });
 export const lessons = (db: DB) => db.prepare('SELECT * FROM lessons ORDER BY sort, id').all() as LessonRow[];
 export function lessonId(db: DB, name: string): number | null {
   const r = db.prepare('SELECT id FROM lessons WHERE name = ?').get(name) as { id: number } | undefined;
@@ -76,6 +106,9 @@ export interface QuestionRow {
   source: string | null;
   year: string | null;
   difficulty: string | null;
+  kind: string;
+  answer_text: string | null;
+  seconds: number | null;
   pdf_import: number | null;
   created_at: string;
   usage?: number;
@@ -102,12 +135,15 @@ export function questionDTO(r: QuestionRow): QuestionDTO {
     source: r.source,
     year: r.year,
     difficulty: r.difficulty,
+    kind: (r.kind === 'desc' ? 'desc' : 'mcq') as ExamKind,
+    seconds: r.kind === 'desc' ? r.seconds : null,
   };
 }
 export function adminQuestionDTO(r: QuestionRow): AdminQuestionDTO {
   return {
     ...questionDTO(r),
     answer: r.answer,
+    answerText: r.answer_text,
     explanation: r.explanation,
     pdf: r.pdf_import != null,
     usage: r.usage ?? 0,
@@ -149,6 +185,12 @@ export function mentorCard(r: StaffRow | undefined): MentorCard | null {
     bale: r.bale,
   };
 }
+
+// ---------- avatars ----------
+export const avatarCrop = (s: string | null | undefined): AvatarCrop | null => {
+  const c = j<AvatarCrop | null>(s ?? null, null);
+  return c && [c.x, c.y, c.z, c.w, c.h].every((n) => typeof n === 'number' && isFinite(n)) ? c : null;
+};
 
 // ---------- student birth ----------
 export const birthText = (b: string | null) => jText(b ? parseJ(b) : null);

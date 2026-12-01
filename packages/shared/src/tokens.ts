@@ -65,10 +65,8 @@ export const lessonColor = (l: string | null | undefined): LessonColor =>
 /** Difficulty chip colours: [background, foreground]. */
 export const DIFFICULTY_COLORS: Record<string, [string, string]> = {
   'ساده': ['rgba(187,231,225,.55)', '#1F6157'],
-  'نسبتاً ساده': ['rgba(187,231,225,.4)', '#226A60'],
   'متوسط': ['rgba(254,236,200,.8)', '#7A520D'],
-  'نسبتاً دشوار': ['rgba(255,214,190,.7)', '#9A4A12'],
-  'دشوار': ['rgba(242,160,180,.32)', '#9A2E48'],
+  'سخت': ['rgba(242,160,180,.32)', '#9A2E48'],
 };
 
 /** Bottom tab hues [h, s, l] — each tab has its own hue. */

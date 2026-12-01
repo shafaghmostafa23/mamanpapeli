@@ -128,7 +128,7 @@ test('owner: bank CRUD, scoring settings, simulator', async () => {
   const q = await call('POST', '/admin/questions', { grade: 'یازدهم', lesson: 'ریاضی', text: 'حاصل؟', options: ['۲/۲۰', 'ب', 'ج', 'د'], answer: 0, difficulty: 'سخت' }, owner);
   assert.equal(q.status, 200);
   assert.deepEqual(q.body.options[0], ['۲', '۲۰'], 'fractions typed as ۲/۲۰ are stored stacked');
-  assert.equal(q.body.difficulty, 'دشوار', 'legacy labels map onto the 5 levels');
+  assert.equal(q.body.difficulty, 'سخت', 'legacy labels map onto the 3 levels');
   const sc = (await call('GET', '/admin/settings/scoring', undefined, owner)).body;
   const badW = await call('PUT', '/admin/settings/scoring', { ...sc, gradeWeights: { 'دهم': 50, 'یازدهم': 30, 'دوازدهم': 30 } }, owner);
   assert.equal(badW.status, 400);
@@ -200,4 +200,123 @@ test('competition leaderboard and chat', async () => {
   const leila = await login('09353334455', true);
   const thread = (await call('GET', '/admin/students/1/chat', undefined, leila)).body;
   assert.equal(thread[thread.length - 1].text, 'سلام');
+});
+
+test('config: dynamic fields, grades, texts and kinds', async () => {
+  const c = await call('GET', '/config');
+  assert.deepEqual(c.body.fields, ['تجربی']);
+  assert.deepEqual(c.body.signupGrades, ['دهم', 'یازدهم', 'دوازدهم', 'فارغ‌التحصیل']);
+  assert.ok(c.body.texts['mentor.title']);
+  assert.ok(c.body.kinds.desc > 0 && c.body.kinds.mcq > 0);
+  assert.deepEqual(Object.keys(c.body.difficultyWeights), ['ساده', 'متوسط', 'سخت']);
+  // a field the admin hasn't defined is rejected at sign-up
+  const r = await call('POST', '/auth/signup', { name: 'رشته تست', phone: '09301110000', password: 'abcd1234', password2: 'abcd1234', birth: { y: 1388, m: 1, d: 1 }, grade: 'دهم', field: 'انسانی' });
+  assert.equal(r.status, 400);
+  assert.ok(r.body.fields.field);
+  // the admin adds a field and limits a lesson to it
+  const a = await login('09121234567', true);
+  const tx = await call('PUT', '/admin/structure/taxonomy', { fields: ['تجربی', 'انسانی'], grades: ['دهم', 'یازدهم', 'دوازدهم'], graduate: false }, a);
+  assert.equal(tx.status, 200);
+  await call('POST', '/admin/structure/lessons', { name: 'ادبیات', fields: ['انسانی'] }, a);
+  const c2 = await call('GET', '/config');
+  assert.deepEqual(c2.body.fields, ['تجربی', 'انسانی']);
+  assert.ok(!c2.body.signupGrades.includes('فارغ‌التحصیل'));
+  const ok = await call('POST', '/auth/signup', { name: 'رشته تست', phone: '09301110000', password: 'abcd1234', password2: 'abcd1234', birth: { y: 1388, m: 1, d: 1 }, grade: 'دهم', field: 'انسانی' });
+  assert.equal(ok.status, 200);
+  const mc = await call('GET', '/me/config', undefined, ok.body.token);
+  assert.ok(mc.body.lessons.some((l: { name: string }) => l.name === 'ادبیات'));
+  const tc = await call('GET', '/me/config', undefined, await login('09123456789'));
+  assert.ok(!tc.body.lessons.some((l: { name: string }) => l.name === 'ادبیات'), 'lesson of another field is hidden');
+  await call('PUT', '/admin/structure/taxonomy', { fields: ['تجربی'], grades: ['دهم', 'یازدهم', 'دوازدهم'], graduate: true }, a);
+});
+
+test('admin texts override defaults and validate placeholders', async () => {
+  const a = await login('09121234567', true);
+  const bad = await call('PUT', '/admin/texts', { 'finish.blanks': 'بدون عدد' }, a);
+  assert.equal(bad.status, 400);
+  const ok = await call('PUT', '/admin/texts', { 'mentor.title': 'گفتگو با مشاور', 'finish.blanks': '{n} تا مونده' }, a);
+  assert.equal(ok.status, 200);
+  const c = await call('GET', '/config');
+  assert.equal(c.body.texts['mentor.title'], 'گفتگو با مشاور');
+  await call('PUT', '/admin/texts', {}, a);
+  assert.equal((await call('GET', '/config')).body.texts['mentor.title'], 'ارتباط با منتور');
+});
+
+test('per-lesson builder settings narrow each lesson separately', async () => {
+  const t = await login('09123456789');
+  const all = await call('POST', '/builder/availability', { grades: ['یازدهم'], lessons: ['زیست‌شناسی', 'شیمی'] }, t);
+  const per = await call(
+    'POST',
+    '/builder/availability',
+    { grades: ['یازدهم'], lessons: ['زیست‌شناسی', 'شیمی'], per: [{ lesson: 'زیست‌شناسی', chapter: 'تنظیم عصبی', diff: ['متوسط'] }, { lesson: 'شیمی' }] },
+    t,
+  );
+  assert.equal(per.status, 200);
+  assert.ok(per.body.byLesson['زیست‌شناسی'] < all.body.byLesson['زیست‌شناسی']);
+  assert.equal(per.body.byLesson['شیمی'], all.body.byLesson['شیمی']);
+  assert.equal(per.body.total, per.body.byLesson['زیست‌شناسی'] + per.body.byLesson['شیمی']);
+  assert.ok(per.body.chaptersByLesson['شیمی'].length > 0);
+  assert.ok(Object.keys(per.body.diffByLesson['زیست‌شناسی']).length > 1, 'difficulty counts ignore the lesson’s own difficulty pick');
+  const n = Math.min(4, per.body.total);
+  const ex = await call('POST', '/exams', { name: 'ترکیبی', goal: 'تست', grades: ['یازدهم'], lessons: ['زیست‌شناسی', 'شیمی'], per: [{ lesson: 'زیست‌شناسی', chapter: 'تنظیم عصبی', diff: ['متوسط'] }, { lesson: 'شیمی' }], count: n }, t);
+  assert.equal(ex.status, 200);
+  for (const q of ex.body.questions) if (q.lesson === 'زیست‌شناسی') assert.equal(q.chapter, 'تنظیم عصبی');
+  const re = await call('POST', `/exams/${ex.body.id}/retake`, undefined, t);
+  assert.equal(re.status, 200);
+});
+
+test('descriptive exam: model answers, self-grading, no negative marking', async () => {
+  const t = await login('09123456789');
+  const av = await call('POST', '/builder/availability', { kind: 'desc', grades: ['دهم', 'یازدهم', 'دوازدهم'], lessons: ['زیست‌شناسی'] }, t);
+  assert.equal(av.body.total, 3);
+  const ex = await call('POST', '/exams', { name: 'تشریحی', goal: 'تست', kind: 'desc', grades: ['دهم', 'یازدهم', 'دوازدهم'], lessons: ['زیست‌شناسی'], count: 3 }, t);
+  assert.equal(ex.status, 200);
+  assert.equal(ex.body.kind, 'desc');
+  assert.ok(ex.body.questions.every((q: { kind: string; options: unknown[] }) => q.kind === 'desc' && q.options.length === 0));
+  assert.ok(ex.body.answerTexts.every((a: string) => a.length > 0));
+  assert.equal(ex.body.std, 240 + 300 + 300, 'std = Σ own solve times');
+  const sub = await call('POST', `/exams/${ex.body.id}/submit`, { answers: [1, 0, null], elapsed: 400 }, t);
+  assert.equal(sub.status, 200);
+  assert.deepEqual([sub.body.exam.c, sub.body.exam.w, sub.body.exam.b], [1, 1, 1]);
+  assert.equal(sub.body.exam.kind, 'desc');
+  assert.equal(Math.round(sub.body.exam.neg), 33, 'no negative marking');
+  const rv = await call('GET', `/exams/${ex.body.id}`, undefined, t);
+  assert.ok(rv.body.items[0].answerText);
+  // mcq pool never includes descriptive questions
+  const m = await call('POST', '/exams', { name: 'تستی', goal: 'تست', grades: ['یازدهم'], lessons: ['زیست‌شناسی'], count: 10 }, t);
+  assert.ok(m.body.questions.every((q: { kind: string }) => q.kind === 'mcq'));
+  const wrongLen = await call('POST', `/exams/${m.body.id}/submit`, { answers: [0], elapsed: 10 }, t);
+  assert.equal(wrongLen.status, 400);
+});
+
+test('admin creates descriptive questions with validation', async () => {
+  const a = await login('09121234567', true);
+  const base = { grade: 'دهم', lesson: 'شیمی', text: 'سؤال تشریحی تست', options: [], answer: null, kind: 'desc' };
+  assert.equal((await call('POST', '/admin/questions', { ...base, seconds: 120 }, a)).status, 400, 'needs a model answer');
+  assert.equal((await call('POST', '/admin/questions', { ...base, answerText: 'پاسخ', seconds: 5 }, a)).status, 400, 'time range');
+  const ok = await call('POST', '/admin/questions', { ...base, answerText: 'پاسخ کامل', seconds: 120, difficulty: 'سخت' }, a);
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.kind, 'desc');
+  assert.equal(ok.body.seconds, 120);
+  assert.equal(ok.body.answerText, 'پاسخ کامل');
+  const list = await call('GET', '/admin/questions?kind=desc&limit=50', undefined, a);
+  assert.ok(list.body.items.every((q: { kind: string }) => q.kind === 'desc'));
+  assert.equal((await call('POST', '/admin/questions', { ...base, difficulty: 'نسبتاً سخت', answerText: 'x', seconds: 60 }, a)).body.difficulty, 'سخت');
+});
+
+test('avatar crop is stored and returned', async () => {
+  const t = await login('09123456789');
+  const none = await call('PUT', '/me/avatar-crop', { x: 0.5, y: 0.5, z: 1, w: 100, h: 100 }, t);
+  assert.equal(none.status, 400, 'no photo yet');
+  const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082', 'hex');
+  const mp = multipart('file', 'a.png', 'image/png', png);
+  const up = await app.inject({ method: 'POST', url: '/api/v1/me/avatar', payload: mp.payload, headers: { ...mp.headers, authorization: 'Bearer ' + t } });
+  assert.equal(up.statusCode, 200);
+  const c = await call('PUT', '/me/avatar-crop', { x: 0.3, y: 0.6, z: 1.5, w: 800, h: 600 }, t);
+  assert.equal(c.status, 200);
+  assert.deepEqual(c.body.avatarCrop, { x: 0.3, y: 0.6, z: 1.5, w: 800, h: 600 });
+  assert.equal((await call('PUT', '/me/avatar-crop', { x: 2, y: 0.6, z: 1.5, w: 800, h: 600 }, t)).status, 400);
+  const comp = await call('GET', '/competition', undefined, t);
+  assert.equal(comp.body.group.league, undefined);
+  assert.ok(comp.body.rows.find((r: { me: boolean }) => r.me).avatarCrop);
 });

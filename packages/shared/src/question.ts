@@ -60,7 +60,7 @@ export function optionColumns(options: OptionValue[], cols?: number | null): 1 |
 
 export interface DifficultyView {
   label: Difficulty;
-  level: number; // 0..4
+  level: number; // 0..2
   bg: string;
   fg: string;
   weight: number;

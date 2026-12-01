@@ -5,8 +5,7 @@ import {
   g2j, j2g, jText,
   stemParts, parseOption, optionColumns,
   computePoints, speedFactor, rebalanceWeights, apportion, tally, tierOf,
-  DEFAULT_POINTS_CONFIG,
-} from '../src/index.ts';
+  DEFAULT_POINTS_CONFIG, DIFFICULTIES, normDifficulty, normDifficultyWeights } from '../src/index.ts';
 
 test('persian digits and signs after the number', () => {
   assert.equal(fa(1405), '۱۴۰۵');
@@ -49,14 +48,26 @@ test('points engine', () => {
   assert.equal(speedFactor(60, 60), 0);
   assert.equal(speedFactor(45, 60), 0.5);
   // 10 biology questions, std = 600s, finished in 450s → sf .5
-  const items = Array.from({ length: 10 }, (_, i) => ({ lesson: 'زیست‌شناسی', difficulty: i < 2 ? 'دشوار' : 'متوسط', correct: i < 6 }));
+  const items = Array.from({ length: 10 }, (_, i) => ({ lesson: 'زیست‌شناسی', difficulty: i < 2 ? 'سخت' : 'متوسط', correct: i < 6 }));
   const r = computePoints(items, 450, DEFAULT_POINTS_CONFIG);
   assert.equal(r.std, 600);
-  // acc: 2×20×1.5 + 4×20×1 = 140
-  assert.equal(r.acc, 140);
+  // acc: 2×20×1.3 + 4×20×1 = 132
+  assert.equal(r.acc, 132);
   // spd: 6 × 10 × .5 = 30
   assert.equal(r.spd, 30);
-  assert.equal(r.total, 170);
+  assert.equal(r.total, 162);
+  // descriptive items carry their own solve time
+  const d = computePoints([{ lesson: 'زیست‌شناسی', correct: true, seconds: 300 }, { lesson: 'زیست‌شناسی', correct: false, seconds: 100 }], 200, DEFAULT_POINTS_CONFIG);
+  assert.equal(d.std, 400);
+  assert.equal(d.spd, 10);
+});
+
+test('difficulty levels', () => {
+  assert.deepEqual([...DIFFICULTIES], ['ساده', 'متوسط', 'سخت']);
+  assert.equal(normDifficulty('نسبتاً دشوار'), 'سخت');
+  assert.equal(normDifficulty('نسبتاً ساده'), 'ساده');
+  assert.equal(normDifficulty('عجیب'), null);
+  assert.deepEqual(normDifficultyWeights({ 'ساده': 0.7, 'دشوار': 1.6 }), { 'ساده': 0.7, 'متوسط': 1, 'سخت': 1.6 });
 });
 
 test('tally and tiers', () => {

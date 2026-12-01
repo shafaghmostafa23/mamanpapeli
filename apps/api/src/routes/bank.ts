@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
   COMBO_GRADE,
+  DESC_DEFAULT_SECONDS,
   DIFFICULTIES,
   FIGURE_RULES,
   GRADES,
@@ -19,7 +20,7 @@ import {
 import type { DB } from '../db.ts';
 import { j } from '../db.ts';
 import { bad, makeGuards, notFound, requireArea } from '../core.ts';
-import { Q_SELECT, adminQuestionDTO, getSetting, lessonId, lessons, questionDTO, setSetting, type QuestionRow } from '../repo.ts';
+import { Q_SELECT, adminQuestionDTO, getSetting, lessonFields, lessonId, lessons, questionDTO, setSetting, type QuestionRow } from '../repo.ts';
 import { imageSize, readCapped, writeBuffer, removeUpload, extOf } from '../uploads.ts';
 import { readSheet } from '../sheets.ts';
 import { extractPdf } from '../pdf.ts';
@@ -41,6 +42,9 @@ const questionSchema = z.object({
   year: z.string().nullish(),
   difficulty: z.string().nullish(),
   figure: z.string().nullish(),
+  kind: z.enum(['mcq', 'desc']).default('mcq'),
+  answerText: z.string().max(5000).nullish(),
+  seconds: z.number().int().nullish(),
 });
 
 /** Splits "۲/۲۰" into a stacked fraction; anything else stays text. */
@@ -55,8 +59,13 @@ function validateQuestion(db: DB, b: z.infer<typeof questionSchema>) {
   const lid = lessonId(db, b.lesson);
   if (!lid) throw bad('درس معتبر نیست.');
   if (!b.text.trim()) throw bad('متن سؤال رو بنویس.');
-  if (b.options.length !== 4 || b.options.some((o) => (Array.isArray(o) ? !o[0] || !o[1] : !o.trim()))) throw bad('هر چهار گزینه رو پر کن.');
-  if (b.answer == null || b.answer < 0 || b.answer > 3) throw bad('پاسخ صحیح رو با زدن روی شماره‌ی گزینه مشخص کن.');
+  if (b.kind === 'desc') {
+    if (!b.answerText?.trim()) throw bad('پاسخ تشریحی سؤال رو بنویس؛ دانش‌آموز جوابش رو با این مقایسه می‌کنه.');
+    if (b.seconds == null || b.seconds < 30 || b.seconds > 3600) throw bad('زمان حل سؤال تشریحی باید بین ۳۰ ثانیه و ۶۰ دقیقه باشه.');
+  } else {
+    if (b.options.length !== 4 || b.options.some((o) => (Array.isArray(o) ? !o[0] || !o[1] : !o.trim()))) throw bad('هر چهار گزینه رو پر کن.');
+    if (b.answer == null || b.answer < 0 || b.answer > 3) throw bad('پاسخ صحیح رو با زدن روی شماره‌ی گزینه مشخص کن.');
+  }
   if (b.chapterId) {
     const c = db.prepare('SELECT 1 FROM chapters WHERE id = ? AND grade = ? AND lesson_id = ?').get(b.chapterId, b.grade, lid);
     if (!c) throw bad('فصل زیر این درس و مقطع نیست.');
@@ -69,17 +78,25 @@ function validateQuestion(db: DB, b: z.infer<typeof questionSchema>) {
   return lid;
 }
 
+/** Stored form of the kind-specific columns. Descriptive questions keep answer = 1 so «user === answer» means «solved». */
+const kindCols = (q: Pick<QuestionInput, 'kind' | 'options' | 'answer' | 'answerText' | 'seconds'>) =>
+  q.kind === 'desc'
+    ? { kind: 'desc', options: '[]', answer: 1, answerText: q.answerText?.trim() || null, seconds: q.seconds ?? DESC_DEFAULT_SECONDS }
+    : { kind: 'mcq', options: JSON.stringify(q.options.map(normOption)), answer: q.answer, answerText: null, seconds: null };
+
 export function insertQuestion(db: DB, q: QuestionInput & { lessonId: number; pdfImport?: number | null; createdBy?: number | null }) {
+  const k = kindCols(q);
   return Number(
     db
       .prepare(
-        `INSERT INTO questions(grade, lesson_id, chapter_id, topic_id, text, statements, options, cols, answer, explanation, figure, source, year, difficulty, pdf_import, created_by)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO questions(grade, lesson_id, chapter_id, topic_id, text, statements, options, cols, answer, explanation, figure, source, year, difficulty, pdf_import, created_by, kind, answer_text, seconds)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         q.grade, q.lessonId, q.chapterId ?? null, q.topicId ?? null, q.text.trim(), JSON.stringify((q.statements ?? []).map((s) => s.trim()).filter(Boolean)),
-        JSON.stringify(q.options.map(normOption)), q.cols ?? null, q.answer, q.explanation?.trim() || null, q.figure ?? null,
+        k.options, q.cols ?? null, k.answer, q.explanation?.trim() || null, q.figure ?? null,
         q.source || null, q.year || null, normDifficulty(q.difficulty) ?? null, q.pdfImport ?? null, q.createdBy ?? null,
+        k.kind, k.answerText, k.seconds,
       ).lastInsertRowid,
   );
 }
@@ -198,7 +215,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
       .object({
         grade: z.string().optional(), lesson: z.string().optional(), chapter: z.string().optional(), src: z.string().optional(),
         year: z.string().optional(), diff: z.string().optional(), days: z.string().optional(), from: z.string().optional(), to: z.string().optional(),
-        q: z.string().optional(), limit: z.coerce.number().default(15), offset: z.coerce.number().default(0),
+        q: z.string().optional(), kind: z.enum(['mcq', 'desc']).optional(), limit: z.coerce.number().default(15), offset: z.coerce.number().default(0),
       })
       .parse(req.query);
     const list = (s?: string) => (s ? s.split(',').filter(Boolean) : []);
@@ -214,6 +231,10 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     inList('c.name', list(q.chapter));
     inList('q.source', list(q.src));
     inList('q.year', list(q.year));
+    if (q.kind) {
+      where.push('q.kind = ?');
+      args.push(q.kind);
+    }
     const diffs = list(q.diff);
     if (diffs.length) {
       const known = diffs.filter((d) => d !== UNKNOWN_DIFFICULTY);
@@ -247,7 +268,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     full(req);
     const b = questionSchema.parse(req.body);
     const lid = validateQuestion(db, b);
-    const id = insertQuestion(db, { ...b, answer: b.answer!, lessonId: lid, createdBy: req.staff!.id });
+    const id = insertQuestion(db, { ...b, answer: b.answer ?? 1, lessonId: lid, createdBy: req.staff!.id });
     return adminQuestionDTO(db.prepare(`${Q_SELECT} WHERE q.id = ?`).get(id) as QuestionRow);
   });
   app.put('/questions/:id', async (req) => {
@@ -257,9 +278,10 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     const lid = validateQuestion(db, b);
     const old = db.prepare('SELECT figure FROM questions WHERE id = ?').get(id) as { figure: string | null } | undefined;
     if (!old) throw notFound('سؤال پیدا نشد.');
+    const k = kindCols({ ...b, answer: b.answer ?? 1 });
     db.prepare(
-      `UPDATE questions SET grade=?, lesson_id=?, chapter_id=?, topic_id=?, text=?, statements=?, options=?, cols=?, answer=?, explanation=?, figure=?, source=?, year=?, difficulty=? WHERE id=?`,
-    ).run(b.grade, lid, b.chapterId ?? null, b.topicId ?? null, b.text.trim(), JSON.stringify(b.statements.filter(Boolean)), JSON.stringify(b.options.map(normOption)), b.cols ?? null, b.answer, b.explanation?.trim() || null, b.figure ?? null, b.source || null, b.year || null, normDifficulty(b.difficulty), id);
+      `UPDATE questions SET grade=?, lesson_id=?, chapter_id=?, topic_id=?, text=?, statements=?, options=?, cols=?, answer=?, explanation=?, figure=?, source=?, year=?, difficulty=?, kind=?, answer_text=?, seconds=? WHERE id=?`,
+    ).run(b.grade, lid, b.chapterId ?? null, b.topicId ?? null, b.text.trim(), JSON.stringify(b.statements.filter(Boolean)), k.options, b.cols ?? null, k.answer, b.explanation?.trim() || null, b.figure ?? null, b.source || null, b.year || null, normDifficulty(b.difficulty), k.kind, k.answerText, k.seconds, id);
     if (old.figure && old.figure !== b.figure && old.figure.startsWith('figures/')) removeUpload(uploadsDir, old.figure);
     return adminQuestionDTO(db.prepare(`${Q_SELECT} WHERE q.id = ?`).get(id) as QuestionRow);
   });
@@ -295,7 +317,51 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
   // ---------- structure ----------
   app.get('/structure', async (req) => {
     view(req);
-    return { lessons: lessons(db).map((l) => l.name), tree: structureTree(db) };
+    return {
+      lessons: lessons(db).map((l) => l.name),
+      lessonFields: Object.fromEntries(lessons(db).map((l) => [l.name, lessonFields(l)])),
+      taxonomy: getSetting(db, 'taxonomy'),
+      tree: structureTree(db),
+    };
+  });
+  /** Fields (رشته), active grades and the «فارغ‌التحصیل» option used by sign-up and the builder. */
+  app.put('/structure/taxonomy', async (req) => {
+    full(req);
+    const b = z.object({ fields: z.array(z.string().max(30)).max(20), grades: z.array(z.string()), graduate: z.boolean() }).parse(req.body);
+    const fields = [...new Set(b.fields.map((f) => f.trim()).filter(Boolean))];
+    if (!fields.length) throw bad('حداقل یه رشته لازمه.');
+    const grades = GRADES.filter((g) => b.grades.includes(g));
+    if (!grades.length) throw bad('حداقل یه مقطع باید فعال باشه.');
+    db.transaction(() => {
+      setSetting(db, 'taxonomy', { fields, grades, graduate: b.graduate });
+      // lessons keep only fields that still exist
+      for (const l of lessons(db)) {
+        const f = lessonFields(l).filter((x) => fields.includes(x));
+        db.prepare('UPDATE lessons SET fields = ? WHERE id = ?').run(JSON.stringify(f), l.id);
+      }
+    })();
+    return getSetting(db, 'taxonomy');
+  });
+  /** Which fields a lesson belongs to ([] = every field). */
+  app.put('/structure/lessons/fields', async (req) => {
+    full(req);
+    const b = z.object({ lesson: z.string(), fields: z.array(z.string()) }).parse(req.body);
+    const lid = lessonId(db, b.lesson);
+    if (!lid) throw notFound('درس پیدا نشد.');
+    const known = getSetting(db, 'taxonomy').fields;
+    db.prepare('UPDATE lessons SET fields = ? WHERE id = ?').run(JSON.stringify(b.fields.filter((f) => known.includes(f))), lid);
+    return { ok: true };
+  });
+  app.post('/structure/lessons', async (req) => {
+    full(req);
+    const b = z.object({ name: z.string().max(40), fields: z.array(z.string()).default([]) }).parse(req.body);
+    const name = b.name.trim();
+    if (!name) throw bad('اسم درس رو بنویس');
+    if (lessonId(db, name)) throw bad('این درس وجود داره');
+    const known = getSetting(db, 'taxonomy').fields;
+    const sort = (db.prepare('SELECT COALESCE(MAX(sort),0)+1 s FROM lessons').get() as { s: number }).s;
+    db.prepare('INSERT INTO lessons(name, sort, fields) VALUES (?,?,?)').run(name, sort, JSON.stringify(b.fields.filter((f) => known.includes(f))));
+    return { ok: true };
   });
   app.post('/structure/chapters', async (req) => {
     full(req);

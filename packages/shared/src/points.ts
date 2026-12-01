@@ -29,6 +29,8 @@ export interface ScoredItem {
   lesson: string;
   difficulty?: string | null;
   correct: boolean;
+  /** own solve time (descriptive questions); falls back to the lesson's seconds */
+  seconds?: number | null;
 }
 
 export const lessonCfg = (cfg: PointsConfig, lesson: string): LessonSettings =>
@@ -41,6 +43,9 @@ export const difficultyWeight = (cfg: PointsConfig, d: string | null | undefined
 
 export const standardTime = (cfg: PointsConfig, lessons: string[]): number =>
   lessons.reduce((a, l) => a + lessonCfg(cfg, l).seconds, 0);
+/** Standard time of concrete items: a descriptive question's own seconds, else its lesson's. */
+export const itemsTime = (cfg: PointsConfig, items: { lesson: string; seconds?: number | null }[]): number =>
+  items.reduce((a, it) => a + (it.seconds && it.seconds > 0 ? it.seconds : lessonCfg(cfg, it.lesson).seconds), 0);
 
 export const speedFactor = (time: number, std: number): number =>
   std > 0 ? Math.max(0, Math.min(1, 2 * (1 - time / std))) : 0;
@@ -58,7 +63,7 @@ export interface PointsResult {
 }
 
 export function computePoints(items: ScoredItem[], timeSec: number, cfg: PointsConfig = DEFAULT_POINTS_CONFIG): PointsResult {
-  const std = standardTime(cfg, items.map((i) => i.lesson));
+  const std = itemsTime(cfg, items);
   const sf = speedFactor(timeSec || std, std);
   let acc = 0;
   let spd = 0;

@@ -20,7 +20,7 @@ import {
   type StudentRow,
   pw,
 } from '../core.ts';
-import { birthText, messageDTO, notify, requestDTO, staffDTO, uploadUrl, type MessageRow, type RequestRow } from '../repo.ts';
+import { birthText, messageDTO, notify, requestDTO, staffDTO, uploadUrl, type MessageRow, type RequestRow, avatarCrop } from '../repo.ts';
 import { finishedExams, reviewDTO, studentPoints } from '../exams.ts';
 import { saveUpload } from '../uploads.ts';
 
@@ -35,7 +35,7 @@ function studentsFor(db: DB, me: StaffCtx): StudentRow[] {
 
 function adminStudentDTO(db: DB, s: StudentRow): AdminStudentDTO {
   const ex = db
-    .prepare(`SELECT COUNT(*) n, AVG((c - w/3.0) * 100.0 / n) avg, MAX(finished_at) last FROM exams WHERE student_id = ? AND status='finished'`)
+    .prepare(`SELECT COUNT(*) n, AVG(CASE WHEN kind = 'desc' THEN c * 100.0 / n ELSE (c - w/3.0) * 100.0 / n END) avg, MAX(finished_at) last FROM exams WHERE student_id = ? AND status='finished'`)
     .get(s.id) as { n: number; avg: number | null; last: string | null };
   const lastEx = db.prepare(`SELECT name FROM exams WHERE student_id = ? AND status='finished' ORDER BY finished_at DESC LIMIT 1`).get(s.id) as { name: string } | undefined;
   const lm = db.prepare('SELECT m.*, st.name by_name FROM messages m LEFT JOIN staff st ON st.id = m.staff_id WHERE m.student_id = ? ORDER BY m.id DESC LIMIT 1').get(s.id) as MessageRow | undefined;
@@ -58,6 +58,7 @@ function adminStudentDTO(db: DB, s: StudentRow): AdminStudentDTO {
     lastExamAt: ex.last,
     lastExamName: lastEx?.name ?? null,
     lastMessage: lm ? messageDTO(lm) : null,
+    avatarCrop: s.avatar ? avatarCrop(s.avatar_crop) : null,
     unread,
     avatarUrl: uploadUrl(s.avatar),
     points: studentPoints(db, s.id),

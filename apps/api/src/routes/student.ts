@@ -2,10 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import {
-  FIELDS,
   GRADUATE,
   QUESTION_SOURCES,
-  SIGNUP_GRADES,
   toJalali,
   jIso,
   jText,
@@ -20,9 +18,13 @@ import type { DB } from '../db.ts';
 import { nowIso } from '../db.ts';
 import { HttpError, PHONE_MSG, bad, makeGuards, normPhone, notFound, pw, unauthorized, type StudentRow } from '../core.ts';
 import {
+  allTexts,
+  avatarCrop,
   birthText,
   getSetting,
-  lessons,
+  lessonFields,
+  lessonsForField,
+  signupGrades,
   mentorCard,
   messageDTO,
   nextStudentCode,
@@ -63,6 +65,7 @@ export function studentProfile(db: DB, s: StudentRow): StudentProfile {
     field: s.field,
     school: s.school,
     avatarUrl: uploadUrl(s.avatar),
+    avatarCrop: s.avatar ? avatarCrop(s.avatar_crop) : null,
     mentor: mentorCard(mentor as never),
     points: studentPoints(db, s.id),
   };
@@ -87,16 +90,31 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
   const { student } = makeGuards(db);
   const sign = (s: StudentRow) => app.jwt.sign({ kind: 'student', id: s.id, v: s.token_ver }, { expiresIn: '60d' });
 
+  const lessonInfo = (field: string | null) =>
+    lessonsForField(db, field).map((l) => ({ name: l.name, seconds: l.seconds, accPts: l.acc_pts, spdPts: l.spd_pts, fields: lessonFields(l) }));
+  const config = (field: string | null): AppConfig => {
+    const tx = getSetting(db, 'taxonomy');
+    const kinds = Object.fromEntries(
+      (db.prepare("SELECT kind k, COUNT(*) n FROM questions WHERE status = 'approved' GROUP BY kind").all() as { k: string; n: number }[]).map((r) => [r.k, r.n]),
+    );
+    return {
+      support: getSetting(db, 'support'),
+      lessons: lessonInfo(field),
+      difficultyWeights: getSetting(db, 'difficultyWeights'),
+      gradeWeights: getSetting(db, 'gradeWeights'),
+      assets: liveAssets(db),
+      sources: [...QUESTION_SOURCES],
+      years: Array.from({ length: 14 }, (_, i) => String(1405 - i)),
+      fields: tx.fields,
+      grades: tx.grades,
+      signupGrades: signupGrades(tx),
+      texts: allTexts(db),
+      kinds: { mcq: kinds.mcq ?? 0, desc: kinds.desc ?? 0 },
+    };
+  };
+
   // ---------- public ----------
-  app.get('/config', async (): Promise<AppConfig> => ({
-    support: getSetting(db, 'support'),
-    lessons: lessons(db).map((l) => ({ name: l.name, seconds: l.seconds, accPts: l.acc_pts, spdPts: l.spd_pts })),
-    difficultyWeights: getSetting(db, 'difficultyWeights'),
-    gradeWeights: getSetting(db, 'gradeWeights'),
-    assets: liveAssets(db),
-    sources: [...QUESTION_SOURCES],
-    years: Array.from({ length: 14 }, (_, i) => String(1405 - i)),
-  }));
+  app.get('/config', async () => config(null));
 
   app.post('/auth/signup', async (req) => {
     const body = z
@@ -110,8 +128,9 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
     if (body.password.length < 8) e.pass = 'رمز عبور باید حداقل ۸ کاراکتر باشه.';
     if (body.password2 != null && body.password2 !== body.password) e.pass2 = 'تکرار رمز با رمز عبور یکی نیست.';
     if (!body.birth) e.birth = 'تاریخ تولدت رو انتخاب کن.';
-    if (!(SIGNUP_GRADES as readonly string[]).includes(body.grade)) e.grade = 'مقطع معتبر نیست.';
-    if (!(FIELDS as readonly string[]).includes(body.field)) e.field = 'رشته معتبر نیست.';
+    const tx = getSetting(db, 'taxonomy');
+    if (!signupGrades(tx).includes(body.grade)) e.grade = 'مقطع معتبر نیست.';
+    if (!tx.fields.includes(body.field)) e.field = 'رشته معتبر نیست.';
     if (phone && db.prepare('SELECT 1 FROM students WHERE phone = ?').get(phone)) e.phone = 'با این شماره قبلاً ثبت‌نام شده؛ وارد شو.';
     if (Object.keys(e).length) throw bad(Object.values(e)[0]!, e);
     const grade = body.grade === GRADUATE ? 'دوازدهم' : body.grade;
@@ -151,14 +170,26 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
     r.addHook('preHandler', student);
 
     r.get('/me', async (req) => studentProfile(db, getStudent(db, req.studentId!)));
+    /** Config for the signed-in student: only the lessons of their field. */
+    r.get('/me/config', async (req) => config(getStudent(db, req.studentId!).field));
 
     r.post('/me/avatar', async (req) => {
       const f = await req.file();
       if (!f) throw bad('فایلی نفرستادی.');
       if (!/^image\/(png|jpeg|webp)$/.test(f.mimetype)) throw bad('فقط عکس JPG یا PNG.');
       const p = await saveUpload(uploadsDir, 'avatars', f, 5 * 1024 * 1024, 'حجم عکس باید کمتر از ۵ مگابایت باشه');
-      db.prepare('UPDATE students SET avatar = ? WHERE id = ?').run(p, req.studentId);
+      // a new photo starts centred; the crop is sent right after with PUT /me/avatar-crop
+      db.prepare('UPDATE students SET avatar = ?, avatar_crop = NULL WHERE id = ?').run(p, req.studentId);
       return studentProfile(db, getStudent(db, req.studentId!));
+    });
+    r.put('/me/avatar-crop', async (req) => {
+      const b = z
+        .object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), z: z.number().min(1).max(4), w: z.number().positive().max(20000), h: z.number().positive().max(20000) })
+        .parse(req.body);
+      const s = getStudent(db, req.studentId!);
+      if (!s.avatar) throw bad('اول یه عکس پروفایل انتخاب کن.');
+      db.prepare('UPDATE students SET avatar_crop = ? WHERE id = ?').run(JSON.stringify(b), s.id);
+      return studentProfile(db, getStudent(db, s.id));
     });
 
     r.post('/me/password', async (req) => {
@@ -178,8 +209,10 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
     r.post('/builder/availability', async (req) => {
       const q = z
         .object({
+          kind: z.enum(['mcq', 'desc']).optional(),
           grades: z.array(z.string()).default([]),
-          lessons: z.array(z.string()).default([]),
+          lessons: z.array(z.string()).max(20).default([]),
+          per: z.array(z.object({ lesson: z.string(), chapter: z.string().nullish(), topic: z.string().nullish(), diff: z.array(z.string()).optional() })).max(20).optional(),
           chapter: z.string().nullish(),
           topic: z.string().nullish(),
           filters: z.object({ src: z.array(z.string()), year: z.array(z.string()), diff: z.array(z.string()) }).optional(),
@@ -193,8 +226,10 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
         .object({
           name: z.string(),
           goal: z.string(),
+          kind: z.enum(['mcq', 'desc']).optional(),
           grades: z.array(z.string()),
-          lessons: z.array(z.string()),
+          lessons: z.array(z.string()).max(20),
+          per: z.array(z.object({ lesson: z.string(), chapter: z.string().nullish(), topic: z.string().nullish(), diff: z.array(z.string()).optional() })).max(20).optional(),
           chapter: z.string().nullish(),
           topic: z.string().nullish(),
           filters: z.object({ src: z.array(z.string()), year: z.array(z.string()), diff: z.array(z.string()) }).optional(),
@@ -210,8 +245,10 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
       const id = buildExam(db, req.studentId!, {
         name: e.name,
         goal: e.goal || 'آزمون دوباره',
+        kind: e.kind === 'desc' ? 'desc' : 'mcq',
         grades: JSON.parse(e.grades),
         lessons: JSON.parse(e.lessons),
+        per: e.per ? JSON.parse(e.per) : undefined,
         chapter: e.chapter,
         topic: e.topic,
         filters: e.filters ? JSON.parse(e.filters) : undefined,
@@ -232,6 +269,7 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
       const b = z.object({ answers: z.array(z.number().int().nullable()), elapsed: z.number() }).parse(req.body);
       const e = getExam(db, Number((req.params as { id: string }).id), req.studentId);
       if (e.status === 'finished') throw bad('این آزمون قبلاً ثبت شده.');
+      if (b.answers.length !== e.n) throw bad('تعداد پاسخ‌ها با سؤال‌ها نمی‌خونه.');
       const { msg, neg } = submitExam(db, e, b.answers, b.elapsed);
       const tier = neg >= 70 ? 70 : neg >= 60 ? 60 : neg >= 40 ? 40 : 0;
       return { exam: summaryDTO(db, getExam(db, e.id)), message: msg, tier };
@@ -252,7 +290,7 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
       const since = wk.from.toISOString();
       const g = db
         .prepare('SELECT g.* FROM comp_groups g JOIN comp_members m ON m.group_id = g.id WHERE m.student_id = ?')
-        .get(me.id) as { id: number; name: string; league: string } | undefined;
+        .get(me.id) as { id: number; name: string } | undefined;
       const members = (
         g
           ? db.prepare('SELECT s.* FROM students s JOIN comp_members m ON m.student_id = s.id WHERE m.group_id = ?').all(g.id)
@@ -268,6 +306,7 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
           name: s.name,
           ini: s.name.trim()[0] ?? '؟',
           avatarUrl: uploadUrl(s.avatar),
+          avatarCrop: s.avatar ? avatarCrop(s.avatar_crop) : null,
           exams: ex.n,
           acc: ex.c + ex.w ? Math.round((ex.c / (ex.c + ex.w)) * 100) : 0,
           secPerQ: ex.q ? Math.round(ex.t / ex.q) : 0,
@@ -278,7 +317,7 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
       rows.sort((a, b) => b.points.total - a.points.total);
       const fmt = (d: Date) => jText(toJalali(d)).split(' ').slice(0, 2).join(' ');
       return {
-        group: { name: g?.name ?? me.grade + ' ' + me.field, size: rows.length, league: g?.league ?? 'لیگ یاقوت' },
+        group: { name: g?.name ?? me.grade + ' ' + me.field, size: rows.length },
         period: { label: 'دوره‌ی هفتگی', daysLeft: wk.daysLeft, from: fmt(wk.from), to: fmt(wk.to) },
         rows,
       };
@@ -338,7 +377,9 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
         .map((k) => ({ key: k, label: LBL[k], from: cur[k], to: next[k], ...(k === 'birth' && b.birth ? { iso: jIso(b.birth) } : {}) }));
       if (changes.some((c) => !c.to)) throw bad('فیلدها نمی‌تونن خالی باشن.');
       if (!changes.length) throw bad('هنوز هیچ اطلاعاتی رو تغییر ندادی.');
-      if (b.grade && ![...SIGNUP_GRADES].includes(b.grade as never)) throw bad('مقطع معتبر نیست.');
+      const tx = getSetting(db, 'taxonomy');
+      if (changes.some((c) => c.key === 'grade') && !signupGrades(tx).includes(b.grade)) throw bad('مقطع معتبر نیست.');
+      if (changes.some((c) => c.key === 'field') && !tx.fields.includes(b.field)) throw bad('رشته معتبر نیست.');
       const id = db.prepare('INSERT INTO profile_requests(student_id, note, changes) VALUES (?,?,?)').run(s.id, b.note.trim(), JSON.stringify(changes)).lastInsertRowid;
       return requestDTO(db.prepare('SELECT * FROM profile_requests WHERE id = ?').get(id) as RequestRow);
     });
