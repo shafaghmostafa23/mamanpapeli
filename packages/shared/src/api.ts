@@ -127,6 +127,10 @@ export interface BuilderFilters {
 /** Per-lesson settings of the builder, in the order the student picked the lessons. */
 export interface LessonPick {
   lesson: string;
+  /** several chapters / topics of this lesson ([] = all) */
+  chapters?: string[];
+  topics?: string[];
+  /** legacy single chapter / topic */
   chapter?: string | null;
   topic?: string | null;
   diff?: string[];

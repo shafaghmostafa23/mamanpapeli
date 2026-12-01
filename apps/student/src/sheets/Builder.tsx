@@ -25,7 +25,7 @@ import { CloseBtn, Field, Input, Press, PrimaryBtn, Seg, Toggle } from '../ui/ki
 
 type Step = 1 | 2 | 3 | 4 | 5;
 const STEPS = ['', 'نوع آزمون', 'نام و هدف', 'مقطع و درس', 'تنظیم هر درس', 'تعداد سؤال'];
-interface Per { chapter: string; topic: string; diff: string[] }
+interface Per { chapters: string[]; topics: string[]; diff: string[] }
 interface B {
   step: Step;
   kind: ExamKind | null;
@@ -38,7 +38,7 @@ interface B {
   year: string[];
   count: number;
 }
-const P0: Per = { chapter: '', topic: '', diff: [] };
+const P0: Per = { chapters: [], topics: [], diff: [] };
 
 export function Builder() {
   const { s, set, toast, tx, startLoading, pointsCfg } = useApp();
@@ -56,7 +56,7 @@ export function Builder() {
   const setPer = (l: string, o: Partial<Per>) => setB((x) => ({ ...x, per: { ...x.per, [l]: { ...(x.per[l] ?? P0), ...o } } }));
 
   const picks: LessonPick[] = useMemo(
-    () => b.lessons.map((l) => ({ lesson: l, chapter: b.per[l]?.chapter || null, topic: (b.per[l]?.chapter && b.per[l]?.topic) || null, diff: b.per[l]?.diff ?? [] })),
+    () => b.lessons.map((l) => ({ lesson: l, chapters: b.per[l]?.chapters ?? [], topics: b.per[l]?.chapters.length ? (b.per[l]?.topics ?? []) : [], diff: b.per[l]?.diff ?? [] })),
     [b.lessons, b.per],
   );
   const query = useMemo(
@@ -144,7 +144,8 @@ export function Builder() {
   };
   const perSummary = (l: string) => {
     const p = perOf(l);
-    return [p.chapter || 'همه‌ی فصل‌ها', p.chapter && p.topic, p.diff.length && p.diff.length < DIFFICULTIES.length ? p.diff.join('، ') : 'همه‌ی سطح‌ها'].filter(Boolean).join(' · ');
+    const many = (a: string[], all: string, unit: string) => (!a.length ? all : a.length <= 2 ? a.join('، ') : fa(a.length) + ' ' + unit);
+    return [many(p.chapters, 'همه‌ی فصل‌ها', 'فصل'), p.chapters.length && p.topics.length ? many(p.topics, '', 'موضوع') : '', p.diff.length && p.diff.length < DIFFICULTIES.length ? p.diff.join('، ') : 'همه‌ی سطح‌ها'].filter(Boolean).join(' · ');
   };
   const fparts = [
     b.src.length && 'منبع: ' + (b.src.length > 1 ? fa(b.src.length) + ' مورد' : b.src[0]),
@@ -301,7 +302,15 @@ export function Builder() {
               const isOpen = open === l;
               const n = av?.byLesson[l];
               const chapters = av?.chaptersByLesson[l] ?? [];
-              const topics = chapters.find((c) => c.name === p.chapter)?.topics ?? [];
+              const topics = [...new Set(chapters.filter((c) => p.chapters.includes(c.name)).flatMap((c) => c.topics))];
+              const togCh = (name: string) => {
+                const on = p.chapters.includes(name);
+                const next = on ? p.chapters.filter((x) => x !== name) : [...p.chapters, name];
+                // keep only topics that still belong to a chosen chapter
+                const keep = new Set(chapters.filter((c) => next.includes(c.name)).flatMap((c) => c.topics));
+                setPer(l, { chapters: chapters.map((c) => c.name).filter((x) => next.includes(x)), topics: p.topics.filter((t) => keep.has(t)) });
+              };
+              const togTp = (name: string) => setPer(l, { topics: p.topics.includes(name) ? p.topics.filter((x) => x !== name) : [...p.topics, name] });
               const dc = av?.diffByLesson[l] ?? {};
               return (
                 <View key={l} style={{ borderRadius: 20, backgroundColor: '#fff', overflow: 'hidden', borderWidth: isOpen ? 1.5 : 1, borderColor: isOpen ? 'rgba(194,49,116,.35)' : 'rgba(42,31,45,.06)', ...shadow(4, 14, 'rgb(110,60,100)', 0.06) }}>
@@ -320,18 +329,18 @@ export function Builder() {
                   {isOpen ? (
                     <View style={{ paddingHorizontal: 14, paddingBottom: 14, gap: 14 }}>
                       <View style={{ gap: 8 }}>
-                        {label('فصل')}
+                        {label('فصل', 'چندتایی')}
                         <View style={{ borderRadius: 14, borderWidth: 1, borderColor: 'rgba(42,31,45,.07)', overflow: 'hidden' }}>
-                          {row('all', 'همه‌ی فصل‌ها', null, !p.chapter, () => setPer(l, { chapter: '', topic: '' }), radio(!p.chapter), !chapters.length)}
-                          {chapters.map((c, ci) => row(c.name, c.name, null, p.chapter === c.name, () => setPer(l, { chapter: c.name, topic: '' }), radio(p.chapter === c.name), ci === chapters.length - 1))}
+                          {row('all', 'همه‌ی فصل‌ها', null, !p.chapters.length, () => setPer(l, { chapters: [], topics: [] }), chk(!p.chapters.length, false), !chapters.length)}
+                          {chapters.map((c, ci) => row(c.name, c.name, null, p.chapters.includes(c.name), () => togCh(c.name), chk(p.chapters.includes(c.name), false), ci === chapters.length - 1))}
                         </View>
                       </View>
-                      {p.chapter && topics.length ? (
+                      {p.chapters.length && topics.length ? (
                         <View style={{ gap: 8 }}>
-                          {label('موضوع', 'اختیاری')}
+                          {label('موضوع', 'چندتایی · اختیاری')}
                           <View style={{ borderRadius: 14, borderWidth: 1, borderColor: 'rgba(42,31,45,.07)', overflow: 'hidden' }}>
-                            {row('all', 'همه‌ی موضوع‌ها', null, !p.topic, () => setPer(l, { topic: '' }), radio(!p.topic))}
-                            {topics.map((t, ti) => row(t, t, null, p.topic === t, () => setPer(l, { topic: t }), radio(p.topic === t), ti === topics.length - 1))}
+                            {row('all', 'همه‌ی موضوع‌ها', null, !p.topics.length, () => setPer(l, { topics: [] }), chk(!p.topics.length, false))}
+                            {topics.map((t, ti) => row(t, t, null, p.topics.includes(t), () => togTp(t), chk(p.topics.includes(t), false), ti === topics.length - 1))}
                           </View>
                         </View>
                       ) : null}
@@ -436,7 +445,7 @@ export function Builder() {
           label={b.step === 5 ? 'ساخت آزمون' : 'ادامه'}
           size={15.5}
           busy={busy}
-          bg={(b.step === 5 && (short || !total)) || (b.step === 4 && av != null && !total) ? '#DCC9D2' : C.pink}
+          dim={(b.step === 5 && (short || !total)) || (b.step === 4 && av != null && !total)}
           onPress={next}
           style={{ flex: 1 }}
         />

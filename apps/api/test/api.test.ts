@@ -261,6 +261,12 @@ test('per-lesson builder settings narrow each lesson separately', async () => {
   const ex = await call('POST', '/exams', { name: 'ترکیبی', goal: 'تست', grades: ['یازدهم'], lessons: ['زیست‌شناسی', 'شیمی'], per: [{ lesson: 'زیست‌شناسی', chapter: 'تنظیم عصبی', diff: ['متوسط'] }, { lesson: 'شیمی' }], count: n }, t);
   assert.equal(ex.status, 200);
   for (const q of ex.body.questions) if (q.lesson === 'زیست‌شناسی') assert.equal(q.chapter, 'تنظیم عصبی');
+  // several chapters at once
+  const two = await call('POST', '/builder/availability', { grades: ['یازدهم'], lessons: ['زیست‌شناسی'], per: [{ lesson: 'زیست‌شناسی', chapters: ['تنظیم عصبی', 'حواس'] }] }, t);
+  const one = await call('POST', '/builder/availability', { grades: ['یازدهم'], lessons: ['زیست‌شناسی'], per: [{ lesson: 'زیست‌شناسی', chapters: ['حواس'] }] }, t);
+  const nerve = await call('POST', '/builder/availability', { grades: ['یازدهم'], lessons: ['زیست‌شناسی'], per: [{ lesson: 'زیست‌شناسی', chapters: ['تنظیم عصبی'] }] }, t);
+  assert.equal(two.body.total, one.body.total + nerve.body.total);
+  assert.ok(one.body.total > 0);
   const re = await call('POST', `/exams/${ex.body.id}/retake`, undefined, t);
   assert.equal(re.status, 200);
 });

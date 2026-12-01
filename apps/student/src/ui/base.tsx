@@ -114,8 +114,7 @@ export function Tile3D({
         end={{ x: 0.67, y: 1 }}
         style={{ position: 'absolute', inset: 0, borderRadius: radius }}
       />
-      {/* inner top highlight + bottom inner shade */}
-      <View style={{ position: 'absolute', top: 0, left: 2, right: 2, height: 1.5, borderRadius: 1, backgroundColor: 'rgba(255,255,255,.72)' }} />
+      {/* bottom inner shade */}
       <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: '35%', borderBottomLeftRadius: radius, borderBottomRightRadius: radius, backgroundColor: 'rgba(42,31,45,.04)' }} />
       <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
         <Icon

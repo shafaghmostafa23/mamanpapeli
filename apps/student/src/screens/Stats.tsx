@@ -2,7 +2,8 @@
 import React, { useEffect, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
-import { AVATAR_BGS, C, MEDALS, PODIUM_COLS, durShort, fa, fmtDate, lessonColor, nf, pct, type CompetitionResponse, type LeaderRow } from '@mp/shared';
+import { LinearGradient } from 'expo-linear-gradient';
+import { AVATAR_BGS, C, MEDALS, PODIUM_COLS, durShort, fa, fmtDT, fmtDate, lessonColor, nf, pct, type CompetitionResponse, type LeaderRow } from '@mp/shared';
 import { useApp, type DateFilter } from '../store';
 import { api, fileUrl } from '../api';
 import { Icon, T, Tile3D, shadow } from '../ui/base';
@@ -23,10 +24,10 @@ export function Perf({ px, chips, openFilter, openBuilder }: { px: DateFilter; c
   const pt = pa + ps;
   const stdT = ph.reduce((a, h) => a + h.std, 0);
   const kpis = [
-    { label: 'تعداد آزمون', val: fa(ph.length), icon: 'quiz', bg: 'rgba(254,196,224,.5)', fg: C.pink },
-    { label: 'سؤال پاسخ‌داده', val: fa(A.c + A.w), icon: 'task_alt', bg: 'rgba(218,191,234,.5)', fg: C.lilacDeep },
-    { label: 'زمان کل', val: durShort(A.t), icon: 'schedule', bg: 'rgba(187,231,225,.55)', fg: C.mintDeep },
-    { label: 'میانگین درصد', val: ph.length ? pct(ph.reduce((a, h) => a + h.neg, 0) / ph.length) : '—', icon: 'percent', bg: 'rgba(254,236,200,.85)', fg: C.vanillaInk },
+    { label: 'تعداد آزمون', sub: 'آزمون‌هایی که تموم کردی', val: fa(ph.length), icon: 'quiz', tint: ['#FFE3F0', '#FFF6FA'], fg: C.pink },
+    { label: 'سؤال پاسخ‌داده', sub: 'از ' + fa(A.n) + ' سؤال', val: fa(A.c + A.w), icon: 'task_alt', tint: ['#EEE2F8', '#FAF6FD'], fg: C.lilacDeep },
+    { label: 'زمان کل', sub: 'وقتی که برای آزمون‌ها گذاشتی', val: durShort(A.t), icon: 'schedule', tint: ['#DDF3EF', '#F5FBFA'], fg: C.mintDeep },
+    { label: 'میانگین درصد', sub: 'میانگین نتیجه‌ی آزمون‌ها', val: ph.length ? pct(ph.reduce((a, h) => a + h.neg, 0) / ph.length) : '—', icon: 'percent', tint: ['#FFF0D4', '#FFFAF0'], fg: C.vanillaInk },
   ];
   // per lesson, using each exam's per-lesson breakdown; time is split by question share
   const lm = new Map<string, { c: number; w: number; n: number; t: number; e: number }>();
@@ -41,7 +42,9 @@ export function Perf({ px, chips, openFilter, openBuilder }: { px: DateFilter; c
       lm.set(p.lesson, x);
     }),
   );
-  const trend = ph.slice(-6);
+  const trend = ph.slice(-7);
+  const [selId, setSelId] = useState<number | null>(null);
+  const sel = trend.find((h) => h.id === selId) ?? trend[trend.length - 1] ?? null;
 
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
@@ -121,15 +124,21 @@ export function Perf({ px, chips, openFilter, openBuilder }: { px: DateFilter; c
                 </View>
               </Glass>
 
-              <Glass style={{ paddingVertical: 4, paddingHorizontal: 16 }}>
-                {kpis.map((k, i) => (
-                  <View key={k.label} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: i === kpis.length - 1 ? 0 : 1, borderBottomColor: 'rgba(42,31,45,.05)' }}>
-                    <Tile3D size={34} radius={11} icon={k.icon} iconSize={19} bg={k.bg} fg={k.fg} />
-                    <T s={14} c={C.body2} style={{ flex: 1 }}>{k.label}</T>
-                    <T s={16} w={800}>{k.val}</T>
+              {kpis.map((k) => (
+                <View key={k.label} style={{ borderRadius: 22, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,.95)', ...shadow(6, 18, 'rgb(110,60,100)', 0.07) }}>
+                  <LinearGradient colors={k.tint as [string, string]} start={{ x: 1, y: 0 }} end={{ x: 0, y: 1 }} style={{ position: 'absolute', inset: 0 }} />
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 16, paddingHorizontal: 16 }}>
+                    <View style={{ width: 48, height: 48, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow(4, 12, k.fg, 0.15) }}>
+                      <Icon name={k.icon} size={24} color={k.fg} fill />
+                    </View>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <T s={14.5} w={700}>{k.label}</T>
+                      <T s={12} c={C.text2} numberOfLines={1}>{k.sub}</T>
+                    </View>
+                    <T s={k.val.length > 8 ? 16 : 22} w={800} c={k.fg} style={{ maxWidth: '45%', textAlign: 'left' }}>{k.val}</T>
                   </View>
-                ))}
-              </Glass>
+                </View>
+              ))}
             </View>
           ) : null}
           {tab === 'lessons' ? (
@@ -181,23 +190,43 @@ export function Perf({ px, chips, openFilter, openBuilder }: { px: DateFilter; c
                     </View>
                   ))}
                 </View>
-                <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-around', height: 150, marginTop: 16, gap: 8 }}>
+                <T s={11.5} c={C.muted} style={{ marginTop: 4 }}>روی هر ستون بزن تا ببینی مال کدوم آزمونه.</T>
+                <View style={{ height: 96, marginTop: 10, justifyContent: 'flex-end' }}>
+                  {sel ? (
+                    <View style={{ alignSelf: 'stretch', borderRadius: 16, backgroundColor: C.ink, paddingVertical: 10, paddingHorizontal: 14, ...shadow(10, 22, C.ink, 0.25) }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <T s={14} w={800} c="#fff" numberOfLines={1} style={{ flex: 1 }}>{sel.name}</T>
+                        <T s={16} w={800} c="#FEC4E0">{pct(sel.neg)}</T>
+                      </View>
+                      <T s={11.5} c="rgba(255,255,255,.75)" numberOfLines={1} style={{ marginTop: 2 }}>
+                        {fmtDT(sel.finishedAt)} · {sel.kind === 'desc' ? 'تشریحی' : 'تستی'} · {fa(sel.n)} سؤال · {sel.lessons.join('، ')}
+                      </T>
+                      <Press onPress={() => openReview(sel.id)} style={{ marginTop: 6, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+                        <T s={12} w={700} c="#FEC4E0">مشاهده‌ی آزمون</T>
+                        <Icon name="chevron_left" size={16} color="#FEC4E0" />
+                      </Press>
+                    </View>
+                  ) : null}
+                </View>
+                <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-around', height: 150, marginTop: 14, gap: 8 }}>
                   {trend.map((h) => {
                     const ng = Math.max(0, h.neg);
-                    const rw = h.raw;
+                    const rw = Math.max(0, h.raw);
+                    const on = sel?.id === h.id;
                     return (
-                      <View key={h.id} style={{ flex: 1, maxWidth: 38, height: '100%', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
-                        <T s={10.5} w={700} c={C.lilacInk}>{fa(Math.round(ng))}</T>
-                        <View style={{ width: '100%', height: `${rw * 0.88 + 6}%`, backgroundColor: '#E4D3F3', borderRadius: 10, justifyContent: 'flex-end' }}>
-                          <View style={{ height: `${rw ? (ng / rw) * 100 : 0}%`, backgroundColor: C.lilacDeep, borderRadius: 10 }} />
+                      <Press key={h.id} scale={0.96} onPress={() => setSelId(h.id)} accessibilityLabel={h.name} style={{ flex: 1, maxWidth: 40, height: '100%', alignItems: 'center', justifyContent: 'flex-end', gap: 4 }}>
+                        {on ? <View style={{ width: 0, height: 0, borderLeftWidth: 6, borderRightWidth: 6, borderTopWidth: 7, borderLeftColor: 'transparent', borderRightColor: 'transparent', borderTopColor: C.ink }} /> : null}
+                        <T s={10.5} w={on ? 800 : 700} c={on ? C.ink : C.lilacInk}>{fa(Math.abs(Math.round(h.neg))) + (h.neg <= -0.5 ? '−' : '')}</T>
+                        <View style={{ width: '100%', height: `${rw * 0.8 + 8}%`, backgroundColor: on ? '#D9C2F0' : '#E4D3F3', borderRadius: 10, justifyContent: 'flex-end', borderWidth: on ? 2 : 0, borderColor: C.ink, overflow: 'hidden' }}>
+                          <View style={{ height: `${rw ? (ng / rw) * 100 : 0}%`, backgroundColor: on ? C.pink : C.lilacDeep, borderRadius: 8 }} />
                         </View>
-                      </View>
+                      </Press>
                     );
                   })}
                 </View>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-around', gap: 8, marginTop: 6 }}>
                   {trend.map((h) => (
-                    <T key={h.id} s={10.5} c={C.text2} center style={{ flex: 1, maxWidth: 38 }} numberOfLines={1}>{fmtDate(h.finishedAt).split(' ').slice(0, 2).join(' ')}</T>
+                    <T key={h.id} s={10} c={sel?.id === h.id ? C.ink : C.text2} w={sel?.id === h.id ? 700 : 400} center style={{ flex: 1, maxWidth: 40 }} numberOfLines={1}>{fmtDate(h.finishedAt).split(' ').slice(0, 2).join(' ')}</T>
                   ))}
                 </View>
               </Glass>
@@ -229,7 +258,6 @@ function AccuracyCard({ c, w, b }: { c: number; w: number; b: number }) {
   const msg = !(c + w) ? 'هنوز به سؤالی جواب ندادی.' : acc >= 80 ? 'دقتت عالیه؛ جواب‌هات بیشتر وقت‌ها درسته.' : acc >= 60 ? 'دقتت خوبه؛ سؤال‌های مطمئن‌نبودی رو نزن تا بالاتر بره.' : 'روی دقت کار کن: سؤالی که مطمئن نیستی رو نزن.';
   return (
     <Glass style={{ padding: 16, overflow: 'hidden' }}>
-      <View style={{ position: 'absolute', left: -46, bottom: -46, width: 96, height: 96, borderRadius: 30, backgroundColor: 'rgba(218,191,234,.28)', transform: [{ rotate: '18deg' }] }} />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Icon name="target" size={20} color={C.lilacDeep} />
         <T s={15} w={800} style={{ flex: 1 }}>دقت</T>
@@ -271,7 +299,6 @@ function SpeedCard({ secPerQ, stdPerQ }: { secPerQ: number; stdPerQ: number }) {
   const tagC = !has ? C.muted : ratio <= 1 ? C.mintDeep : C.warningText;
   return (
     <Glass style={{ padding: 16, overflow: 'hidden' }}>
-      <View style={{ position: 'absolute', right: -26, bottom: -36, width: 100, height: 100, borderRadius: 50, backgroundColor: 'rgba(187,231,225,.4)' }} />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Icon name="speed" size={20} color={C.mintDeep} />
         <T s={15} w={800} style={{ flex: 1 }}>سرعت</T>

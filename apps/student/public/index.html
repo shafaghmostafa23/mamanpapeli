@@ -32,6 +32,14 @@
       textarea {
         font-size: 16px;
       }
+      /* no browser focus ring on tappable cards and buttons (keyboard users keep :focus-visible) */
+      [role='button']:focus:not(:focus-visible),
+      [tabindex]:focus:not(:focus-visible) {
+        outline: none;
+      }
+      [role='button'] {
+        -webkit-tap-highlight-color: transparent;
+      }
     </style>
   </head>
   <body>

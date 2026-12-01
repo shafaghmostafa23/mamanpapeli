@@ -56,14 +56,16 @@ export function Glass({ style, children, radius = 22, strong }: { style?: StyleP
 }
 
 /** Primary pink pill button. */
-export function PrimaryBtn({ label, onPress, h = 54, icon, iconLeft, bg = C.pink, size = 16, busy, style, disabled }: { label: string; onPress?: () => void; h?: number; icon?: string; iconLeft?: string; bg?: string; size?: number; busy?: boolean; style?: StyleProp<ViewStyle>; disabled?: boolean }) {
+export function PrimaryBtn({ label, onPress, h = 54, icon, iconLeft, bg = C.pink, size = 16, busy, style, disabled, dim }: { label: string; onPress?: () => void; h?: number; icon?: string; iconLeft?: string; bg?: string; size?: number; busy?: boolean; style?: StyleProp<ViewStyle>; disabled?: boolean; dim?: boolean }) {
   return (
     <Press
       onPress={onPress}
       disabled={disabled}
       style={[
         { height: h, borderRadius: h / 2, backgroundColor: bg, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 20 },
-        bg === C.pink ? shadow(10, 24, C.pink, 0.22) : null,
+        bg === C.pink && !dim ? shadow(10, 24, C.pink, 0.22) : null,
+        // not ready yet: same pink, faded (still tappable so it can explain why)
+        dim ? { opacity: 0.45 } : null,
         style,
       ]}
     >

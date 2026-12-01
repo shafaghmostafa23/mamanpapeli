@@ -1,6 +1,7 @@
 // Loading → (prep sheet) → countdown → session → results/celebration → review.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Platform, ScrollView, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, Defs, LinearGradient as SvgLG, Stop } from 'react-native-svg';
 import {
   C,
@@ -258,19 +259,20 @@ export function Results() {
           <T s={12.5} w={600} c={C.text2}>کارنامه</T>
           <T s={21} w={800} center style={{ marginTop: 2 }}>{e.name}</T>
         </View>
-        <Press onPress={() => set({ sheet: 'ptsInfo' })} scale={0.98} style={{ borderRadius: 22, backgroundColor: C.ink, paddingVertical: 14, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <View style={{ width: 46, height: 46, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(247,254,196,.16)' }}>
-            <Icon name="stars" size={26} color="#FEECC8" />
+        <Press onPress={() => set({ sheet: 'ptsInfo' })} scale={0.98} style={{ borderRadius: 22, overflow: 'hidden', paddingVertical: 14, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12, ...shadow(10, 24, C.pink, 0.22) }}>
+          <LinearGradient colors={['#F566AA', '#C23174']} start={{ x: 1, y: 0 }} end={{ x: 0, y: 1 }} style={{ position: 'absolute', inset: 0 }} />
+          <View style={{ width: 46, height: 46, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,.2)' }}>
+            <Icon name="stars" size={26} color="#fff" />
           </View>
           <View style={{ flex: 1 }}>
-            <T s={12} c="rgba(255,255,255,.72)">امتیاز این آزمون</T>
+            <T s={12} c="rgba(255,255,255,.85)">امتیاز این آزمون</T>
             <T s={24} w={800} c="#fff" lh={1.3}>{nf(e.points.total)}+</T>
           </View>
           <View style={{ alignItems: 'flex-end' }}>
-            <T s={11.5} c="rgba(255,255,255,.72)" lh={1.8}>دقت {nf(e.points.acc)}+ · سرعت {nf(e.points.spd)}+</T>
-            <T s={11.5} c="rgba(255,255,255,.72)" lh={1.8}>امتیاز کل <T s={11.5} w={700} c="#fff">{nf(s.me?.points.total ?? 0)}</T></T>
+            <T s={11.5} c="rgba(255,255,255,.85)" lh={1.8}>دقت {nf(e.points.acc)}+ · سرعت {nf(e.points.spd)}+</T>
+            <T s={11.5} c="rgba(255,255,255,.85)" lh={1.8}>امتیاز کل <T s={11.5} w={700} c="#fff">{nf(s.me?.points.total ?? 0)}</T></T>
           </View>
-          <Icon name="info" size={20} color="rgba(255,255,255,.7)" />
+          <Icon name="info" size={20} color="rgba(255,255,255,.85)" />
         </Press>
         <Glass strong radius={28} style={{ paddingVertical: 22, paddingHorizontal: 18, alignItems: 'center' }}>
           <ScoreRing p={Math.max(0, e.neg)}>
@@ -279,13 +281,15 @@ export function Results() {
           </ScoreRing>
           <View style={{ gap: 8, marginTop: 16, alignSelf: 'stretch' }}>
             {desc ? null : (
-              <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: 14, backgroundColor: 'rgba(218,191,234,.32)', paddingVertical: 10, paddingHorizontal: 14 }}>
-                <T s={13} c={C.lilacInk} style={{ flex: 1 }}>بدون نمره منفی</T>
-                <T s={17} w={800}>{pct(e.raw)}</T>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 14, backgroundColor: 'rgba(194,49,116,.06)', paddingVertical: 10, paddingHorizontal: 14 }}>
+                <Icon name="percent" size={18} color={C.pink} />
+                <T s={13} c={C.body2} style={{ flex: 1 }}>بدون نمره منفی</T>
+                <T s={16} w={800}>{pct(e.raw)}</T>
               </View>
             )}
-            <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: 14, backgroundColor: 'rgba(187,231,225,.4)', paddingVertical: 10, paddingHorizontal: 14 }}>
-              <T s={13} c="#226A60" style={{ flex: 1 }}>زمان صرف‌شده</T>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 14, backgroundColor: 'rgba(194,49,116,.06)', paddingVertical: 10, paddingHorizontal: 14 }}>
+              <Icon name="schedule" size={18} color={C.pink} />
+              <T s={13} c={C.body2} style={{ flex: 1 }}>زمان صرف‌شده</T>
               <T s={15} w={800}>{dur(e.time)}</T>
             </View>
           </View>
@@ -296,13 +300,13 @@ export function Results() {
           {stat('غلط', fa(e.w), C.wrongBar)}
           {stat(desc ? 'بی‌جواب' : 'نزده', fa(e.b), C.blankBar, true)}
         </Glass>
-        <View style={{ borderRadius: 22, padding: 16, flexDirection: 'row', gap: 12, alignItems: 'center', backgroundColor: 'rgba(200,225,254,.6)' }}>
-          <View style={{ width: 56, height: 56, borderRadius: 16, backgroundColor: 'rgba(255,255,255,.7)', alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name={R.message.i} size={28} color={C.vanillaInk} />
+        <View style={{ borderRadius: 22, padding: 16, flexDirection: 'row', gap: 12, alignItems: 'center', backgroundColor: 'rgba(254,196,224,.32)', borderWidth: 1, borderColor: 'rgba(194,49,116,.1)' }}>
+          <View style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name={R.message.i} size={26} color={C.pink} />
           </View>
           <View style={{ flex: 1 }}>
-            <T s={15} w={800} c="#5E430D">{R.message.t}</T>
-            <T s={13} c="#6B5A3A" lh={1.85} style={{ marginTop: 2 }}>{R.message.b}</T>
+            <T s={15} w={800} c={C.pinkDark}>{R.message.t}</T>
+            <T s={13} c={C.body2} lh={1.85} style={{ marginTop: 2 }}>{R.message.b}</T>
           </View>
         </View>
       </ScrollView>

@@ -510,7 +510,7 @@ export function FilterSheet({ value, onApply }: { value: DateFilter; onApply: (f
         <GhostBtn flat label="پاک کردن" h={54} onPress={() => (setD(emptyFilter()), setErr(null))} />
         <PrimaryBtn
           label={n ? 'نمایش ' + fa(n) + ' آزمون' : 'آزمونی پیدا نشد'}
-          bg={n ? C.pink : '#DCC9D2'}
+          dim={!n}
           size={15}
           onPress={() => {
             const e = customRangeError(D);

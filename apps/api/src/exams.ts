@@ -39,16 +39,13 @@ export function picksOf(q: AvailabilityQuery): LessonPick[] {
   const lessons = [...new Set(q.lessons ?? [])];
   const per = new Map((q.per ?? []).map((p) => [p.lesson, p]));
   const gDiff = q.filters?.diff ?? [];
+  const uniq = (a: (string | null | undefined)[]) => [...new Set(a.filter((x): x is string => !!x && !!x.trim()))];
   return lessons.map((lesson) => {
     const p = per.get(lesson);
     const legacy = lessons.length === 1 && !p ? { chapter: q.chapter ?? null, topic: q.chapter ? (q.topic ?? null) : null } : {};
-    const chapter = (p?.chapter ?? legacy.chapter ?? null) || null;
-    return {
-      lesson,
-      chapter,
-      topic: chapter ? (p?.topic ?? legacy.topic ?? null) || null : null,
-      diff: p?.diff?.length ? p.diff : gDiff,
-    };
+    const chapters = uniq(p?.chapters?.length ? p.chapters : [p?.chapter ?? legacy.chapter]);
+    const topics = chapters.length ? uniq(p?.topics?.length ? p.topics : [p?.topic ?? legacy.topic]) : [];
+    return { lesson, chapters, topics, diff: p?.diff?.length ? p.diff : gDiff };
   });
 }
 
@@ -75,12 +72,12 @@ function poolWhere(q: AvailabilityQuery, opts: { skipFacet?: 'src' | 'year' | 'd
     const ors = picks.map((p) => {
       const c: string[] = ['l.name = ?'];
       args.push(p.lesson);
-      if (p.chapter) {
-        c.push('c.name = ?');
-        args.push(p.chapter);
-        if (p.topic) {
-          c.push('t.name = ?');
-          args.push(p.topic);
+      if (p.chapters?.length) {
+        c.push(`c.name IN (${IN(p.chapters.length)})`);
+        args.push(...p.chapters);
+        if (p.topics?.length) {
+          c.push(`t.name IN (${IN(p.topics.length)})`);
+          args.push(...p.topics);
         }
       }
       if (opts.skipFacet !== 'diff') {
@@ -244,8 +241,8 @@ export function buildExam(db: DB, studentId: number, b: BuildExamBody): number {
         gradeLabel(grades),
         JSON.stringify(grades),
         JSON.stringify(per.map((p) => p.lesson)),
-        one?.chapter ?? null,
-        one?.chapter ? (one.topic ?? null) : null,
+        one?.chapters?.length ? one.chapters.join('، ') : null,
+        one?.topics?.length ? one.topics.join('، ') : null,
         b.filters ? JSON.stringify(b.filters) : null,
         JSON.stringify(per),
         ids.length,
