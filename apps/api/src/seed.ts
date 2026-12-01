@@ -147,7 +147,7 @@ export async function seed(db: DB, cfg: Config) {
     NAMES.forEach((name, i) => {
       const grade = i === 0 ? 'یازدهم' : GRADES[i % 3]!;
       const field = i % 4 === 2 ? 'ریاضی' : 'تجربی';
-      const phone = i === 0 ? '09123456789' : '0912' + String(3400000 + i * 7351).slice(0, 7);
+      const phone = DEMO_STUDENT_PHONES[i]!;
       db.prepare(`INSERT INTO students(code, name, phone, pass_hash, birth, grade, field, school, mentor_id, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)`).run(
         'PP-' + (48213 + i * 17), name, phone, hash, '1387/07/14', grade, field, i === 0 ? 'دبیرستان فرزانگان ۲' : 'دبیرستان فرزانگان', MENT[i], ago(JOIN[i]!),
       );
@@ -236,6 +236,9 @@ export async function seed(db: DB, cfg: Config) {
 
   await ensureTestAccounts(db);
 }
+
+/** Phones of the demo students created by seed(). */
+export const DEMO_STUDENT_PHONES = NAMES.map((_, i) => (i === 0 ? '09123456789' : '0912' + String(3400000 + i * 7351).slice(0, 7)));
 
 export const TEST_PASSWORD = 'test1234';
 export const TEST_STUDENT_PHONE = '09100000001';

@@ -4,6 +4,7 @@
 //   pnpm --filter @mp/api cli set-password 0912…     # hidden prompt; staff or student; logs out other sessions
 //   pnpm --filter @mp/api cli lock-defaults          # disable every account that still accepts a default password
 //   pnpm --filter @mp/api cli backup /var/backups/x.db  # consistent copy of the live DB
+//   pnpm --filter @mp/api cli reset-accounts         # backup, delete all staff + demo/test students, create test Owner + test student
 //
 // Reads DB_FILE like the server (load /etc/mamanpapeli.env first, see README "Deploy").
 import bcrypt from 'bcryptjs';
@@ -11,7 +12,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { loadConfig, normPhone, pw } from './core.ts';
 import { openDb } from './db.ts';
-import { DEMO_PASSWORD, TEST_PASSWORD } from './seed.ts';
+import { DEMO_PASSWORD, DEMO_STUDENT_PHONES, TEST_ADMIN_PHONE, TEST_PASSWORD, TEST_STUDENT_PHONE } from './seed.ts';
 
 const DEFAULTS = [DEMO_PASSWORD, TEST_PASSWORD];
 const cfg = loadConfig({ ...process.env, JWT_SECRET: process.env.JWT_SECRET || 'cli-does-not-sign' });
@@ -120,6 +121,43 @@ if (cmd === 'status') {
     n++;
   }
   console.log(n ? `Locked ${n} account(s).` : 'Nothing to lock.');
+} else if (cmd === 'reset-accounts') {
+  // Deletes ALL staff and the demo/test students, then creates one Owner (09100000002) and one test student (09100000001)
+  // with the password read from the prompt/stdin. Real students who signed up are kept. A backup is written first.
+  const p1 = pw(await readHidden('Password for both new accounts (min 8 chars): '));
+  if (p1.length < 8) {
+    console.error('Too short. Nothing changed.');
+    process.exit(1);
+  }
+  if (process.stdin.isTTY && pw(await readHidden('Repeat: ')) !== p1) {
+    console.error('Passwords do not match. Nothing changed.');
+    process.exit(1);
+  }
+  const dir = fs.existsSync('/var/backups/mamanpapeli') ? '/var/backups/mamanpapeli' : '.';
+  const bak = `${dir}/before-reset-${new Date().toISOString().replace(/[:.]/g, '-')}.db`;
+  db.prepare('VACUUM INTO ?').run(bak);
+  fs.chmodSync(bak, 0o600);
+  console.log(`Backup written: ${bak}`);
+
+  const h = await bcrypt.hash(p1, 10);
+  const remove = [...DEMO_STUDENT_PHONES, TEST_STUDENT_PHONE];
+  const max = (t: string) => (db.prepare(`SELECT COALESCE(MAX(id), 0) m FROM ${t}`).get() as { m: number }).m;
+  db.transaction(() => {
+    // new ids above every old id, so no token issued to a deleted account can ever match a new one
+    const staffId = max('staff') + 1;
+    const studentId = max('students') + 1;
+    const ns = db.prepare('DELETE FROM staff').run().changes;
+    const nt = db.prepare(`DELETE FROM students WHERE phone IN (${remove.map(() => '?').join(',')})`).run(...remove).changes;
+    db.prepare(
+      `INSERT INTO staff(id, name, phone, pass_hash, role, title, access, scope, status) VALUES (?, 'ادمین تست', ?, ?, 'Owner', 'حساب تست', ?, 'all', 'active')`,
+    ).run(staffId, TEST_ADMIN_PHONE, h, JSON.stringify({ bank: 'full', app: 'full', team: 'full' }));
+    db.prepare(
+      `INSERT INTO students(id, code, name, phone, pass_hash, birth, grade, field, school, mentor_id) VALUES (?, 'PP-TEST1', 'دانش‌آموز تست', ?, ?, '1388/01/01', 'یازدهم', 'تجربی', 'دبیرستان تست', ?)`,
+    ).run(studentId, TEST_STUDENT_PHONE, h, staffId);
+    console.log(`Deleted ${ns} staff and ${nt} demo/test student(s).`);
+  })();
+  console.log(`Created Owner   ${TEST_ADMIN_PHONE}  (admin panel)`);
+  console.log(`Created student ${TEST_STUDENT_PHONE}  (student app)`);
 } else if (cmd === 'backup') {
   // consistent online copy (safe while the server runs)
   if (!arg) {
@@ -134,7 +172,7 @@ if (cmd === 'status') {
   fs.chmodSync(arg, 0o600);
   console.log(`Backup written: ${arg} (${Math.round(fs.statSync(arg).size / 1024)} KB)`);
 } else {
-  console.log('Commands: status | set-password <phone> | lock-defaults | backup <file>');
+  console.log('Commands: status | set-password <phone> | lock-defaults | reset-accounts | backup <file>');
   process.exit(cmd ? 1 : 0);
 }
 db.close();
