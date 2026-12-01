@@ -4,7 +4,7 @@ import { type StaffDTO, type AccessArea, en, fa } from '@mp/shared';
 import { ApiError, fileUrl, get, getToken, patch, post, setToken, setUnauthorizedHandler, upload } from './api';
 import { Avatar, Dialog, Icon, Labeled, Toast, btnGhost, btnPrimary, input, linkBtn } from './ui';
 
-export type Page = 'dash' | 'mentees' | 'students' | 'student' | 'bank' | 'app' | 'team';
+export type Page = 'dash' | 'mentees' | 'students' | 'student' | 'comp' | 'bank' | 'app' | 'team';
 
 interface Ctx {
   me: StaffDTO;
@@ -28,6 +28,7 @@ const NAV: [Page, string, string][] = [
   ['dash', 'داشبورد', 'space_dashboard'],
   ['mentees', 'شاگردای من', 'diversity_3'],
   ['students', 'دانش‌آموزان', 'school'],
+  ['comp', 'رقابت', 'emoji_events'],
   ['bank', 'بانک سؤال', 'inventory_2'],
   ['app', 'تجربه‌ی اپ', 'smartphone'],
   ['team', 'تیم و تنظیمات', 'group'],
@@ -87,7 +88,7 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
 
   const ownerish = me.role === 'Owner' || me.role === 'Super Admin';
   const acc = (a: AccessArea) => (ownerish ? 'full' : me.access[a]);
-  const allowed: Record<Page, boolean> = { dash: true, mentees: true, students: true, student: true, bank: acc('bank') !== 'none', app: acc('app') !== 'none', team: acc('team') !== 'none' };
+  const allowed: Record<Page, boolean> = { dash: true, mentees: true, students: true, student: true, comp: true, bank: acc('bank') !== 'none', app: acc('app') !== 'none', team: acc('team') !== 'none' };
   const page: Page = allowed[route.page] ? route.page : 'dash';
   const go = (p: Page, param?: string | number, b?: Page) => {
     if (b) setBack(b);

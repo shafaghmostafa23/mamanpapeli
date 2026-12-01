@@ -10,12 +10,14 @@ import { buildApp } from '../src/app.ts';
 import { seed, DEMO_PASSWORD } from '../src/seed.ts';
 
 let app: FastifyInstance;
+let DBX: ReturnType<typeof openDb>;
 let tmp: string;
 
 before(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-api-'));
   const cfg = { ...loadConfig({ NODE_ENV: 'test' }), dbFile: ':memory:', uploadsDir: path.join(tmp, 'uploads') };
   const db = openDb(':memory:');
+  DBX = db;
   await seed(db, cfg);
   app = await buildApp(db, cfg);
 });
@@ -347,4 +349,38 @@ test('practice («آموزشی») exam: keys sent up front, no speed points, ret
   // desc ignores mode
   const d = await call('POST', '/exams', { name: 'ت', goal: 'ت', kind: 'desc', mode: 'practice', grades: ['دهم', 'یازدهم', 'دوازدهم'], lessons: ['زیست‌شناسی'], count: 1 }, t);
   assert.equal(d.body.mode, 'timed');
+});
+
+test('weekly competition history: past weeks ranked, visible to the student and the admin', async () => {
+  const t = await login('09123456789');
+  const { weekRange } = await import('../src/competition.ts');
+  const cur = weekRange();
+  const lastWeek = new Date(cur.from.getTime() - 4 * 864e5).toISOString(); // middle of last week
+  const twoAgo = new Date(cur.from.getTime() - 10 * 864e5).toISOString();
+  // two students finish exams last week, one two weeks ago
+  const me = DBX.prepare("SELECT id FROM students WHERE phone = '09123456789'").get() as { id: number };
+  const other = DBX.prepare("SELECT id FROM students WHERE grade = (SELECT grade FROM students WHERE id = ?) AND field = (SELECT field FROM students WHERE id = ?) AND id != ? LIMIT 1").get(me.id, me.id, me.id) as { id: number };
+  const ins = DBX.prepare(`INSERT INTO exams(student_id, name, grade_label, grades, lessons, n, std, status, c, w, b, acc_pts, spd_pts, elapsed, finished_at) VALUES (?, 'هفته', 'یازدهم', '[]', '[]', 10, 600, 'finished', ?, 1, 0, ?, ?, 300, ?)`);
+  ins.run(me.id, 8, 160, 40, lastWeek);
+  ins.run(other.id, 9, 300, 50, lastWeek);
+  ins.run(me.id, 5, 100, 0, twoAgo);
+  const h = await call('GET', '/competition/history?weeks=4', undefined, t);
+  assert.equal(h.status, 200);
+  const w1 = h.body.weeks.find((w: { weeksAgo: number }) => w.weeksAgo === 1);
+  assert.ok(w1, 'last week listed');
+  const meRow = w1.rows.find((r: { me: boolean }) => r.me);
+  assert.ok(meRow.points.total >= 200);
+  assert.equal(w1.rows[0].points.total >= w1.rows[1].points.total, true, 'sorted by points');
+  assert.equal(w1.myRank, w1.rows.findIndex((r: { me: boolean }) => r.me) + 1);
+  assert.ok(w1.rows.every((r: { exams: number }) => r.exams > 0), 'only participants are ranked');
+  assert.ok(h.body.weeks.some((w: { weeksAgo: number }) => w.weeksAgo === 2));
+  assert.equal(h.body.weeks[0].weeksAgo < h.body.weeks[h.body.weeks.length - 1].weeksAgo || h.body.weeks.length === 1, true, 'newest first');
+  // admin sees the same group's history
+  const a = await login('09121234567', true);
+  const groups = await call('GET', '/admin/competition/groups', undefined, a);
+  assert.equal(groups.status, 200);
+  const ah = await call('GET', '/admin/competition/history?group=' + encodeURIComponent(h.body.group.key) + '&weeks=4', undefined, a);
+  assert.equal(ah.status, 200);
+  assert.deepEqual(ah.body.weeks.map((w: { label: string }) => w.label), h.body.weeks.map((w: { label: string }) => w.label));
+  assert.equal((await call('GET', '/admin/competition/history?group=g:9999', undefined, a)).status, 404);
 });

@@ -25,6 +25,7 @@ import {
   BirthSheet,
   BusyOverlay,
   Celebration,
+  CompHistorySheet,
   CompInfoSheet,
   Countdown,
   ExLessonsSheet,
@@ -121,6 +122,7 @@ function Root() {
       {sh === 'exMore' ? <ExMoreSheet /> : null}
       {sh === 'ptsInfo' && s.result ? <PtsInfoSheet /> : null}
       {sh === 'compInfo' ? <CompInfoSheet /> : null}
+      {sh === 'compHistory' ? <CompHistorySheet /> : null}
       {s.countdown > 0 ? <Countdown n={s.countdown} /> : null}
       {s.celebrate && s.result && sc === 'results' ? <Celebration /> : null}
       {s.busy ? <BusyOverlay msg={s.busy} /> : null}

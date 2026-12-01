@@ -246,6 +246,19 @@ export interface LeaderRow {
   points: { acc: number; spd: number; total: number };
   me: boolean;
 }
+/** One finished week of a competition group: who took part, ranked. */
+export interface CompWeek {
+  label: string; // «۱ آذر تا ۷ آذر»
+  from: string;
+  to: string;
+  weeksAgo: number;
+  rows: LeaderRow[];
+  /** the signed-in student's rank (null when they didn't take part) */
+  myRank: number | null;
+  size: number;
+}
+export interface CompHistoryResponse { group: { key: string; name: string; size: number }; weeks: CompWeek[] }
+
 export interface CompetitionResponse {
   group: { name: string; size: number };
   period: { label: string; daysLeft: number; from: string; to: string };

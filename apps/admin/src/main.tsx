@@ -1,3 +1,4 @@
+import { Competition } from './pages/competition';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { Shell } from './app';
@@ -7,6 +8,6 @@ import { AppExperience, Team } from './pages/settings';
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <Shell pages={{ dash: Dashboard, mentees: Mentees, students: Students, student: StudentPage, bank: Bank, app: AppExperience, team: Team }} />
+    <Shell pages={{ dash: Dashboard, mentees: Mentees, students: Students, student: StudentPage, comp: Competition, bank: Bank, app: AppExperience, team: Team }} />
   </React.StrictMode>,
 );

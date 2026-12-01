@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
+import { allGroups, board, groupByKey, history, shortDate, weekRange } from '../competition.ts';
 import { ROLES, parseJ, type AdminStudentDTO } from '@mp/shared';
 import type { DB } from '../db.ts';
 import { j, nowIso } from '../db.ts';
@@ -237,6 +238,28 @@ export default async function adminRoutes(app: FastifyInstance, { db, uploadsDir
     });
 
     // ---------- team ----------
+    // competition: groups and their weekly history (read-only)
+    r.get('/competition/groups', async (req) => {
+      const sc = scopeFilter(req.staff!);
+      const groups = allGroups(db);
+      if (sc == null) return groups;
+      // mentors with «assigned» scope only see groups that contain one of their students
+      return groups.filter((g) => groupByKey(db, g.key)?.members.some((m) => m.mentor_id === sc));
+    });
+    r.get('/competition/history', async (req) => {
+      const q = z.object({ group: z.string(), weeks: z.coerce.number().int().min(1).max(52).default(12) }).parse(req.query);
+      const g = groupByKey(db, q.group);
+      if (!g) throw notFound('گروه پیدا نشد.');
+      const sc = scopeFilter(req.staff!);
+      if (sc != null && !g.members.some((m) => m.mentor_id === sc)) throw notFound('گروه پیدا نشد.');
+      const wk = weekRange();
+      return {
+        group: { key: g.key, name: g.name, size: g.members.length },
+        current: { label: shortDate(wk.from) + ' تا ' + shortDate(wk.to), rows: board(db, g.members, wk.from, wk.to).filter((r) => r.exams > 0) },
+        weeks: history(db, g.members, q.weeks),
+      };
+    });
+
     r.get('/team', async (req) => {
       requireArea(req.staff!, 'team', 'view');
       const rows = db.prepare('SELECT * FROM staff ORDER BY CASE role WHEN \'Owner\' THEN 0 WHEN \'Super Admin\' THEN 1 WHEN \'Admin\' THEN 2 ELSE 3 END, id').all() as StaffRow[];

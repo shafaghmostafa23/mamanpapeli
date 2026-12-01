@@ -400,6 +400,16 @@ export function Comp() {
             <T s={12.5} c={C.lilacInk} style={{ marginTop: 2 }}>{data.period.daysLeft ? fa(data.period.daysLeft) + ' روز تا پایان دوره. ' : 'امروز روز آخر دوره‌ست. '}رتبه‌ها هر شب به‌روز می‌شن.</T>
           </View>
         </View>
+        <Press onPress={() => set({ sheet: 'compHistory' })} scale={0.98} style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 18, backgroundColor: 'rgba(255,255,255,.86)', borderWidth: 1, borderColor: C.glassBorder }}>
+          <View style={{ width: 36, height: 36, borderRadius: 12, backgroundColor: 'rgba(254,236,200,.85)', alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="event_repeat" size={20} color={C.vanillaInk} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <T s={14} w={700}>تاریخچه‌ی هفته‌ها</T>
+            <T s={11.5} c={C.text2}>رتبه‌های هفته‌های قبل گروه</T>
+          </View>
+          <Icon name="chevron_left" size={20} color={C.faint} />
+        </Press>
         <Seg items={[['score', 'امتیاز کل'], ['acc', 'امتیاز دقت'], ['spd', 'امتیاز سرعت']]} value={m} onChange={setM} h={34} style={{ marginTop: 16 }} />
         <T s={12} c={C.text2} lh={1.8} style={{ marginTop: 8 }}>{desc}</T>
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 10, paddingTop: 16 }}>

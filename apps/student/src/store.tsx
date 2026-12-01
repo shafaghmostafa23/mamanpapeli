@@ -25,7 +25,7 @@ import type { BgKey } from './ui/Background';
 export type Screen = BgKey;
 export type SheetKey =
   | null | 'builder' | 'prep' | 'filter' | 'birth' | 'forgot' | 'nav' | 'finish' | 'timeup'
-  | 'exLessons' | 'exMore' | 'ptsInfo' | 'compInfo';
+  | 'exLessons' | 'exMore' | 'ptsInfo' | 'compInfo' | 'compHistory';
 
 export interface DateFilter { date: 'all' | '0' | '7' | '30' | 'custom'; cr: { from: JDate; to: JDate }; grades: string[]; lessons: string[] }
 

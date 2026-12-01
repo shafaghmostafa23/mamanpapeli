@@ -9,6 +9,7 @@ import {
   jText,
   parseJ,
   type AppConfig,
+  type CompHistoryResponse,
   type CompetitionResponse,
   type LeaderRow,
   type ProfileChange,
@@ -48,6 +49,7 @@ import {
   summaryDTO,
 } from '../exams.ts';
 import { liveAssets } from './assets.ts';
+import { board, groupOf, history, shortDate, weekRange } from '../competition.ts';
 import { saveUpload } from '../uploads.ts';
 
 const jdate = z.object({ y: z.number().int(), m: z.number().int().min(1).max(12), d: z.number().int().min(1).max(31) });
@@ -77,14 +79,7 @@ const getStudent = (db: DB, id: number) => {
   return s;
 };
 
-/** Saturday-to-Friday week containing `now`. */
-export function weekRange(now = new Date()) {
-  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const back = (d.getDay() + 1) % 7; // Saturday = 0
-  const from = new Date(d.getTime() - back * 864e5);
-  const to = new Date(from.getTime() + 6 * 864e5);
-  return { from, to, daysLeft: Math.max(0, Math.round((to.getTime() - d.getTime()) / 864e5)) };
-}
+export { weekRange } from '../competition.ts';
 
 export default async function studentRoutes(app: FastifyInstance, { db, uploadsDir }: { db: DB; uploadsDir: string }) {
   const { student } = makeGuards(db);
@@ -289,40 +284,20 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
     r.get('/competition', async (req): Promise<CompetitionResponse> => {
       const me = getStudent(db, req.studentId!);
       const wk = weekRange();
-      const since = wk.from.toISOString();
-      const g = db
-        .prepare('SELECT g.* FROM comp_groups g JOIN comp_members m ON m.group_id = g.id WHERE m.student_id = ?')
-        .get(me.id) as { id: number; name: string } | undefined;
-      const members = (
-        g
-          ? db.prepare('SELECT s.* FROM students s JOIN comp_members m ON m.student_id = s.id WHERE m.group_id = ?').all(g.id)
-          : db.prepare('SELECT * FROM students WHERE grade = ? AND field = ? LIMIT 30').all(me.grade, me.field)
-      ) as StudentRow[];
-      if (!members.some((m) => m.id === me.id)) members.push(me);
-      const rows: LeaderRow[] = members.map((s) => {
-        const ex = db
-          .prepare(`SELECT COUNT(*) n, COALESCE(SUM(c),0) c, COALESCE(SUM(w),0) w, COALESCE(SUM(n),0) q, COALESCE(SUM(elapsed),0) t FROM exams WHERE student_id = ? AND status='finished' AND finished_at >= ?`)
-          .get(s.id, since) as { n: number; c: number; w: number; q: number; t: number };
-        return {
-          studentId: s.id,
-          name: s.name,
-          ini: s.name.trim()[0] ?? '؟',
-          avatarUrl: uploadUrl(s.avatar),
-          avatarCrop: s.avatar ? avatarCrop(s.avatar_crop) : null,
-          exams: ex.n,
-          acc: ex.c + ex.w ? Math.round((ex.c / (ex.c + ex.w)) * 100) : 0,
-          secPerQ: ex.q ? Math.round(ex.t / ex.q) : 0,
-          points: studentPoints(db, s.id, since),
-          me: s.id === me.id,
-        };
-      });
-      rows.sort((a, b) => b.points.total - a.points.total);
-      const fmt = (d: Date) => jText(toJalali(d)).split(' ').slice(0, 2).join(' ');
+      const g = groupOf(db, me);
+      const rows = board(db, g.members, wk.from, wk.to, me.id);
       return {
-        group: { name: g?.name ?? me.grade + ' ' + me.field, size: rows.length },
-        period: { label: 'دوره‌ی هفتگی', daysLeft: wk.daysLeft, from: fmt(wk.from), to: fmt(wk.to) },
+        group: { name: g.name, size: rows.length },
+        period: { label: 'دوره‌ی هفتگی', daysLeft: wk.daysLeft, from: shortDate(wk.from), to: shortDate(wk.to) },
         rows,
       };
+    });
+    /** Past weeks of the student's group, newest first: who took part and in which order. */
+    r.get('/competition/history', async (req): Promise<CompHistoryResponse> => {
+      const { weeks } = z.object({ weeks: z.coerce.number().int().min(1).max(52).default(12) }).parse(req.query);
+      const me = getStudent(db, req.studentId!);
+      const g = groupOf(db, me);
+      return { group: { key: g.key, name: g.name, size: g.members.length }, weeks: history(db, g.members, weeks, me.id) };
     });
 
     // mentor chat

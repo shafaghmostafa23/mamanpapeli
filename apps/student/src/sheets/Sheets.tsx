@@ -5,6 +5,7 @@ import { SoftBlur as BlurView } from '../ui/kit';
 import {
   C,
   COMBO_GRADE,
+  MEDALS,
   MONTHS,
   OPTION_LABELS,
   TAB_HUES,
@@ -17,6 +18,7 @@ import {
   nf,
   pct,
   speedFactor,
+  type CompHistoryResponse,
   type JDate,
 } from '@mp/shared';
 import { useApp, type DateFilter, type Screen } from '../store';
@@ -362,6 +364,83 @@ export function CompInfoSheet() {
           <T s={11.5} c={C.muted} lh={1.8} style={{ flex: 1 }}>فرمول دقیق «امتیاز کل» توسط تیم آموزشی تعیین می‌شه و ممکنه در طول ترم تغییر کنه.</T>
         </View>
       </View>
+    </Sheet>
+  );
+}
+
+/** Past weeks of the competition group: who took part and in which order. */
+export function CompHistorySheet() {
+  const { set, fail } = useApp();
+  const [data, setData] = useState<CompHistoryResponse | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
+  useEffect(() => {
+    api.compHistory(12).then((d) => (setData(d), setOpen(d.weeks[0]?.weeksAgo ?? null))).catch(fail);
+  }, [fail]);
+  return (
+    <Sheet maxH="88%" scroll pad={[8, 20, 36]}>
+      <SheetTitle title="تاریخچه‌ی هفته‌ها" sub={data ? data.group.name + ' · رتبه‌های هفته‌های قبل' : undefined} onClose={() => set({ sheet: null })} />
+      {!data ? (
+        <View style={{ paddingVertical: 40, alignItems: 'center' }}>
+          <T s={13} c={C.text2}>داریم تاریخچه رو میاریم…</T>
+        </View>
+      ) : !data.weeks.length ? (
+        <View style={{ paddingVertical: 30, alignItems: 'center', gap: 6 }}>
+          <Icon name="event_repeat" size={34} color={C.lilacDeep} />
+          <T s={14.5} w={700}>هنوز هفته‌ی تموم‌شده‌ای نداریم</T>
+          <T s={12.5} c={C.text2} center lh={1.8}>آخر هر هفته (جمعه) رتبه‌های گروه اینجا ثبت می‌شه.</T>
+        </View>
+      ) : (
+        <View style={{ gap: 10 }}>
+          {data.weeks.map((w) => {
+            const isOpen = open === w.weeksAgo;
+            const top = w.rows.slice(0, 3);
+            return (
+              <View key={w.weeksAgo} style={{ borderRadius: 20, backgroundColor: '#fff', overflow: 'hidden', borderWidth: isOpen ? 1.5 : 1, borderColor: isOpen ? 'rgba(194,49,116,.3)' : 'rgba(42,31,45,.06)', ...shadow(4, 14, 'rgb(110,60,100)', 0.05) }}>
+                <Press scale={0.99} onPress={() => setOpen(isOpen ? null : w.weeksAgo)} style={{ padding: 14, gap: 10 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <View style={{ flex: 1 }}>
+                      <T s={14.5} w={800}>{w.label}</T>
+                      <T s={11.5} c={C.text2}>{w.weeksAgo === 1 ? 'هفته‌ی پیش' : fa(w.weeksAgo) + ' هفته پیش'} · {fa(w.rows.length)} نفر شرکت کردن</T>
+                    </View>
+                    <View style={{ paddingVertical: 4, paddingHorizontal: 10, borderRadius: 10, backgroundColor: w.myRank ? 'rgba(194,49,116,.1)' : 'rgba(42,31,45,.05)' }}>
+                      <T s={12} w={800} c={w.myRank ? C.pinkDark : C.muted}>{w.myRank ? 'رتبه‌ی تو ' + fa(w.myRank) : 'شرکت نکردی'}</T>
+                    </View>
+                    <Icon name={isOpen ? 'expand_less' : 'expand_more'} size={22} color={C.text2} />
+                  </View>
+                  {!isOpen ? (
+                    <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+                      {top.map((u, i) => (
+                        <View key={u.studentId} style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingVertical: 4, paddingLeft: 10, paddingRight: 4, borderRadius: 14, backgroundColor: u.me ? 'rgba(218,191,234,.45)' : 'rgba(42,31,45,.04)' }}>
+                          <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: MEDALS[i], alignItems: 'center', justifyContent: 'center' }}>
+                            <T s={10.5} w={800} c="#fff">{fa(i + 1)}</T>
+                          </View>
+                          <T s={12} w={700}>{u.name.split(' ')[0]}</T>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+                </Press>
+                {isOpen ? (
+                  <View style={{ borderTopWidth: 1, borderTopColor: 'rgba(42,31,45,.06)' }}>
+                    {w.rows.map((u, i) => (
+                      <View key={u.studentId} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, paddingHorizontal: 14, backgroundColor: u.me ? 'rgba(218,191,234,.25)' : 'transparent', borderBottomWidth: i === w.rows.length - 1 ? 0 : 1, borderBottomColor: 'rgba(42,31,45,.04)' }}>
+                        <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: i < 3 ? MEDALS[i] : 'rgba(42,31,45,.06)', alignItems: 'center', justifyContent: 'center' }}>
+                          <T s={11.5} w={800} c={i < 3 ? '#fff' : C.text2}>{fa(i + 1)}</T>
+                        </View>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <T s={13.5} w={u.me ? 800 : 600} numberOfLines={1}>{u.name}{u.me ? ' (تو)' : ''}</T>
+                          <T s={11} c={C.text2}>{fa(u.exams)} آزمون · دقت {pct(u.acc)}</T>
+                        </View>
+                        <T s={14} w={800}>{nf(u.points.total)}</T>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+              </View>
+            );
+          })}
+        </View>
+      )}
     </Sheet>
   );
 }
