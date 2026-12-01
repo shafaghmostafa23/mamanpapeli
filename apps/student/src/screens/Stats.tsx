@@ -16,6 +16,7 @@ type PerfTab = 'summary' | 'lessons' | 'trend';
 export function Perf({ px, chips, openFilter, openBuilder }: { px: DateFilter; chips: { label: string; onRemove: () => void }[]; openFilter: () => void; openBuilder: () => void }) {
   const { s, openReview } = useApp();
   const [tab, setTab] = useState<PerfTab>('summary');
+  const [pm, setPm] = useState<'all' | 'acc' | 'spd'>('all');
   const hist = s.history ?? [];
   const ph = hist.filter((x) => passFilter(x, px));
   const A = ph.reduce((a, h) => ({ n: a.n + h.n, c: a.c + h.c, w: a.w + h.w, b: a.b + h.b, t: a.t + h.time }), { n: 0, c: 0, w: 0, b: 0, t: 0 });
@@ -71,35 +72,66 @@ export function Perf({ px, chips, openFilter, openBuilder }: { px: DateFilter; c
           ) : null}
           {tab === 'summary' ? (
             <View style={{ gap: 12 }}>
-              <Glass style={{ padding: 16 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 10 }}>
-                  <View>
-                    <T s={12.5} w={600} c={C.text2}>امتیاز کل</T>
-                    <T s={32} w={800} lh={1.2} style={{ letterSpacing: -0.5 }}>{nf(pt)}</T>
-                  </View>
-                  <T s={11.5} c={C.muted} lh={1.7}>{ph.length === hist.length ? 'همه‌ی آزمون‌ها' : fa(ph.length) + ' آزمونِ فیلترشده'}</T>
-                </View>
-                <View style={{ marginTop: 12 }}>
-                  <Bars h={10} radius={6} parts={[{ w: pt ? (pa / pt) * 100 : 0, c: '#B892DC' }, { w: pt ? (ps / pt) * 100 : 0, c: C.mintBar }]} />
-                </View>
-                <View style={{ gap: 8, marginTop: 12 }}>
-                  {[
-                    ['#B892DC', 'امتیاز دقت', pa],
-                    [C.mintBar, 'امتیاز سرعت', ps],
-                  ].map(([c, l, v]) => (
-                    <View key={l as string} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                      <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: c as string }} />
-                      <T s={13} c={C.body2} style={{ flex: 1 }}>{l}</T>
-                      <T s={14} w={800}>{nf(v as number)}</T>
-                      <T s={11.5} c={C.muted} style={{ width: 40, textAlign: 'left' }}>{pt ? pct(((v as number) / pt) * 100) : '—'}</T>
+              {/* 1) four stats, 2 × 2 */}
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+                {kpis.map((k) => (
+                  <View key={k.label} style={{ width: '48%', flexGrow: 1, borderRadius: 22, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,.95)', ...shadow(6, 18, 'rgb(110,60,100)', 0.07) }}>
+                    <LinearGradient colors={k.tint as [string, string]} start={{ x: 1, y: 0 }} end={{ x: 0, y: 1 }} style={{ position: 'absolute', inset: 0 }} />
+                    <View style={{ padding: 14, gap: 10 }}>
+                      <View style={{ width: 40, height: 40, borderRadius: 13, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow(4, 12, k.fg, 0.15) }}>
+                        <Icon name={k.icon} size={21} color={k.fg} fill />
+                      </View>
+                      <View>
+                        <T s={k.val.length > 8 ? 15 : 22} w={800} c={k.fg} numberOfLines={1}>{k.val}</T>
+                        <T s={13} w={700} style={{ marginTop: 2 }}>{k.label}</T>
+                        <T s={11} c={C.text2} numberOfLines={1}>{k.sub}</T>
+                      </View>
                     </View>
-                  ))}
+                  </View>
+                ))}
+              </View>
+
+              {/* 2) points + accuracy + speed in one card with tabs */}
+              <Glass style={{ padding: 16 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <T s={15} w={800} style={{ flex: 1 }}>عملکرد و امتیاز</T>
+                  <T s={11.5} c={C.muted}>{ph.length === hist.length ? 'همه‌ی آزمون‌ها' : fa(ph.length) + ' آزمونِ فیلترشده'}</T>
+                </View>
+                <Seg items={[['all', 'کلی'], ['acc', 'دقت'], ['spd', 'سرعت']]} value={pm} onChange={setPm} h={34} style={{ marginTop: 12 }} />
+                <View style={{ marginTop: 14 }}>
+                  {pm === 'all' ? (
+                    <>
+                      <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+                        <T s={34} w={800} lh={1.2} style={{ letterSpacing: -0.5 }}>{nf(pt)}</T>
+                        <T s={12.5} c={C.text2}>امتیاز کل = دقت + سرعت</T>
+                      </View>
+                      <View style={{ marginTop: 12 }}>
+                        <Bars h={10} radius={6} parts={[{ w: pt ? (pa / pt) * 100 : 0, c: '#B892DC' }, { w: pt ? (ps / pt) * 100 : 0, c: C.mintBar }]} />
+                      </View>
+                      <View style={{ gap: 4, marginTop: 10 }}>
+                        {(
+                          [
+                            ['#B892DC', 'امتیاز دقت', pa, 'acc'],
+                            [C.mintBar, 'امتیاز سرعت', ps, 'spd'],
+                          ] as const
+                        ).map(([c, l, v, k]) => (
+                          <Press key={l} scale={0.99} onPress={() => setPm(k)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6 }}>
+                            <View style={{ width: 10, height: 10, borderRadius: 3, backgroundColor: c }} />
+                            <T s={13} c={C.body2} style={{ flex: 1 }}>{l}</T>
+                            <T s={14} w={800}>{nf(v)}</T>
+                            <T s={11.5} c={C.muted} style={{ width: 40, textAlign: 'left' }}>{pt ? pct((v / pt) * 100) : '—'}</T>
+                            <Icon name="chevron_left" size={17} color={C.faint} />
+                          </Press>
+                        ))}
+                      </View>
+                    </>
+                  ) : null}
+                  {pm === 'acc' ? <AccuracyBody c={A.c} w={A.w} b={A.b} pts={pa} /> : null}
+                  {pm === 'spd' ? <SpeedBody secPerQ={A.n ? A.t / A.n : 0} stdPerQ={A.n ? stdT / A.n : 0} pts={ps} /> : null}
                 </View>
               </Glass>
 
-              <AccuracyCard c={A.c} w={A.w} b={A.b} />
-              <SpeedCard secPerQ={A.n ? A.t / A.n : 0} stdPerQ={A.n ? stdT / A.n : 0} />
-
+              {/* 3) answer distribution */}
               <Glass style={{ padding: 16 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
                   <T s={15} w={700}>توزیع پاسخ‌ها</T>
@@ -123,22 +155,6 @@ export function Perf({ px, chips, openFilter, openBuilder }: { px: DateFilter; c
                   ))}
                 </View>
               </Glass>
-
-              {kpis.map((k) => (
-                <View key={k.label} style={{ borderRadius: 22, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,.95)', ...shadow(6, 18, 'rgb(110,60,100)', 0.07) }}>
-                  <LinearGradient colors={k.tint as [string, string]} start={{ x: 1, y: 0 }} end={{ x: 0, y: 1 }} style={{ position: 'absolute', inset: 0 }} />
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 16, paddingHorizontal: 16 }}>
-                    <View style={{ width: 48, height: 48, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow(4, 12, k.fg, 0.15) }}>
-                      <Icon name={k.icon} size={24} color={k.fg} fill />
-                    </View>
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <T s={14.5} w={700}>{k.label}</T>
-                      <T s={12} c={C.text2} numberOfLines={1}>{k.sub}</T>
-                    </View>
-                    <T s={k.val.length > 8 ? 16 : 22} w={800} c={k.fg} style={{ maxWidth: '45%', textAlign: 'left' }}>{k.val}</T>
-                  </View>
-                </View>
-              ))}
             </View>
           ) : null}
           {tab === 'lessons' ? (
@@ -251,17 +267,17 @@ export function Perf({ px, chips, openFilter, openBuilder }: { px: DateFilter; c
 }
 
 /** Accuracy: big ring of right / (right + wrong) with the three counts listed under it. */
-function AccuracyCard({ c, w, b }: { c: number; w: number; b: number }) {
+function AccuracyBody({ c, w, b, pts }: { c: number; w: number; b: number; pts: number }) {
   const acc = c + w ? (c / (c + w)) * 100 : 0;
   const R = 34;
   const L = 2 * Math.PI * R;
   const msg = !(c + w) ? 'هنوز به سؤالی جواب ندادی.' : acc >= 80 ? 'دقتت عالیه؛ جواب‌هات بیشتر وقت‌ها درسته.' : acc >= 60 ? 'دقتت خوبه؛ سؤال‌های مطمئن‌نبودی رو نزن تا بالاتر بره.' : 'روی دقت کار کن: سؤالی که مطمئن نیستی رو نزن.';
   return (
-    <Glass style={{ padding: 16, overflow: 'hidden' }}>
+    <View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Icon name="target" size={20} color={C.lilacDeep} />
-        <T s={15} w={800} style={{ flex: 1 }}>دقت</T>
-        <T s={11.5} c={C.muted}>درست از پاسخ‌داده‌ها</T>
+        <T s={13} c={C.text2} style={{ flex: 1 }}>درست از پاسخ‌داده‌ها</T>
+        <T s={13} w={800} c={C.lilacDeep}>{nf(pts)} امتیاز</T>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16, marginTop: 12 }}>
         <View style={{ width: 84, height: 84, alignItems: 'center', justifyContent: 'center' }}>
@@ -286,25 +302,26 @@ function AccuracyCard({ c, w, b }: { c: number; w: number; b: number }) {
         </View>
       </View>
       <T s={12} c={C.lilacInk} lh={1.8} style={{ marginTop: 10 }}>{msg}</T>
-    </Glass>
+    </View>
   );
 }
 
 /** Speed: your seconds per question on a track against the standard time (½ standard = full speed points). */
-function SpeedCard({ secPerQ, stdPerQ }: { secPerQ: number; stdPerQ: number }) {
+function SpeedBody({ secPerQ, stdPerQ, pts }: { secPerQ: number; stdPerQ: number; pts: number }) {
   const has = secPerQ > 0 && stdPerQ > 0;
   const ratio = has ? secPerQ / stdPerQ : 0;
   const pos = Math.max(0, Math.min(1, ratio / 1.5)); // track spans 0 … 1.5 × standard
   const tag = !has ? '—' : ratio <= 0.5 ? 'خیلی سریع' : ratio <= 1 ? 'سریع‌تر از استاندارد' : 'کندتر از استاندارد';
   const tagC = !has ? C.muted : ratio <= 1 ? C.mintDeep : C.warningText;
   return (
-    <Glass style={{ padding: 16, overflow: 'hidden' }}>
+    <View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Icon name="speed" size={20} color={C.mintDeep} />
-        <T s={15} w={800} style={{ flex: 1 }}>سرعت</T>
-        <View style={{ paddingVertical: 3, paddingHorizontal: 9, borderRadius: 9, backgroundColor: 'rgba(255,255,255,.8)' }}>
+        <View style={{ paddingVertical: 3, paddingHorizontal: 9, borderRadius: 9, backgroundColor: 'rgba(187,231,225,.45)' }}>
           <T s={11.5} w={700} c={tagC}>{tag}</T>
         </View>
+        <View style={{ flex: 1 }} />
+        <T s={13} w={800} c={C.mintDeep}>{nf(pts)} امتیاز</T>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, marginTop: 10 }}>
         <T s={28} w={800}>{has ? fa(Math.round(secPerQ)) : '—'}</T>
@@ -329,7 +346,7 @@ function SpeedCard({ secPerQ, stdPerQ }: { secPerQ: number; stdPerQ: number }) {
         <T s={10.5} c={C.muted}>کند</T>
       </View>
       <T s={12} c={C.mintInk} lh={1.8} style={{ marginTop: 8 }}>در نصف زمان استاندارد یا کمتر، امتیاز سرعت کامل می‌گیری.</T>
-    </Glass>
+    </View>
   );
 }
 
