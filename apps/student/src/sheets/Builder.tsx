@@ -23,9 +23,10 @@ import { useApp } from '../store';
 import { api, ApiError } from '../api';
 import { Icon, T, Tile3D, shadow } from '../ui/base';
 import { CloseBtn, Field, Input, Press, PrimaryBtn, Seg, Toggle } from '../ui/kit';
+import { tr } from '../i18n';
 
 type Step = 1 | 2 | 3 | 4 | 5;
-const STEPS = ['', 'نوع آزمون', 'نام و هدف', 'مقطع و درس', 'تنظیم هر درس', 'تعداد سؤال'];
+const STEPS = ['', tr('نوع آزمون'), tr('نام و هدف'), tr('مقطع و درس'), tr('تنظیم هر درس'), tr('تعداد سؤال')];
 interface Per { chapters: string[]; topics: string[]; diff: string[] }
 interface B {
   step: Step;
@@ -83,14 +84,14 @@ export function Builder() {
 
   const next = async () => {
     const e: Record<string, string> = {};
-    if (b.step === 1 && !b.kind) e.kind = 'نوع آزمون رو انتخاب کن.';
-    else if (b.step === 1 && b.kind === 'mcq' && !b.mode) e.kind = 'مدل آزمون تستی رو انتخاب کن.';
+    if (b.step === 1 && !b.kind) e.kind = tr('نوع آزمون رو انتخاب کن.');
+    else if (b.step === 1 && b.kind === 'mcq' && !b.mode) e.kind = tr('مدل آزمون تستی رو انتخاب کن.');
     if (b.step === 2) {
-      if (!b.name.trim()) e.name = 'یه اسم برای آزمونت بنویس.';
-      else if (b.name.trim().length > 40) e.name = 'نام آزمون حداکثر ۴۰ کاراکتره.';
-      if (!b.goal.trim()) e.goal = 'هدفت از این آزمون چیه؟ یه جمله کافیه.';
+      if (!b.name.trim()) e.name = tr('یه اسم برای آزمونت بنویس.');
+      else if (b.name.trim().length > 40) e.name = tr('نام آزمون حداکثر ۴۰ کاراکتره.');
+      if (!b.goal.trim()) e.goal = tr('هدفت از این آزمون چیه؟ یه جمله کافیه.');
     }
-    if (b.step === 3 && !b.lessons.length) e.lesson = 'حداقل یه درس انتخاب کن.';
+    if (b.step === 3 && !b.lessons.length) e.lesson = tr('حداقل یه درس انتخاب کن.');
     if (Object.keys(e).length) return setErr(e);
     setErr({});
     if (b.step === 3) setOpen(b.lessons[0] ?? null);
@@ -98,7 +99,7 @@ export function Builder() {
     if (b.step < 5) return upd({ step: (b.step + 1) as Step });
     if (short || busy || !total) return;
     setBusy(true);
-    const ex = await withBusy('داریم آزمونت رو آماده می‌کنیم…', () =>
+    const ex = await withBusy(tr('داریم آزمونت رو آماده می‌کنیم…'), () =>
       api.buildExam({
         name: b.name.trim(),
         goal: b.goal.trim(),
@@ -167,8 +168,8 @@ export function Builder() {
       <View style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: 'rgba(42,31,45,.14)', alignSelf: 'center', marginTop: 8 }} />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 14, paddingHorizontal: 20 }}>
         <View style={{ flex: 1 }}>
-          <T s={19} w={800}>ساخت آزمون{b.kind ? <T s={13} w={700} c={C.pink}>{'  ' + (desc ? 'تشریحی' : b.mode === 'practice' ? 'تستی · آموزشی' : 'تستی')}</T> : null}</T>
-          <T s={12} c={C.text2} style={{ marginTop: 1 }}>مرحله‌ی {fa(b.step)} از ۵ · {STEPS[b.step]}</T>
+          <T s={19} w={800}>{tr('ساخت آزمون')}{b.kind ? <T s={13} w={700} c={C.pink}>{'  ' + (desc ? tr('تشریحی') : b.mode === 'practice' ? tr('تستی · آموزشی') : tr('تستی'))}</T> : null}</T>
+          <T s={12} c={C.text2} style={{ marginTop: 1 }}>{tr('مرحله‌ی ')}{fa(b.step)} {tr(' از ۵ · ')}{STEPS[b.step]}</T>
         </View>
         <CloseBtn onPress={() => set({ sheet: null })} />
       </View>
@@ -184,8 +185,8 @@ export function Builder() {
             <T s={17} w={800}>{tx('builder.kindTitle')}</T>
             {(
               [
-                ['mcq', 'تستی', tx('builder.mcq'), 'checklist', '#7B52B0', 'rgba(218,191,234,.5)'],
-                ['desc', 'تشریحی', tx('builder.desc'), 'edit_note', '#2E8478', 'rgba(187,231,225,.6)'],
+                ['mcq', tr('تستی'), tx('builder.mcq'), 'checklist', '#7B52B0', 'rgba(218,191,234,.5)'],
+                ['desc', tr('تشریحی'), tx('builder.desc'), 'edit_note', '#2E8478', 'rgba(187,231,225,.6)'],
               ] as const
             ).map(([k, t, d, icon, fg, bg]) => {
               const on = b.kind === k;
@@ -204,7 +205,7 @@ export function Builder() {
                   <Tile3D size={54} radius={17} icon={icon} iconSize={28} bg={bg} fg={fg} />
                   <View style={{ flex: 1 }}>
                     <T s={17} w={800}>{t}</T>
-                    <T s={13} c={C.text2} lh={1.8} style={{ marginTop: 2 }}>{empty ? 'فعلاً سؤال ' + t + ' توی بانک نیست.' : d}</T>
+                    <T s={13} c={C.text2} lh={1.8} style={{ marginTop: 2 }}>{empty ? tr('فعلاً سؤال ') + t + tr(' توی بانک نیست.') : d}</T>
                   </View>
                   {radio(on)}
                 </Press>
@@ -215,8 +216,8 @@ export function Builder() {
                 <T s={15} w={800}>{tx('builder.modeTitle')}</T>
                 {(
                   [
-                    ['timed', 'زمان‌دار', tx('builder.timed'), 'timer', C.pink, 'rgba(254,196,224,.55)'],
-                    ['practice', 'بدون زمان (آموزشی)', tx('builder.practice'), 'school', C.lilacDeep, 'rgba(218,191,234,.5)'],
+                    ['timed', tr('زمان‌دار'), tx('builder.timed'), 'timer', C.pink, 'rgba(254,196,224,.55)'],
+                    ['practice', tr('بدون زمان (آموزشی)'), tx('builder.practice'), 'school', C.lilacDeep, 'rgba(218,191,234,.5)'],
                   ] as const
                 ).map(([m, t, d, icon, fg, bg]) => {
                   const on = b.mode === m;
@@ -246,15 +247,15 @@ export function Builder() {
         {b.step === 2 ? (
           <>
             <View style={{ gap: 6 }}>
-              <T s={13} w={600} c={C.text2}>نام آزمون</T>
-              <Input value={b.name} onChangeText={(v) => (upd({ name: v }), setErr({}))} maxLength={40} placeholder="مثلاً مرور فصل تنظیم عصبی" style={{ backgroundColor: '#fff' }} error={!!err.name} />
+              <T s={13} w={600} c={C.text2}>{tr('نام آزمون')}</T>
+              <Input value={b.name} onChangeText={(v) => (upd({ name: v }), setErr({}))} maxLength={40} placeholder={tr('مثلاً مرور فصل تنظیم عصبی')} style={{ backgroundColor: '#fff' }} error={!!err.name} />
               <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                 <T s={12} c={C.errText}>{err.name ?? ''}</T>
-                <T s={12} c={C.muted}>{fa(b.name.length)} / ۴۰</T>
+                <T s={12} c={C.muted}>{fa(b.name.length)} {tr(' / ۴۰')}</T>
               </View>
             </View>
-            <Field label={<T s={13} w={600} c={C.text2}>توضیح آزمون <T s={13} c={C.muted}>(برای خودت)</T></T>} error={err.goal}>
-              <Input value={b.goal} onChangeText={(v) => (upd({ goal: v }), setErr({}))} maxLength={200} multiline placeholder="مثلاً آمادگی برای امتحان کلاسی شنبه" style={{ backgroundColor: '#fff' }} error={!!err.goal} />
+            <Field label={<T s={13} w={600} c={C.text2}>{tr('توضیح آزمون ')}<T s={13} c={C.muted}>{tr('(برای خودت)')}</T></T>} error={err.goal}>
+              <Input value={b.goal} onChangeText={(v) => (upd({ goal: v }), setErr({}))} maxLength={200} multiline placeholder={tr('مثلاً آمادگی برای امتحان کلاسی شنبه')} style={{ backgroundColor: '#fff' }} error={!!err.goal} />
             </Field>
           </>
         ) : null}
@@ -264,7 +265,7 @@ export function Builder() {
             <View style={{ gap: 8 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <View style={{ flex: 1 }}>{label('مقطع', 'چندتایی')}</View>
-                {combo ? <View style={{ backgroundColor: 'rgba(218,191,234,.45)', paddingVertical: 3, paddingHorizontal: 10, borderRadius: 9 }}><T s={12} w={700} c={C.lilacInk}>ترکیبی</T></View> : null}
+                {combo ? <View style={{ backgroundColor: 'rgba(218,191,234,.45)', paddingVertical: 3, paddingHorizontal: 10, borderRadius: 9 }}><T s={12} w={700} c={C.lilacInk}>{tr('ترکیبی')}</T></View> : null}
               </View>
               {card(
                 activeGrades.map((g, i) => {
@@ -276,7 +277,7 @@ export function Builder() {
                     on,
                     () => {
                       const ng = on ? b.grades.filter((x) => x !== g) : [...b.grades, g];
-                      if (!ng.length) return toast('حداقل یه مقطع لازمه');
+                      if (!ng.length) return toast(tr('حداقل یه مقطع لازمه'));
                       upd({ grades: GRADES.filter((x) => ng.includes(x)) });
                     },
                     chk(on, false),
@@ -297,7 +298,7 @@ export function Builder() {
                       <Press key={l} scale={0.99} onPress={() => toggleLesson(l)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingHorizontal: 14, borderBottomWidth: i === lessonsAll.length - 1 ? 0 : 1, borderBottomColor: 'rgba(42,31,45,.06)', backgroundColor: on ? 'rgba(194,49,116,.05)' : 'transparent' }}>
                         <Tile3D size={34} radius={11} icon={lc.icon} iconSize={19} bg={lc.bg} fg={lc.fg} />
                         <T s={15} w={on ? 700 : 500} style={{ flex: 1 }}>{l}</T>
-                        {on && av ? <T s={12} c={C.pinkDark}>{fa(av.byLesson[l] ?? 0)} سؤال</T> : null}
+                        {on && av ? <T s={12} c={C.pinkDark}>{fa(av.byLesson[l] ?? 0)} {tr(' سؤال')}</T> : null}
                         {on ? (
                           <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: C.pink, alignItems: 'center', justifyContent: 'center' }}>
                             <T s={12.5} w={800} c="#fff">{fa(order + 1)}</T>
@@ -310,14 +311,14 @@ export function Builder() {
                   }),
                 )
               ) : (
-                <T s={13} c={C.text2}>برای رشته‌ی تو هنوز درسی تعریف نشده.</T>
+                <T s={13} c={C.text2}>{tr('برای رشته‌ی تو هنوز درسی تعریف نشده.')}</T>
               )}
               {err.lesson ? <T s={12} c={C.errText}>{err.lesson}</T> : null}
             </View>
             {b.lessons.length ? (
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 10, paddingHorizontal: 14, borderRadius: 14, backgroundColor: 'rgba(194,49,116,.06)' }}>
-                <T s={12.5} c={C.text2} style={{ flex: 1 }}>{b.lessons.length > 1 ? 'سؤال‌ها به نسبت مساوی از هر درس میان' : 'همه‌ی سؤال‌ها از ' + b.lessons[0]}</T>
-                <T s={12.5} w={800} c={C.pinkDark}>{av ? fa(total) : '—'} سؤال</T>
+                <T s={12.5} c={C.text2} style={{ flex: 1 }}>{b.lessons.length > 1 ? tr('سؤال‌ها به نسبت مساوی از هر درس میان') : tr('همه‌ی سؤال‌ها از ') + b.lessons[0]}</T>
+                <T s={12.5} w={800} c={C.pinkDark}>{av ? fa(total) : '—'} {tr(' سؤال')}</T>
               </View>
             ) : null}
           </>
@@ -325,7 +326,7 @@ export function Builder() {
 
         {b.step === 4 ? (
           <>
-            <T s={12.5} c={C.text2} lh={1.9}>برای هر درس جدا فصل، موضوع و سطح سؤال‌ها رو انتخاب کن. اگه چیزی انتخاب نکنی، از همه‌ی فصل‌ها و سطح‌ها میاد.</T>
+            <T s={12.5} c={C.text2} lh={1.9}>{tr('برای هر درس جدا فصل، موضوع و سطح سؤال‌ها رو انتخاب کن. اگه چیزی انتخاب نکنی، از همه‌ی فصل‌ها و سطح‌ها میاد.')}</T>
             {b.lessons.map((l, li) => {
               const p = perOf(l);
               const lc = lessonColor(l);
@@ -353,7 +354,7 @@ export function Builder() {
                       <T s={15} w={800}>{l}</T>
                       <T s={12} c={C.text2} numberOfLines={1}>{perSummary(l)}</T>
                     </View>
-                    <T s={12.5} w={700} c={n === 0 ? C.errText : C.pinkDark}>{n == null ? '—' : fa(n)} سؤال</T>
+                    <T s={12.5} w={700} c={n === 0 ? C.errText : C.pinkDark}>{n == null ? '—' : fa(n)} {tr(' سؤال')}</T>
                     <Icon name={isOpen ? 'expand_less' : 'expand_more'} size={22} color={C.text2} />
                   </Press>
                   {isOpen ? (
@@ -383,10 +384,10 @@ export function Builder() {
                           })}
                         </View>
                       </View>
-                      {n === 0 ? <T s={12.5} c={C.errText}>با این انتخاب سؤالی از {l} نیست؛ فصل یا سطح رو بازتر کن.</T> : null}
+                      {n === 0 ? <T s={12.5} c={C.errText}>{tr('با این انتخاب سؤالی از ')}{l} {tr(' نیست؛ فصل یا سطح رو بازتر کن.')}</T> : null}
                       {li < b.lessons.length - 1 ? (
                         <Press onPress={() => setOpen(b.lessons[li + 1]!)} style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, height: 36, paddingHorizontal: 14, borderRadius: 18, backgroundColor: 'rgba(194,49,116,.08)' }}>
-                          <T s={13} w={700} c={C.pinkDark}>درس بعدی: {b.lessons[li + 1]}</T>
+                          <T s={13} w={700} c={C.pinkDark}>{tr('درس بعدی: ')}{b.lessons[li + 1]}</T>
                           <Icon name="arrow_back" size={17} color={C.pinkDark} />
                         </Press>
                       ) : null}
@@ -405,7 +406,7 @@ export function Builder() {
                     <Press key={k} onPress={() => setPage(k)} scale={0.99} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 54, paddingHorizontal: 16, borderBottomWidth: i ? 0 : 1, borderBottomColor: 'rgba(42,31,45,.06)' }}>
                       <T s={15} w={600} style={{ flex: 1 }}>{fxLists[k][0]}</T>
                       <T s={12.5} w={on ? 700 : 500} c={on ? C.pink : '#A598A6'} numberOfLines={1} style={{ maxWidth: 150 }}>
-                        {on ? (a.length <= 2 ? a.map((x) => (k === 'year' ? fa(x) : x)).join('، ') : fa(a.length) + ' مورد') : 'همه'}
+                        {on ? (a.length <= 2 ? a.map((x) => (k === 'year' ? fa(x) : x)).join('، ') : fa(a.length) + tr(' مورد')) : tr('همه')}
                       </T>
                       <Icon name="chevron_left" size={22} color="#A598A6" />
                     </Press>
@@ -414,7 +415,7 @@ export function Builder() {
               )}
             </View>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 10, paddingHorizontal: 14, borderRadius: 14, backgroundColor: total ? 'rgba(194,49,116,.06)' : 'rgba(242,160,180,.22)' }}>
-              <T s={12.5} c={C.text2}>جمع سؤال‌های قابل انتخاب</T>
+              <T s={12.5} c={C.text2}>{tr('جمع سؤال‌های قابل انتخاب')}</T>
               <T s={13} w={800} c={total ? C.pinkDark : '#9A2E48'}>{av ? fa(total) : '—'}</T>
             </View>
           </>
@@ -428,7 +429,7 @@ export function Builder() {
               </Press>
               <View style={{ alignItems: 'center', minWidth: 90 }}>
                 <T s={46} w={800} lh={1.1} c={short ? C.errText : C.ink}>{fa(b.count)}</T>
-                <T s={12} c={C.text2}>سؤال</T>
+                <T s={12} c={C.text2}>{tr('سؤال')}</T>
               </View>
               <Press accessibilityLabel="زیاد کردن" onPress={() => upd({ count: Math.min(50, b.count + 1) })} style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', opacity: b.count >= 50 ? 0.4 : 1, ...shadow(4, 14, 'rgb(110,60,100)', 0.08) }}>
                 <Icon name="add" size={24} />
@@ -439,17 +440,17 @@ export function Builder() {
               <View style={{ borderRadius: 18, backgroundColor: 'rgba(242,160,180,.22)', padding: 14 }}>
                 <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
                   <Icon name="error" size={18} color="#9A2E48" w={400} />
-                  <T s={13.5} w={700} c="#9A2E48">سؤال کافی برای این انتخاب نیست</T>
+                  <T s={13.5} w={700} c="#9A2E48">{tr('سؤال کافی برای این انتخاب نیست')}</T>
                 </View>
-                <T s={12.5} c={C.body2} lh={1.8} style={{ marginTop: 4 }}>با تنظیم‌هایی که زدی فقط {fa(total)} سؤال توی بانک هست.</T>
+                <T s={12.5} c={C.body2} lh={1.8} style={{ marginTop: 4 }}>{tr('با تنظیم‌هایی که زدی فقط ')}{fa(total)} {tr(' سؤال توی بانک هست.')}</T>
                 <View style={{ flexDirection: 'row', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
                   {total > 0 ? (
                     <Press onPress={() => upd({ count: total })} style={{ height: 34, paddingHorizontal: 12, borderRadius: 17, backgroundColor: '#fff', justifyContent: 'center' }}>
-                      <T s={12.5} w={600} c="#9A2E48">کاهش به {fa(total)} سؤال</T>
+                      <T s={12.5} w={600} c="#9A2E48">{tr('کاهش به ')}{fa(total)} {tr(' سؤال')}</T>
                     </Press>
                   ) : null}
                   <Press onPress={() => upd({ step: 4 })} style={{ height: 34, paddingHorizontal: 12, borderRadius: 17, backgroundColor: '#fff', justifyContent: 'center' }}>
-                    <T s={12.5} w={600} c="#9A2E48">تغییر تنظیم درس‌ها</T>
+                    <T s={12.5} w={600} c="#9A2E48">{tr('تغییر تنظیم درس‌ها')}</T>
                   </Press>
                 </View>
               </View>
@@ -472,7 +473,7 @@ export function Builder() {
           </Press>
         ) : null}
         <PrimaryBtn
-          label={b.step === 5 ? 'ساخت آزمون' : 'ادامه'}
+          label={b.step === 5 ? tr('ساخت آزمون') : tr('ادامه')}
           size={15.5}
           busy={busy}
           dim={(b.step === 5 && (short || !total)) || (b.step === 4 && av != null && !total)}
@@ -489,7 +490,7 @@ export function Builder() {
             </Press>
             <T s={18} w={800} style={{ flex: 1 }}>{fxLists[page][0]}</T>
             <Press onPress={() => upd({ [page]: b[page].length ? [] : [...fxLists[page][1]] } as Partial<B>)}>
-              <T s={13} w={700} c={C.pink}>{b[page].length ? 'برداشتن همه' : 'انتخاب همه'}</T>
+              <T s={13} w={700} c={C.pink}>{b[page].length ? tr('برداشتن همه') : tr('انتخاب همه')}</T>
             </Press>
           </View>
           <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 6, paddingHorizontal: 20 }}>
@@ -506,7 +507,7 @@ export function Builder() {
             })}
           </ScrollView>
           <View style={{ paddingTop: 12, paddingHorizontal: 20, paddingBottom: 38, borderTopWidth: 1, borderTopColor: 'rgba(42,31,45,.06)' }}>
-            <PrimaryBtn label={'تأیید · ' + fa(total) + ' سؤال'} size={15.5} onPress={() => setPage(null)} />
+            <PrimaryBtn label={tr('تأیید · ') + fa(total) + tr(' سؤال')} size={15.5} onPress={() => setPage(null)} />
           </View>
         </View>
       ) : null}

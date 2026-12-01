@@ -10,6 +10,7 @@ import { Icon, T, Tile3D, shadow } from '../ui/base';
 import { Bars, Glass, Marquee, PrimaryBtn, Press, Seg } from '../ui/kit';
 import { passFilter } from '../filters';
 import { CroppedPhoto, EmptyExams, FilterBtn, FilterChips } from './Home';
+import { tr } from '../i18n';
 
 type PerfTab = 'summary' | 'lessons' | 'trend';
 
@@ -25,10 +26,10 @@ export function Perf({ px, chips, openFilter, openBuilder }: { px: DateFilter; c
   const pt = pa + ps;
   const stdT = ph.reduce((a, h) => a + h.std, 0);
   const kpis = [
-    { label: 'تعداد آزمون', sub: 'آزمون‌هایی که تموم کردی', val: fa(ph.length), icon: 'quiz', tint: ['#FFE3F0', '#FFF6FA'], fg: C.pink },
-    { label: 'سؤال پاسخ‌داده', sub: 'از ' + fa(A.n) + ' سؤال', val: fa(A.c + A.w), icon: 'task_alt', tint: ['#EEE2F8', '#FAF6FD'], fg: C.lilacDeep },
-    { label: 'زمان کل', sub: 'وقتی که برای آزمون‌ها گذاشتی', val: durShort(A.t), icon: 'schedule', tint: ['#DDF3EF', '#F5FBFA'], fg: C.mintDeep },
-    { label: 'میانگین درصد', sub: 'میانگین نتیجه‌ی آزمون‌ها', val: ph.length ? pct(ph.reduce((a, h) => a + h.neg, 0) / ph.length) : '—', icon: 'percent', tint: ['#FFF0D4', '#FFFAF0'], fg: C.vanillaInk },
+    { label: tr('تعداد آزمون'), sub: tr('آزمون‌هایی که تموم کردی'), val: fa(ph.length), icon: 'quiz', tint: ['#FFE3F0', '#FFF6FA'], fg: C.pink },
+    { label: tr('سؤال پاسخ‌داده'), sub: tr('از ') + fa(A.n) + tr(' سؤال'), val: fa(A.c + A.w), icon: 'task_alt', tint: ['#EEE2F8', '#FAF6FD'], fg: C.lilacDeep },
+    { label: tr('زمان کل'), sub: tr('وقتی که برای آزمون‌ها گذاشتی'), val: durShort(A.t), icon: 'schedule', tint: ['#DDF3EF', '#F5FBFA'], fg: C.mintDeep },
+    { label: tr('میانگین درصد'), sub: tr('میانگین نتیجه‌ی آزمون‌ها'), val: ph.length ? pct(ph.reduce((a, h) => a + h.neg, 0) / ph.length) : '—', icon: 'percent', tint: ['#FFF0D4', '#FFFAF0'], fg: C.vanillaInk },
   ];
   // per lesson, using each exam's per-lesson breakdown; time is split by question share
   const lm = new Map<string, { c: number; w: number; n: number; t: number; e: number }>();
@@ -50,10 +51,10 @@ export function Perf({ px, chips, openFilter, openBuilder }: { px: DateFilter; c
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
       <View style={{ paddingTop: 6, paddingHorizontal: 20, paddingBottom: 12 }}>
-        <T s={27} w={800} style={{ letterSpacing: -0.3 }}>عملکرد من</T>
-        <Seg items={[['summary', 'خلاصه'], ['lessons', 'دروس'], ['trend', 'روند']]} value={tab} onChange={setTab} h={34} style={{ marginTop: 12 }} />
+        <T s={27} w={800} style={{ letterSpacing: -0.3 }}>{tr('عملکرد من')}</T>
+        <Seg items={[['summary', tr('خلاصه')], ['lessons', tr('دروس')], ['trend', tr('روند')]]} value={tab} onChange={setTab} h={34} style={{ marginTop: 12 }} />
         <View style={{ flexDirection: 'row', gap: 6, marginTop: 10, alignItems: 'center' }}>
-          <FilterBtn count={chips.length} onPress={openFilter} label="تاریخ و فیلتر" icon="calendar_month" />
+          <FilterBtn count={chips.length} onPress={openFilter} label={tr('تاریخ و فیلتر')} icon="calendar_month" />
           <View style={{ flex: 1 }}>
             <FilterChips chips={chips} />
           </View>
@@ -67,7 +68,7 @@ export function Perf({ px, chips, openFilter, openBuilder }: { px: DateFilter; c
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: 2, paddingHorizontal: 20, paddingBottom: 110 }}>
           {!ph.length ? (
             <Glass style={{ paddingVertical: 26, paddingHorizontal: 18, marginBottom: 12 }}>
-              <T s={13.5} c={C.text2} center>آزمونی با این فیلتر نیست. فیلتر رو عوض کن.</T>
+              <T s={13.5} c={C.text2} center>{tr('آزمونی با این فیلتر نیست. فیلتر رو عوض کن.')}</T>
             </Glass>
           ) : null}
           {tab === 'summary' ? (
@@ -94,16 +95,16 @@ export function Perf({ px, chips, openFilter, openBuilder }: { px: DateFilter; c
               {/* 2) points + accuracy + speed in one card with tabs */}
               <Glass style={{ padding: 16 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <T s={15} w={800} style={{ flex: 1 }}>عملکرد و امتیاز</T>
-                  <T s={11.5} c={C.muted}>{ph.length === hist.length ? 'همه‌ی آزمون‌ها' : fa(ph.length) + ' آزمونِ فیلترشده'}</T>
+                  <T s={15} w={800} style={{ flex: 1 }}>{tr('عملکرد و امتیاز')}</T>
+                  <T s={11.5} c={C.muted}>{ph.length === hist.length ? tr('همه‌ی آزمون‌ها') : fa(ph.length) + tr(' آزمونِ فیلترشده')}</T>
                 </View>
-                <Seg items={[['all', 'کلی'], ['acc', 'دقت'], ['spd', 'سرعت']]} value={pm} onChange={setPm} h={34} style={{ marginTop: 12 }} />
+                <Seg items={[['all', tr('کلی')], ['acc', tr('دقت')], ['spd', tr('سرعت')]]} value={pm} onChange={setPm} h={34} style={{ marginTop: 12 }} />
                 <View style={{ marginTop: 14 }}>
                   {pm === 'all' ? (
                     <>
                       <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
                         <T s={34} w={800} lh={1.2} style={{ letterSpacing: -0.5 }}>{nf(pt)}</T>
-                        <T s={12.5} c={C.text2}>امتیاز کل = دقت + سرعت</T>
+                        <T s={12.5} c={C.text2}>{tr('امتیاز کل = دقت + سرعت')}</T>
                       </View>
                       <View style={{ marginTop: 12 }}>
                         <Bars h={10} radius={6} parts={[{ w: pt ? (pa / pt) * 100 : 0, c: '#B892DC' }, { w: pt ? (ps / pt) * 100 : 0, c: C.mintBar }]} />
@@ -111,7 +112,7 @@ export function Perf({ px, chips, openFilter, openBuilder }: { px: DateFilter; c
                       <View style={{ gap: 4, marginTop: 10 }}>
                         {(
                           [
-                            ['#B892DC', 'امتیاز دقت', pa, 'acc'],
+                            ['#B892DC', tr('امتیاز دقت'), pa, 'acc'],
                             [C.mintBar, 'امتیاز سرعت', ps, 'spd'],
                           ] as const
                         ).map(([c, l, v, k]) => (
@@ -134,8 +135,8 @@ export function Perf({ px, chips, openFilter, openBuilder }: { px: DateFilter; c
               {/* 3) answer distribution */}
               <Glass style={{ padding: 16 }}>
                 <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                  <T s={15} w={700}>توزیع پاسخ‌ها</T>
-                  <T s={12} c={C.text2}>{fa(A.n)} سؤال</T>
+                  <T s={15} w={700}>{tr('توزیع پاسخ‌ها')}</T>
+                  <T s={12} c={C.text2}>{fa(A.n)} {tr(' سؤال')}</T>
                 </View>
                 <View style={{ marginTop: 12 }}>
                   <Bars h={12} radius={6} track="transparent" parts={[{ w: A.n ? (A.c / A.n) * 100 : 0, c: C.mintBar }, { w: A.n ? (A.w / A.n) * 100 : 0, c: C.wrongBar }, { w: A.n ? (A.b / A.n) * 100 : 0, c: C.blankBar }]} />
@@ -169,7 +170,7 @@ export function Perf({ px, chips, openFilter, openBuilder }: { px: DateFilter; c
                       <Tile3D size={38} radius={12} icon={c.icon} iconSize={20} bg={c.bg} fg={c.fg} />
                       <View style={{ flex: 1 }}>
                         <T s={15} w={700}>{k}</T>
-                        <T s={12} c={C.text2}>{fa(x.e)} آزمون · {fa(x.n)} سؤال</T>
+                        <T s={12} c={C.text2}>{fa(x.e)} {tr(' آزمون · ')}{fa(x.n)} {tr(' سؤال')}</T>
                       </View>
                       <T s={18} w={800}>{pct(((x.c - x.w / 3) / x.n) * 100)}</T>
                     </View>
@@ -197,16 +198,16 @@ export function Perf({ px, chips, openFilter, openBuilder }: { px: DateFilter; c
           {tab === 'trend' ? (
             <View style={{ gap: 12 }}>
               <Glass style={{ padding: 16 }}>
-                <T s={15} w={700}>روند درصد</T>
+                <T s={15} w={700}>{tr('روند درصد')}</T>
                 <View style={{ flexDirection: 'row', gap: 14, marginTop: 6 }}>
-                  {[[C.lilacDeep, 'با نمره منفی'], ['#E4D3F3', 'بدون نمره منفی']].map(([c, l]) => (
+                  {[[C.lilacDeep, 'با نمره منفی'], ['#E4D3F3', tr('بدون نمره منفی')]].map(([c, l]) => (
                     <View key={l} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
                       <View style={{ width: 9, height: 9, borderRadius: 3, backgroundColor: c }} />
                       <T s={11.5} c={C.text2}>{l}</T>
                     </View>
                   ))}
                 </View>
-                <T s={11.5} c={C.muted} style={{ marginTop: 4 }}>روی هر ستون بزن تا ببینی مال کدوم آزمونه.</T>
+                <T s={11.5} c={C.muted} style={{ marginTop: 4 }}>{tr('روی هر ستون بزن تا ببینی مال کدوم آزمونه.')}</T>
                 <View style={{ height: 96, marginTop: 10, justifyContent: 'flex-end' }}>
                   {sel ? (
                     <View style={{ alignSelf: 'stretch', borderRadius: 16, backgroundColor: C.ink, paddingVertical: 10, paddingHorizontal: 14, ...shadow(10, 22, C.ink, 0.25) }}>
@@ -215,10 +216,10 @@ export function Perf({ px, chips, openFilter, openBuilder }: { px: DateFilter; c
                         <T s={16} w={800} c="#FEC4E0">{pct(sel.neg)}</T>
                       </View>
                       <T s={11.5} c="rgba(255,255,255,.75)" numberOfLines={1} style={{ marginTop: 2 }}>
-                        {fmtDT(sel.finishedAt)} · {sel.kind === 'desc' ? 'تشریحی' : 'تستی'} · {fa(sel.n)} سؤال · {sel.lessons.join('، ')}
+                        {fmtDT(sel.finishedAt)} · {sel.kind === 'desc' ? tr('تشریحی') : tr('تستی')} · {fa(sel.n)} {tr(' سؤال · ')}{sel.lessons.join('، ')}
                       </T>
                       <Press onPress={() => openReview(sel.id)} style={{ marginTop: 6, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 2 }}>
-                        <T s={12} w={700} c="#FEC4E0">مشاهده‌ی آزمون</T>
+                        <T s={12} w={700} c="#FEC4E0">{tr('مشاهده‌ی آزمون')}</T>
                         <Icon name="chevron_left" size={16} color="#FEC4E0" />
                       </Press>
                     </View>
@@ -251,7 +252,7 @@ export function Perf({ px, chips, openFilter, openBuilder }: { px: DateFilter; c
                   <Press key={h.id} onPress={() => openReview(h.id)} scale={0.99} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: 'rgba(42,31,45,.05)' }}>
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <T s={13.5} w={600} numberOfLines={1}>{h.name}</T>
-                      <T s={11.5} c={C.text2}>{fmtDate(h.finishedAt)} · دقت {pct(h.c + h.w ? (h.c / (h.c + h.w)) * 100 : 0)} · {fa(Math.round(h.time / h.n))} ث/سؤال</T>
+                      <T s={11.5} c={C.text2}>{fmtDate(h.finishedAt)} {tr(' · دقت ')}{pct(h.c + h.w ? (h.c / (h.c + h.w)) * 100 : 0)} · {fa(Math.round(h.time / h.n))} {tr(' ث/سؤال')}</T>
                     </View>
                     <T s={14} w={800}>{pct(h.neg)}</T>
                     <Icon name="chevron_left" size={19} color={C.pinkDark} w={400} />
@@ -276,8 +277,8 @@ function AccuracyBody({ c, w, b, pts }: { c: number; w: number; b: number; pts: 
     <View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Icon name="target" size={20} color={C.lilacDeep} />
-        <T s={13} c={C.text2} style={{ flex: 1 }}>درست از پاسخ‌داده‌ها</T>
-        <T s={13} w={800} c={C.lilacDeep}>{nf(pts)} امتیاز</T>
+        <T s={13} c={C.text2} style={{ flex: 1 }}>{tr('درست از پاسخ‌داده‌ها')}</T>
+        <T s={13} w={800} c={C.lilacDeep}>{nf(pts)} {tr(' امتیاز')}</T>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16, marginTop: 12 }}>
         <View style={{ width: 84, height: 84, alignItems: 'center', justifyContent: 'center' }}>
@@ -321,13 +322,13 @@ function SpeedBody({ secPerQ, stdPerQ, pts }: { secPerQ: number; stdPerQ: number
           <T s={11.5} w={700} c={tagC}>{tag}</T>
         </View>
         <View style={{ flex: 1 }} />
-        <T s={13} w={800} c={C.mintDeep}>{nf(pts)} امتیاز</T>
+        <T s={13} w={800} c={C.mintDeep}>{nf(pts)} {tr(' امتیاز')}</T>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, marginTop: 10 }}>
         <T s={28} w={800}>{has ? fa(Math.round(secPerQ)) : '—'}</T>
-        <T s={12.5} c={C.text2}>ثانیه برای هر سؤال</T>
+        <T s={12.5} c={C.text2}>{tr('ثانیه برای هر سؤال')}</T>
         <View style={{ flex: 1 }} />
-        <T s={12} c={C.text2}>استاندارد {has ? fa(Math.round(stdPerQ)) : '—'} ث</T>
+        <T s={12} c={C.text2}>{tr('استاندارد ')}{has ? fa(Math.round(stdPerQ)) : '—'} {tr(' ث')}</T>
       </View>
       <View style={{ marginTop: 14, height: 30, justifyContent: 'center' }}>
         <View style={{ height: 10, borderRadius: 5, flexDirection: 'row', overflow: 'hidden' }}>
@@ -340,12 +341,12 @@ function SpeedBody({ secPerQ, stdPerQ, pts }: { secPerQ: number; stdPerQ: number
         ) : null}
       </View>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-        <T s={10.5} c={C.muted}>سریع</T>
-        <T s={10.5} c={C.muted}>نصف استاندارد</T>
-        <T s={10.5} c={C.muted}>استاندارد</T>
-        <T s={10.5} c={C.muted}>کند</T>
+        <T s={10.5} c={C.muted}>{tr('سریع')}</T>
+        <T s={10.5} c={C.muted}>{tr('نصف استاندارد')}</T>
+        <T s={10.5} c={C.muted}>{tr('استاندارد')}</T>
+        <T s={10.5} c={C.muted}>{tr('کند')}</T>
       </View>
-      <T s={12} c={C.mintInk} lh={1.8} style={{ marginTop: 8 }}>در نصف زمان استاندارد یا کمتر، امتیاز سرعت کامل می‌گیری.</T>
+      <T s={12} c={C.mintInk} lh={1.8} style={{ marginTop: 8 }}>{tr('در نصف زمان استاندارد یا کمتر، امتیاز سرعت کامل می‌گیری.')}</T>
     </View>
   );
 }
@@ -382,12 +383,12 @@ export function Comp() {
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: 6, paddingHorizontal: 20, paddingBottom: 190 }}>
         <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
           <View>
-            <T s={27} w={800} style={{ letterSpacing: -0.3 }}>گروه رقابتی</T>
-            <T s={13} c={C.text2} style={{ marginTop: 2 }}>{data.group.name} · {fa(data.group.size)} عضو</T>
+            <T s={27} w={800} style={{ letterSpacing: -0.3 }}>{tr('گروه رقابتی')}</T>
+            <T s={13} c={C.text2} style={{ marginTop: 2 }}>{data.group.name} · {fa(data.group.size)} {tr(' عضو')}</T>
           </View>
           <Press onPress={() => set({ sheet: 'compInfo' })} scale={0.96} style={{ height: 36, paddingHorizontal: 12, borderRadius: 18, borderWidth: 1, borderColor: C.glassBorder, backgroundColor: 'rgba(255,255,255,.86)', flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 6 }}>
             <Icon name="help" size={17} color={C.lilacInk} />
-            <T s={12.5} w={600} c={C.lilacInk}>چطور کار می‌کنه؟</T>
+            <T s={12.5} w={600} c={C.lilacInk}>{tr('چطور کار می‌کنه؟')}</T>
           </Press>
         </View>
         <View style={{ marginTop: 14, borderRadius: 22, backgroundColor: 'rgba(218,191,234,.38)', paddingVertical: 14, paddingHorizontal: 16, flexDirection: 'row', gap: 12, alignItems: 'center', overflow: 'hidden' }}>
@@ -396,8 +397,8 @@ export function Comp() {
             <Icon name="event" size={22} color={C.lilacDeep} />
           </View>
           <View style={{ flex: 1 }}>
-            <T s={14} w={700} c={C.lilacNight}>{data.period.label} · {data.period.from} تا {data.period.to}</T>
-            <T s={12.5} c={C.lilacInk} style={{ marginTop: 2 }}>{data.period.daysLeft ? fa(data.period.daysLeft) + ' روز تا پایان دوره. ' : 'امروز روز آخر دوره‌ست. '}رتبه‌ها هر شب به‌روز می‌شن.</T>
+            <T s={14} w={700} c={C.lilacNight}>{data.period.label} · {data.period.from} {tr(' تا ')}{data.period.to}</T>
+            <T s={12.5} c={C.lilacInk} style={{ marginTop: 2 }}>{data.period.daysLeft ? fa(data.period.daysLeft) + tr(' روز تا پایان دوره. ') : tr('امروز روز آخر دوره‌ست. ')}{tr('رتبه‌ها هر شب به‌روز می‌شن.')}</T>
           </View>
         </View>
         <Press onPress={() => set({ sheet: 'compHistory' })} scale={0.98} style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 18, backgroundColor: 'rgba(255,255,255,.86)', borderWidth: 1, borderColor: C.glassBorder }}>
@@ -405,12 +406,12 @@ export function Comp() {
             <Icon name="event_repeat" size={20} color={C.vanillaInk} />
           </View>
           <View style={{ flex: 1 }}>
-            <T s={14} w={700}>تاریخچه‌ی هفته‌ها</T>
-            <T s={11.5} c={C.text2}>رتبه‌های هفته‌های قبل گروه</T>
+            <T s={14} w={700}>{tr('تاریخچه‌ی هفته‌ها')}</T>
+            <T s={11.5} c={C.text2}>{tr('رتبه‌های هفته‌های قبل گروه')}</T>
           </View>
           <Icon name="chevron_left" size={20} color={C.faint} />
         </Press>
-        <Seg items={[['score', 'امتیاز کل'], ['acc', 'امتیاز دقت'], ['spd', 'امتیاز سرعت']]} value={m} onChange={setM} h={34} style={{ marginTop: 16 }} />
+        <Seg items={[['score', tr('امتیاز کل')], ['acc', tr('امتیاز دقت')], ['spd', tr('امتیاز سرعت')]]} value={m} onChange={setM} h={34} style={{ marginTop: 16 }} />
         <T s={12} c={C.text2} lh={1.8} style={{ marginTop: 8 }}>{desc}</T>
         <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 10, paddingTop: 16 }}>
           {podium.map((u) => {
@@ -439,7 +440,7 @@ export function Comp() {
               <Ava u={u} size={36} font={14} i={i + 3} />
               <View style={{ flex: 1, minWidth: 0 }}>
                 <T s={14} w={600}>{u.name}</T>
-                <T s={11.5} c={C.text2}>{fa(u.exams)} آزمون · دقت {pct(u.acc)} · {fa(u.secPerQ)} ث/سؤال</T>
+                <T s={11.5} c={C.text2}>{fa(u.exams)} {tr(' آزمون · دقت ')}{pct(u.acc)} · {fa(u.secPerQ)} {tr(' ث/سؤال')}</T>
               </View>
               <T s={14} w={800}>{nf(valOf(u, m))}</T>
             </View>
@@ -452,8 +453,8 @@ export function Comp() {
           <T s={14} w={700} c="#fff">{myU.ini}</T>
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <T s={13.5} w={700} c="#fff">رتبه‌ی تو</T>
-          <T s={11.5} c="#D8CAD6">{ahead ? (m === 'score' ? fa(valOf(ahead, m) - valOf(myU, m)) + ' امتیاز تا رتبه‌ی ' + fa(myI) : 'یه پله تا رتبه‌ی ' + fa(myI)) : 'صدرنشین گروه!'}</T>
+          <T s={13.5} w={700} c="#fff">{tr('رتبه‌ی تو')}</T>
+          <T s={11.5} c="#D8CAD6">{ahead ? (m === 'score' ? fa(valOf(ahead, m) - valOf(myU, m)) + tr(' امتیاز تا رتبه‌ی ') + fa(myI) : tr('یه پله تا رتبه‌ی ') + fa(myI)) : tr('صدرنشین گروه!')}</T>
         </View>
         <T s={14.5} w={800} c="#fff">{nf(valOf(myU, m))}</T>
       </View> : null}

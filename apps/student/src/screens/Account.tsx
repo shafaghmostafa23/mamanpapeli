@@ -11,6 +11,7 @@ import { Avatar, CroppedPhoto, MentorAvatar } from './Home';
 import { fileUrl } from '../api';
 import type { AvatarCrop } from '@mp/shared';
 import { Choice } from './Entry';
+import { tr } from '../i18n';
 
 function Row({ hue, fg, icon, label, onPress, color = C.ink, last }: { hue: [number, number]; fg: string; icon: string; label: string; onPress: () => void; color?: string; last?: boolean }) {
   return (
@@ -33,17 +34,17 @@ export function Profile({ openHelp }: { openHelp: () => void }) {
     const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: false, quality: 0.85 });
     if (r.canceled || !r.assets[0]) return;
     const a = r.assets[0];
-    if (a.fileSize && a.fileSize > 5 * 1024 * 1024) return toast('حجم عکس باید کمتر از ۵ مگابایت باشه');
-    if (a.mimeType && !/^image\/(png|jpeg|webp)$/.test(a.mimeType)) return toast('فقط عکس JPG یا PNG');
+    if (a.fileSize && a.fileSize > 5 * 1024 * 1024) return toast(tr('حجم عکس باید کمتر از ۵ مگابایت باشه'));
+    if (a.mimeType && !/^image\/(png|jpeg|webp)$/.test(a.mimeType)) return toast(tr('فقط عکس JPG یا PNG'));
     const size = a.width && a.height ? { w: a.width, h: a.height } : await imgSize(a.uri);
-    if (!size) return toast('این عکس باز نشد؛ یه عکس دیگه انتخاب کن');
+    if (!size) return toast(tr('این عکس باز نشد؛ یه عکس دیگه انتخاب کن'));
     setCrop({ uri: a.uri, ...size, asset: a });
   };
   const adjustAvatar = async () => {
     const url = fileUrl(me.avatarUrl);
     if (!url) return pickAvatar();
     const size = me.avatarCrop ? { w: me.avatarCrop.w, h: me.avatarCrop.h } : await imgSize(url);
-    if (!size) return toast('عکس باز نشد');
+    if (!size) return toast(tr('عکس باز نشد'));
     setCrop({ uri: url, ...size, init: me.avatarCrop });
   };
   const saveAvatar = async (c: AvatarCrop) => {
@@ -63,7 +64,7 @@ export function Profile({ openHelp }: { openHelp: () => void }) {
       }
       set({ me: await api.avatarCrop(c) });
       setCrop(null);
-      toast(crop.asset ? 'عکس پروفایلت عوض شد' : 'نمایش عکس ذخیره شد');
+      toast(crop.asset ? tr('عکس پروفایلت عوض شد') : tr('نمایش عکس ذخیره شد'));
     } catch (e) {
       fail(e);
     } finally {
@@ -71,7 +72,7 @@ export function Profile({ openHelp }: { openHelp: () => void }) {
     }
   };
   const openEdit = () => {
-    if (rq?.status === 'pending') return toast('یه درخواست در انتظار بررسی داری');
+    if (rq?.status === 'pending') return toast(tr('یه درخواست در انتظار بررسی داری'));
     go('edit');
   };
   const rows: [string, string, boolean?][] = [
@@ -84,10 +85,10 @@ export function Profile({ openHelp }: { openHelp: () => void }) {
   ];
   const rv = rq
     ? rq.status === 'pending'
-      ? { bg: 'rgba(254,236,200,.8)', fg: C.warningText, icon: 'hourglass_top', label: 'در انتظار تأیید مشاور', note: 'ثبت‌شده: ' + fmtDT(rq.at) }
+      ? { bg: 'rgba(254,236,200,.8)', fg: C.warningText, icon: 'hourglass_top', label: tr('در انتظار تأیید مشاور'), note: tr('ثبت‌شده: ') + fmtDT(rq.at) }
       : rq.status === 'approved'
-        ? { bg: 'rgba(187,231,225,.55)', fg: '#226A60', icon: 'verified', label: 'درخواستت تأیید و اعمال شد', note: 'تأییدشده توسط مشاور' }
-        : { bg: 'rgba(242,160,180,.25)', fg: '#9A2E48', icon: 'cancel', label: 'درخواستت رد شد', note: 'دلیل: ' + (rq.reason ?? '') }
+        ? { bg: 'rgba(187,231,225,.55)', fg: '#226A60', icon: 'verified', label: tr('درخواستت تأیید و اعمال شد'), note: tr('تأییدشده توسط مشاور') }
+        : { bg: 'rgba(242,160,180,.25)', fg: '#9A2E48', icon: 'cancel', label: tr('درخواستت رد شد'), note: tr('دلیل: ') + (rq.reason ?? '') }
     : null;
   return (
     <View style={{ flex: 1 }}>
@@ -96,7 +97,7 @@ export function Profile({ openHelp }: { openHelp: () => void }) {
         <Press onPress={() => go('home')} style={{ width: 40, height: 40, borderRadius: 20, borderWidth: 1, borderColor: C.glassBorder, backgroundColor: 'rgba(255,255,255,.86)', alignItems: 'center', justifyContent: 'center' }}>
           <Icon name="arrow_forward" size={21} />
         </Press>
-        <T s={17} w={700}>پروفایل</T>
+        <T s={17} w={700}>{tr('پروفایل')}</T>
       </View>
       <View style={{ alignItems: 'center', paddingBottom: 4 }}>
         <Deco t={0} r={70} s={30} radius={9} bg="#FEECC8" rot={18} />
@@ -111,29 +112,29 @@ export function Profile({ openHelp }: { openHelp: () => void }) {
           <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
             <Press onPress={adjustAvatar} style={{ height: 32, paddingHorizontal: 12, borderRadius: 16, backgroundColor: 'rgba(194,49,116,.08)', flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               <Icon name="crop" size={16} color={C.pinkDark} />
-              <T s={12.5} w={700} c={C.pinkDark}>تنظیم نمایش عکس</T>
+              <T s={12.5} w={700} c={C.pinkDark}>{tr('تنظیم نمایش عکس')}</T>
             </Press>
             <Press onPress={pickAvatar} style={{ height: 32, paddingHorizontal: 12, borderRadius: 16, backgroundColor: 'rgba(42,31,45,.05)', flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               <Icon name="photo_camera" size={16} color={C.body2} />
-              <T s={12.5} w={700} c={C.body2}>عکس جدید</T>
+              <T s={12.5} w={700} c={C.body2}>{tr('عکس جدید')}</T>
             </Press>
           </View>
         ) : (
-          <T s={11.5} c={C.text2} style={{ marginTop: 8 }}>عکس پروفایل اضافه کن · JPG یا PNG تا ۵ مگابایت</T>
+          <T s={11.5} c={C.text2} style={{ marginTop: 8 }}>{tr('عکس پروفایل اضافه کن · JPG یا PNG تا ۵ مگابایت')}</T>
         )}
         <T s={21} w={800} style={{ marginTop: 12 }}>{me.name}</T>
         <T s={12.5} c={C.text2} style={{ marginTop: 2 }}>{me.grade} · {me.field} · <T s={12.5} c={C.text2} style={{ writingDirection: 'ltr' }}>{me.code}</T></T>
       </View>
       <Glass style={{ paddingVertical: 14, paddingHorizontal: 16, gap: 12 }}>
         <View style={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between' }}>
-          <T s={15} w={800}>امتیازهای من</T>
-          <T s={11.5} c={C.muted}>کل = دقت + سرعت</T>
+          <T s={15} w={800}>{tr('امتیازهای من')}</T>
+          <T s={11.5} c={C.muted}>{tr('کل = دقت + سرعت')}</T>
         </View>
         <View style={{ gap: 6 }}>
           {[
-            ['target', 'rgba(218,191,234,.38)', C.lilacDeep, C.lilacNight, me.points.acc, 'امتیاز دقت'],
-            ['speed', 'rgba(187,231,225,.45)', C.mintDeep, C.mintInk, me.points.spd, 'امتیاز سرعت'],
-            ['stars', 'rgba(254,196,224,.45)', C.pink, '#8E1F52', me.points.total, 'امتیاز کل'],
+            ['target', 'rgba(218,191,234,.38)', C.lilacDeep, C.lilacNight, me.points.acc, tr('امتیاز دقت')],
+            ['speed', 'rgba(187,231,225,.45)', C.mintDeep, C.mintInk, me.points.spd, tr('امتیاز سرعت')],
+            ['stars', 'rgba(254,196,224,.45)', C.pink, '#8E1F52', me.points.total, tr('امتیاز کل')],
           ].map(([icon, bg, ic, vc, v, l]) => (
             <View key={icon as string} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 14, backgroundColor: bg as string, paddingVertical: 10, paddingHorizontal: 12 }}>
               <Icon name={icon as string} size={21} color={ic as string} />
@@ -168,20 +169,20 @@ export function Profile({ openHelp }: { openHelp: () => void }) {
                 try {
                   await api.cancelProfileRequest();
                   set({ req: null });
-                  toast('درخواست لغو شد');
+                  toast(tr('درخواست لغو شد'));
                 } catch (e) {
                   fail(e);
                 }
               }}
               style={{ marginTop: 8, paddingVertical: 4, alignSelf: 'flex-start' }}
             >
-              <T s={12.5} w={600} c={C.warningText}>لغو درخواست</T>
+              <T s={12.5} w={600} c={C.warningText}>{tr('لغو درخواست')}</T>
             </Press>
           ) : null}
         </View>
       ) : null}
       <View>
-        <T s={12.5} w={600} c={C.text2} style={{ paddingHorizontal: 6, paddingBottom: 8 }}>اطلاعات شخصی</T>
+        <T s={12.5} w={600} c={C.text2} style={{ paddingHorizontal: 6, paddingBottom: 8 }}>{tr('اطلاعات شخصی')}</T>
         <Glass style={{ overflow: 'hidden' }}>
           {rows.map(([l, v, locked]) => (
             <View key={l} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 13, paddingHorizontal: 16, borderBottomWidth: 1, borderBottomColor: 'rgba(42,31,45,.05)' }}>
@@ -191,18 +192,18 @@ export function Profile({ openHelp }: { openHelp: () => void }) {
             </View>
           ))}
           <Press onPress={openEdit} scale={0.99} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 14, paddingHorizontal: 16, opacity: rq?.status === 'pending' ? 0.45 : 1 }}>
-            <T s={14} w={600} c={C.lilacDeep} style={{ flex: 1 }}>درخواست تغییر اطلاعات</T>
+            <T s={14} w={600} c={C.lilacDeep} style={{ flex: 1 }}>{tr('درخواست تغییر اطلاعات')}</T>
             <Icon name="chevron_left" size={20} color={C.lilacDeep} />
           </Press>
         </Glass>
       </View>
       <View>
-        <T s={12.5} w={600} c={C.text2} style={{ paddingHorizontal: 6, paddingBottom: 8 }}>حساب</T>
+        <T s={12.5} w={600} c={C.text2} style={{ paddingHorizontal: 6, paddingBottom: 8 }}>{tr('حساب')}</T>
         <Glass style={{ overflow: 'hidden' }}>
-          <Row hue={[172, 77]} fg={C.mintDeep} icon="key" label="تغییر رمز عبور" onPress={() => go('pw')} />
-          <Row hue={[278, 80]} fg={C.lilacDeep} icon="notifications" label="اعلان‌ها" onPress={() => go('notifs', { notifReturn: 'profile' })} />
-          <Row hue={[40, 92]} fg={C.vanillaInk} icon="help" label="راهنمای اپ" onPress={openHelp} />
-          <Row hue={[345, 92]} fg="#B23A55" icon="logout" label="خروج از حساب" color="#B23A55" onPress={() => void logout()} last />
+          <Row hue={[172, 77]} fg={C.mintDeep} icon="key" label={tr('تغییر رمز عبور')} onPress={() => go('pw')} />
+          <Row hue={[278, 80]} fg={C.lilacDeep} icon="notifications" label={tr('اعلان‌ها')} onPress={() => go('notifs', { notifReturn: 'profile' })} />
+          <Row hue={[40, 92]} fg={C.vanillaInk} icon="help" label={tr('راهنمای اپ')} onPress={openHelp} />
+          <Row hue={[345, 92]} fg="#B23A55" icon="logout" label={tr('خروج از حساب')} color="#B23A55" onPress={() => void logout()} last />
         </Glass>
       </View>
     </ScrollView>
@@ -248,8 +249,8 @@ function AvatarCropper({ src, busy, onCancel, onSave }: { src: { uri: string; w:
   const zoom = (d: number) => setC((x) => clamp({ ...x, z: Math.round(Math.min(3, Math.max(1, x.z + d)) * 100) / 100 }));
   return (
     <View style={{ position: 'absolute', inset: 0, zIndex: 50, backgroundColor: 'rgba(42,31,45,.92)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 }}>
-      <T s={18} w={800} c="#fff">کدوم قسمت عکس دیده بشه؟</T>
-      <T s={13} c="rgba(255,255,255,.7)" center lh={1.8} style={{ marginTop: 4 }}>عکس رو بکش و با دکمه‌ها بزرگ و کوچیکش کن.</T>
+      <T s={18} w={800} c="#fff">{tr('کدوم قسمت عکس دیده بشه؟')}</T>
+      <T s={13} c="rgba(255,255,255,.7)" center lh={1.8} style={{ marginTop: 4 }}>{tr('عکس رو بکش و با دکمه‌ها بزرگ و کوچیکش کن.')}</T>
       <View {...pan.panHandlers} style={{ width: FRAME, height: FRAME, borderRadius: FRAME / 2, overflow: 'hidden', marginTop: 22, backgroundColor: '#000', borderWidth: 3, borderColor: '#fff', ...(Platform.OS === 'web' ? ({ cursor: 'grab', touchAction: 'none', userSelect: 'none' } as object) : {}) }}>
         <CroppedPhoto url={src.uri} crop={c} size={FRAME - 6} />
       </View>
@@ -257,7 +258,7 @@ function AvatarCropper({ src, busy, onCancel, onSave }: { src: { uri: string; w:
         <Press accessibilityLabel="کوچیک‌تر" onPress={() => zoom(-0.25)} style={{ width: 46, height: 46, borderRadius: 23, backgroundColor: 'rgba(255,255,255,.14)', alignItems: 'center', justifyContent: 'center', opacity: c.z <= 1 ? 0.4 : 1 }}>
           <Icon name="zoom_out" size={22} color="#fff" />
         </Press>
-        <T s={14} w={700} c="#fff" style={{ minWidth: 54, textAlign: 'center' }}>{fa(Math.round(c.z * 100))}٪</T>
+        <T s={14} w={700} c="#fff" style={{ minWidth: 54, textAlign: 'center' }}>{fa(Math.round(c.z * 100))}{tr('٪')}</T>
         <Press accessibilityLabel="بزرگ‌تر" onPress={() => zoom(0.25)} style={{ width: 46, height: 46, borderRadius: 23, backgroundColor: 'rgba(255,255,255,.14)', alignItems: 'center', justifyContent: 'center', opacity: c.z >= 3 ? 0.4 : 1 }}>
           <Icon name="zoom_in" size={22} color="#fff" />
         </Press>
@@ -267,9 +268,9 @@ function AvatarCropper({ src, busy, onCancel, onSave }: { src: { uri: string; w:
       </View>
       <View style={{ flexDirection: 'row', gap: 10, marginTop: 26, alignSelf: 'stretch' }}>
         <Press onPress={onCancel} style={{ flex: 1, height: 52, borderRadius: 26, backgroundColor: 'rgba(255,255,255,.14)', alignItems: 'center', justifyContent: 'center' }}>
-          <T s={15} w={700} c="#fff">انصراف</T>
+          <T s={15} w={700} c="#fff">{tr('انصراف')}</T>
         </Press>
-        <PrimaryBtn label="ذخیره" h={52} size={15} busy={busy} onPress={() => onSave(clamp(c))} style={{ flex: 1 }} />
+        <PrimaryBtn label={tr('ذخیره')} h={52} size={15} busy={busy} onPress={() => onSave(clamp(c))} style={{ flex: 1 }} />
       </View>
     </View>
   );
@@ -294,36 +295,36 @@ export function EditRequest({ openBirth, birth, setBirth }: { openBirth: () => v
       const r = await api.sendProfileRequest({ ...ed, birth: birth && jText(birth) !== me.birth ? birth : null });
       set({ req: r });
       go('profile');
-      toast('درخواستت برای مشاور فرستاده شد');
+      toast(tr('درخواستت برای مشاور فرستاده شد'));
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'یه مشکلی پیش اومد.');
+      setErr(e instanceof ApiError ? e.message : tr('یه مشکلی پیش اومد.'));
     }
   };
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
-      <Header title="درخواست تغییر اطلاعات" onBack={() => go('profile')} />
+      <Header title={tr('درخواست تغییر اطلاعات')} onBack={() => go('profile')} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: 4, paddingHorizontal: 20, paddingBottom: 20, gap: 14 }} keyboardShouldPersistTaps="handled">
         <View style={{ borderRadius: 18, backgroundColor: 'rgba(218,191,234,.35)', paddingVertical: 12, paddingHorizontal: 14, flexDirection: 'row', gap: 8 }}>
           <Icon name="info" size={18} color={C.lilacNight} />
-          <T s={12.5} c={C.lilacNight} lh={1.9} style={{ flex: 1 }}>تغییرات بعد از تأیید مشاورت اعمال می‌شن. وضعیت درخواست توی پروفایل نشون داده می‌شه.</T>
+          <T s={12.5} c={C.lilacNight} lh={1.9} style={{ flex: 1 }}>{tr('تغییرات بعد از تأیید مشاورت اعمال می‌شن. وضعیت درخواست توی پروفایل نشون داده می‌شه.')}</T>
         </View>
-        <Field label="شماره موبایل" hint="شماره موبایل قابل تغییر نیست.">
+        <Field label={tr('شماره موبایل')} hint="شماره موبایل قابل تغییر نیست.">
           <View style={{ height: 52, borderRadius: 14, backgroundColor: 'rgba(42,31,45,.04)', paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <T s={15.5} c={C.muted} style={{ flex: 1, writingDirection: 'ltr' }}>{fa(me.phone)}</T>
             <Icon name="lock" size={17} color={C.muted} />
           </View>
         </Field>
-        <Field label="نام و نام خانوادگی"><Input value={ed.name} onChangeText={upd('name')} /></Field>
-        <Field label="تاریخ تولد">
+        <Field label={tr('نام و نام خانوادگی')}><Input value={ed.name} onChangeText={upd('name')} /></Field>
+        <Field label={tr('تاریخ تولد')}>
           <Press scale={0.99} onPress={openBirth} style={{ height: 52, borderRadius: 14, backgroundColor: 'rgba(255,255,255,.85)', borderWidth: 1, borderColor: 'rgba(42,31,45,.07)', paddingRight: 16, paddingLeft: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <T s={15.5}>{birth ? jText(birth) : me.birth}</T>
             <Icon name="calendar_month" size={20} color={C.pinkDark} />
           </Press>
         </Field>
-        <Field label="مقطع تحصیلی"><Choice items={grades} value={ed.grade} onChange={upd('grade')} /></Field>
-        <Field label="رشته"><Choice items={fields} value={ed.field} onChange={upd('field')} /></Field>
-        <Field label="مدرسه"><Input value={ed.school} onChangeText={upd('school')} /></Field>
-        <Field label="توضیح برای مشاور (اختیاری)"><Input value={ed.note} onChangeText={upd('note')} multiline placeholder="مثلاً: رشته‌ام رو عوض کردم" size={14.5} /></Field>
+        <Field label={tr('مقطع تحصیلی')}><Choice items={grades} value={ed.grade} onChange={upd('grade')} /></Field>
+        <Field label={tr('رشته')}><Choice items={fields} value={ed.field} onChange={upd('field')} /></Field>
+        <Field label={tr('مدرسه')}><Input value={ed.school} onChangeText={upd('school')} /></Field>
+        <Field label={tr('توضیح برای مشاور (اختیاری)')}><Input value={ed.note} onChangeText={upd('note')} multiline placeholder={tr('مثلاً: رشته‌ام رو عوض کردم')} size={14.5} /></Field>
         {err ? (
           <View style={{ borderRadius: 14, backgroundColor: 'rgba(242,160,180,.25)', paddingVertical: 10, paddingHorizontal: 14, flexDirection: 'row', gap: 8, alignItems: 'center' }}>
             <Icon name="error" size={18} color="#9A2E48" />
@@ -332,7 +333,7 @@ export function EditRequest({ openBirth, birth, setBirth }: { openBirth: () => v
         ) : null}
       </ScrollView>
       <View style={{ paddingTop: 10, paddingHorizontal: 20, paddingBottom: 40 }}>
-        <PrimaryBtn label="ثبت درخواست" size={15.5} onPress={submit} />
+        <PrimaryBtn label={tr('ثبت درخواست')} size={15.5} onPress={submit} />
       </View>
     </View>
   );
@@ -353,25 +354,25 @@ export function Password() {
   };
   const submit = async () => {
     const e: Record<string, string> = {};
-    if (!pw.old) e.old = 'رمز قبلی رو وارد کن.';
-    if (!rules.every((r) => r[0])) e.n = 'شرایط رمز جدید کامل نیست.';
-    if (!pw.c || pw.c !== pw.n) e.c = 'تأیید رمز با رمز جدید یکی نیست.';
+    if (!pw.old) e.old = tr('رمز قبلی رو وارد کن.');
+    if (!rules.every((r) => r[0])) e.n = tr('شرایط رمز جدید کامل نیست.');
+    if (!pw.c || pw.c !== pw.n) e.c = tr('تأیید رمز با رمز جدید یکی نیست.');
     if (Object.keys(e).length) return setErr(e);
     try {
       const r = await api.password(pw.old, pw.n, pw.c);
       await setToken(r.token);
       go('profile');
-      toast('رمز عبورت عوض شد');
+      toast(tr('رمز عبورت عوض شد'));
     } catch (x) {
       setErr(x instanceof ApiError && x.fields ? x.fields : { old: x instanceof ApiError ? x.message : 'یه مشکلی پیش اومد.' });
     }
   };
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
-      <Header title="تغییر رمز عبور" onBack={() => go('profile')} />
+      <Header title={tr('تغییر رمز عبور')} onBack={() => go('profile')} />
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: 4, paddingHorizontal: 20, paddingBottom: 20, gap: 14 }}>
-        <Field label="رمز قبلی" error={err.old}><Input secureTextEntry value={pw.old} onChangeText={upd('old')} error={!!err.old} /></Field>
-        <Field label="رمز جدید" error={err.n}>
+        <Field label={tr('رمز قبلی')} error={err.old}><Input secureTextEntry value={pw.old} onChangeText={upd('old')} error={!!err.old} /></Field>
+        <Field label={tr('رمز جدید')} error={err.n}>
           <Input secureTextEntry value={pw.n} onChangeText={upd('n')} error={!!err.n} />
           <View style={{ gap: 4, marginTop: 4 }}>
             {rules.map(([ok, l]) => (
@@ -382,10 +383,10 @@ export function Password() {
             ))}
           </View>
         </Field>
-        <Field label="تأیید رمز جدید" error={err.c}><Input secureTextEntry value={pw.c} onChangeText={upd('c')} error={!!err.c} /></Field>
+        <Field label={tr('تأیید رمز جدید')} error={err.c}><Input secureTextEntry value={pw.c} onChangeText={upd('c')} error={!!err.c} /></Field>
       </ScrollView>
       <View style={{ paddingTop: 10, paddingHorizontal: 20, paddingBottom: 40 }}>
-        <PrimaryBtn label="ذخیره‌ی رمز جدید" size={15.5} onPress={submit} />
+        <PrimaryBtn label={tr('ذخیره‌ی رمز جدید')} size={15.5} onPress={submit} />
       </View>
     </View>
   );
@@ -429,13 +430,13 @@ export function Mentor() {
           {m.tg ? (
             <Press onPress={link('https://t.me/' + m.tg)} style={{ flex: 1, height: 44, borderRadius: 14, backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, ...shadow(2, 10, 'rgb(110,60,100)', 0.06) }}>
               <Icon name="send" size={18} color="#1E88C7" w={400} />
-              <T s={13.5} w={700} c="#1E88C7">تلگرام</T>
+              <T s={13.5} w={700} c="#1E88C7">{tr('تلگرام')}</T>
             </Press>
           ) : null}
           {m.bale ? (
             <Press onPress={link('https://ble.ir/' + m.bale)} style={{ flex: 1, height: 44, borderRadius: 14, backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, ...shadow(2, 10, 'rgb(110,60,100)', 0.06) }}>
               <Icon name="chat" size={18} color={C.mintDeep} w={400} />
-              <T s={13.5} w={700} c={C.mintDeep}>بله</T>
+              <T s={13.5} w={700} c={C.mintDeep}>{tr('بله')}</T>
             </Press>
           ) : null}
         </View>
@@ -455,7 +456,7 @@ export function Mentor() {
         })}
       </ScrollView>
       <View style={{ paddingTop: 10, paddingHorizontal: 16, paddingBottom: 30, flexDirection: 'row', gap: 8, alignItems: 'center', backgroundColor: 'rgba(255,249,252,.9)', borderTopWidth: 1, borderTopColor: 'rgba(42,31,45,.05)' }}>
-        <Input value={draft} onChangeText={setDraft} onSubmitEditing={send} placeholder={'پیام به ' + m.first + '…'} size={14.5} style={{ flex: 1, height: 44, borderRadius: 22, backgroundColor: '#fff', borderColor: 'rgba(42,31,45,.08)' }} returnKeyType="send" />
+        <Input value={draft} onChangeText={setDraft} onSubmitEditing={send} placeholder={tr('پیام به ') + m.first + '…'} size={14.5} style={{ flex: 1, height: 44, borderRadius: 22, backgroundColor: '#fff', borderColor: 'rgba(42,31,45,.08)' }} returnKeyType="send" />
         <Press onPress={send} accessibilityLabel="ارسال" style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: C.pink, alignItems: 'center', justifyContent: 'center', opacity: draft.trim() ? 1 : 0.45, ...shadow(6, 14, C.pink, 0.25) }}>
           <Icon name="arrow_upward" size={22} color="#fff" w={500} />
         </Press>
@@ -489,16 +490,16 @@ export function Notifs() {
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
       <Header
-        title="اعلان‌ها"
+        title={tr('اعلان‌ها')}
         onBack={() => go(s.notifReturn)}
         right={
           <Press onPress={() => read()} style={{ opacity: unread ? 1 : 0.4 }}>
-            <T s={13} w={600} c={C.lilacDeep}>خواندن همه</T>
+            <T s={13} w={600} c={C.lilacDeep}>{tr('خواندن همه')}</T>
           </Press>
         }
       />
       <View style={{ paddingHorizontal: 20, paddingBottom: 10 }}>
-        <Seg items={[['all', 'همه'], ['unread', 'خوانده‌نشده' + (unread ? ' (' + fa(unread) + ')' : '')]]} value={tab} onChange={setTab} h={34} />
+        <Seg items={[['all', tr('همه')], ['unread', tr('خوانده‌نشده') + (unread ? ' (' + fa(unread) + ')' : '')]]} value={tab} onChange={setTab} h={34} />
       </View>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: 4, paddingHorizontal: 20, paddingBottom: 30, gap: 8 }}>
         {list.map((n) => {
@@ -520,7 +521,7 @@ export function Notifs() {
         {!list.length ? (
           <View style={{ alignItems: 'center', paddingVertical: 60, paddingHorizontal: 20 }}>
             <Icon name="done_all" size={40} color={C.mint} />
-            <T s={13.5} c={C.text2} center lh={1.9} style={{ marginTop: 6 }}>همه‌ی اعلان‌ها رو خوندی.</T>
+            <T s={13.5} c={C.text2} center lh={1.9} style={{ marginTop: 6 }}>{tr('همه‌ی اعلان‌ها رو خوندی.')}</T>
           </View>
         ) : null}
       </ScrollView>

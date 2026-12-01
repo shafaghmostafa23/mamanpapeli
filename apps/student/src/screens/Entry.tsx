@@ -6,6 +6,7 @@ import { useApp } from '../store';
 import { api, ApiError, fileUrl } from '../api';
 import { Icon, T } from '../ui/base';
 import { Deco, Field, Glass, Input, PrimaryBtn, Press, RoundBtn, Seg, Sprite } from '../ui/kit';
+import { tr } from '../i18n';
 
 export function Splash() {
   const { go, set, tx } = useApp();
@@ -44,11 +45,11 @@ export function Logo({ kind }: { kind: 'splash' | 'auth' | 'prep' | 'loading' })
 }
 
 const ONB = [
-  { t: 'آزمون‌سازی در چند ثانیه', b: 'درس، فصل و تعداد سؤال رو انتخاب کن؛ مامان پاپلی آزمونت رو از بانک سؤال آماده می‌کنه.', icon: 'edit_note', ic: '#7B52B0', slot: 'onb1',
+  { t: tr('آزمون‌سازی در چند ثانیه'), b: tr('درس، فصل و تعداد سؤال رو انتخاب کن؛ مامان پاپلی آزمونت رو از بانک سؤال آماده می‌کنه.'), icon: 'edit_note', ic: '#7B52B0', slot: 'onb1',
     sh: [[30, 26, 110, 30, 14, '#DABFEA'], [210, 40, 56, 16, 0, '#FEECC8'], [60, 230, 34, 17, 0, '#BBE7E1'], [270, 250, 22, 6, 45, '#F566AA'], [150, 270, 70, 20, -12, '#FEC4E0']] },
-  { t: 'آروم و بی‌استرس جواب بده', b: 'تایمر کم‌رنگه، هر وقت خواستی بین سؤال‌ها جابه‌جا می‌شی و جوابت رو عوض می‌کنی.', icon: 'self_improvement', ic: '#2E8478', slot: 'onb2',
+  { t: tr('آروم و بی‌استرس جواب بده'), b: tr('تایمر کم‌رنگه، هر وقت خواستی بین سؤال‌ها جابه‌جا می‌شی و جوابت رو عوض می‌کنی.'), icon: 'self_improvement', ic: '#2E8478', slot: 'onb2',
     sh: [[40, 220, 100, 50, 0, '#BBE7E1'], [230, 30, 80, 24, 20, '#FEECC8'], [50, 40, 40, 12, -10, '#DABFEA'], [290, 240, 26, 7, 45, '#FEC4E0'], [170, 280, 18, 9, 0, '#F566AA']] },
-  { t: 'پیشرفتت رو ببین', b: 'دقت، سرعت و روند هر درس رو جدا دنبال کن و توی گروه رقابتی کنار هم‌کلاسی‌هات بدرخش.', icon: 'insights', ic: '#A8741A', slot: 'onb3',
+  { t: tr('پیشرفتت رو ببین'), b: tr('دقت، سرعت و روند هر درس رو جدا دنبال کن و توی گروه رقابتی کنار هم‌کلاسی‌هات بدرخش.'), icon: 'insights', ic: '#A8741A', slot: 'onb3',
     sh: [[200, 210, 120, 34, -16, '#FEECC8'], [40, 50, 70, 35, 0, '#FEC4E0'], [40, 250, 44, 12, 24, '#DABFEA'], [280, 40, 30, 8, 45, '#BBE7E1'], [160, 30, 16, 4, 45, '#F566AA']] },
 ] as const;
 
@@ -76,7 +77,7 @@ export function Onboarding() {
           ))}
         </View>
         <Press onPress={done} style={{ paddingVertical: 8, paddingHorizontal: 4 }}>
-          <T s={14} w={600} c={C.text2}>{help ? 'بستن' : 'رد شدن'}</T>
+          <T s={14} w={600} c={C.text2}>{help ? tr('بستن') : tr('رد شدن')}</T>
         </Press>
       </View>
       <Animated.View style={[{ height: 380, marginTop: 10, borderRadius: 32, backgroundColor: 'rgba(255,255,255,.5)', borderWidth: 1, borderColor: C.glassBorder, overflow: 'hidden' }, anim]}>
@@ -103,7 +104,7 @@ export function Onboarding() {
           <Icon name="arrow_forward" size={22} />
         </Press>
         <View style={{ flex: 1 }} />
-        <PrimaryBtn label={last ? (help ? 'متوجه شدم' : 'شروع کنیم') : 'بعدی'} icon="arrow_back" size={15} onPress={() => (last ? done() : setI(i + 1))} style={{ paddingHorizontal: 26 }} />
+        <PrimaryBtn label={last ? (help ? tr('متوجه شدم') : tr('شروع کنیم')) : tr('بعدی')} icon="arrow_back" size={15} onPress={() => (last ? done() : setI(i + 1))} style={{ paddingHorizontal: 26 }} />
       </View>
     </View>
   );
@@ -129,13 +130,13 @@ export function Auth({ openBirth, birth }: { openBirth: () => void; birth: JDate
   const submit = async () => {
     const e: Record<string, string> = {};
     const ph = en(f.phone).replace(/\s/g, '');
-    if (isS && f.name.trim().length < 3) e.name = 'نام و نام خانوادگیت رو کامل بنویس.';
-    if (!ph) e.phone = 'شماره موبایل رو وارد کن.';
-    else if (!/^09\d{9}$/.test(ph)) e.phone = 'شماره باید ۱۱ رقم باشه و با ۰۹ شروع بشه.';
-    if (!f.pass) e.pass = 'رمز عبور رو وارد کن.';
-    else if (isS && f.pass.length < 8) e.pass = 'رمز عبور باید حداقل ۸ کاراکتر باشه.';
-    if (isS && f.pass2 !== f.pass) e.pass2 = 'تکرار رمز با رمز عبور یکی نیست.';
-    if (isS && !birth) e.birth = 'تاریخ تولدت رو انتخاب کن.';
+    if (isS && f.name.trim().length < 3) e.name = tr('نام و نام خانوادگیت رو کامل بنویس.');
+    if (!ph) e.phone = tr('شماره موبایل رو وارد کن.');
+    else if (!/^09\d{9}$/.test(ph)) e.phone = tr('شماره باید ۱۱ رقم باشه و با ۰۹ شروع بشه.');
+    if (!f.pass) e.pass = tr('رمز عبور رو وارد کن.');
+    else if (isS && f.pass.length < 8) e.pass = tr('رمز عبور باید حداقل ۸ کاراکتر باشه.');
+    if (isS && f.pass2 !== f.pass) e.pass2 = tr('تکرار رمز با رمز عبور یکی نیست.');
+    if (isS && !birth) e.birth = tr('تاریخ تولدت رو انتخاب کن.');
     if (Object.keys(e).length) return setErr(e);
     setBusy(true);
     try {
@@ -145,7 +146,7 @@ export function Auth({ openBirth, birth }: { openBirth: () => void; birth: JDate
       await signedIn(r.token, r.user, isS);
     } catch (x) {
       if (x instanceof ApiError && x.fields) setErr(x.fields);
-      else setErr({ pass: x instanceof ApiError ? x.message : 'یه مشکلی پیش اومد.' });
+      else setErr({ pass: x instanceof ApiError ? x.message : tr('یه مشکلی پیش اومد.') });
     } finally {
       setBusy(false);
     }
@@ -161,21 +162,21 @@ export function Auth({ openBirth, birth }: { openBirth: () => void; birth: JDate
         <Logo kind="auth" />
       </View>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: 18, paddingHorizontal: 24, paddingBottom: 20 }} keyboardShouldPersistTaps="handled">
-        <T s={27} w={800} style={{ letterSpacing: -0.3 }}>{isS ? 'حساب جدید بساز' : 'خوش برگشتی'}</T>
-        <T s={14.5} c={C.text2} lh={1.8} style={{ marginTop: 4 }}>{isS ? 'چند تا اطلاعات ساده و آماده‌ای.' : 'با شماره موبایل و رمز عبورت وارد شو.'}</T>
-        <Seg items={[['login', 'ورود'], ['signup', 'ثبت‌نام']]} value={s.authMode} onChange={tab} h={38} size={14} style={{ marginTop: 22 }} />
+        <T s={27} w={800} style={{ letterSpacing: -0.3 }}>{isS ? tr('حساب جدید بساز') : tr('خوش برگشتی')}</T>
+        <T s={14.5} c={C.text2} lh={1.8} style={{ marginTop: 4 }}>{isS ? tr('چند تا اطلاعات ساده و آماده‌ای.') : tr('با شماره موبایل و رمز عبورت وارد شو.')}</T>
+        <Seg items={[['login', tr('ورود')], ['signup', tr('ثبت‌نام')]]} value={s.authMode} onChange={tab} h={38} size={14} style={{ marginTop: 22 }} />
         <View style={{ gap: 14, marginTop: 20 }}>
           {isS ? (
-            <Field label="نام و نام خانوادگی" error={err.name}>
-              <Input value={f.name} onChangeText={upd('name')} placeholder="مثلاً نازنین رحیمی" error={!!err.name} />
+            <Field label={tr('نام و نام خانوادگی')} error={err.name}>
+              <Input value={f.name} onChangeText={upd('name')} placeholder={tr('مثلاً نازنین رحیمی')} error={!!err.name} />
             </Field>
           ) : null}
-          <Field label="شماره موبایل" error={err.phone}>
-            <Input value={f.phone} onChangeText={upd('phone')} inputMode="numeric" maxLength={11} placeholder="۰۹۱۲۳۴۵۶۷۸۹" ltr size={16} w={500} error={!!err.phone} style={{ letterSpacing: 0.5 }} />
+          <Field label={tr('شماره موبایل')} error={err.phone}>
+            <Input value={f.phone} onChangeText={upd('phone')} inputMode="numeric" maxLength={11} placeholder={tr('۰۹۱۲۳۴۵۶۷۸۹')} ltr size={16} w={500} error={!!err.phone} style={{ letterSpacing: 0.5 }} />
           </Field>
-          <Field label="رمز عبور" error={err.pass}>
+          <Field label={tr('رمز عبور')} error={err.pass}>
             <View style={{ flexDirection: 'row', alignItems: 'center', height: 52, borderRadius: 14, backgroundColor: 'rgba(255,255,255,.75)', borderWidth: 1, borderColor: err.pass ? C.errRing : 'rgba(42,31,45,.07)', paddingRight: 16, paddingLeft: 6 }}>
-              <Input value={f.pass} onChangeText={upd('pass')} secureTextEntry={!show} placeholder="حداقل ۸ کاراکتر" style={{ flex: 1, borderWidth: 0, backgroundColor: 'transparent', paddingHorizontal: 0, height: 50 }} />
+              <Input value={f.pass} onChangeText={upd('pass')} secureTextEntry={!show} placeholder={tr('حداقل ۸ کاراکتر')} style={{ flex: 1, borderWidth: 0, backgroundColor: 'transparent', paddingHorizontal: 0, height: 50 }} />
               <Pressable onPress={() => setShow(!show)} style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
                 <Icon name={show ? 'visibility_off' : 'visibility'} size={20} color={C.muted} />
               </Pressable>
@@ -183,19 +184,19 @@ export function Auth({ openBirth, birth }: { openBirth: () => void; birth: JDate
           </Field>
           {isS ? (
             <>
-              <Field label="تکرار رمز عبور" error={err.pass2}>
-                <Input value={f.pass2} onChangeText={upd('pass2')} secureTextEntry={!show} placeholder="رمز رو دوباره بنویس" error={!!err.pass2} />
+              <Field label={tr('تکرار رمز عبور')} error={err.pass2}>
+                <Input value={f.pass2} onChangeText={upd('pass2')} secureTextEntry={!show} placeholder={tr('رمز رو دوباره بنویس')} error={!!err.pass2} />
               </Field>
-              <Field label="تاریخ تولد" error={err.birth}>
+              <Field label={tr('تاریخ تولد')} error={err.birth}>
                 <Press scale={0.99} onPress={openBirth} style={{ height: 52, borderRadius: 14, backgroundColor: 'rgba(255,255,255,.85)', borderWidth: 1, borderColor: err.birth ? C.errRing : 'rgba(42,31,45,.07)', paddingRight: 16, paddingLeft: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <T s={15.5} c={birth ? C.ink : C.muted}>{birth ? jText(birth) : 'انتخاب روز، ماه و سال'}</T>
+                  <T s={15.5} c={birth ? C.ink : C.muted}>{birth ? jText(birth) : tr('انتخاب روز، ماه و سال')}</T>
                   <Icon name="calendar_month" size={20} color={C.pinkDark} />
                 </Press>
               </Field>
-              <Field label="مقطع تحصیلی" error={err.grade}>
+              <Field label={tr('مقطع تحصیلی')} error={err.grade}>
                 <Choice items={grades} value={grade} onChange={upd('grade')} />
               </Field>
-              <Field label="رشته" error={err.field}>
+              <Field label={tr('رشته')} error={err.field}>
                 {fields.length > 1 ? (
                   <Choice items={fields} value={field} onChange={upd('field')} />
                 ) : (
@@ -207,13 +208,13 @@ export function Auth({ openBirth, birth }: { openBirth: () => void; birth: JDate
             </>
           ) : (
             <Press onPress={() => set({ sheet: 'forgot' })} style={{ alignSelf: 'flex-start', paddingVertical: 2 }}>
-              <T s={13.5} w={600} c={C.lilacDeep}>رمز عبورت رو فراموش کردی؟</T>
+              <T s={13.5} w={600} c={C.lilacDeep}>{tr('رمز عبورت رو فراموش کردی؟')}</T>
             </Press>
           )}
         </View>
       </ScrollView>
       <View style={{ paddingTop: 10, paddingHorizontal: 24, paddingBottom: 40 }}>
-        <PrimaryBtn label={busy ? 'کمی صبر کن…' : isS ? 'ثبت‌نام' : 'ورود'} busy={busy} onPress={submit} disabled={busy} />
+        <PrimaryBtn label={busy ? tr('کمی صبر کن…') : isS ? tr('ثبت‌نام') : tr('ورود')} busy={busy} onPress={submit} disabled={busy} />
       </View>
     </View>
   );

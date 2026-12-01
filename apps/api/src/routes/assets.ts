@@ -3,7 +3,7 @@
 // the file from the server; if it was live the slot falls back to the default.
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { ASSET_SLOTS, TEXT_DEFAULTS, TEXT_SLOTS, fa, type AssetSlotDTO } from '@mp/shared';
+import { APP_TEXT_SET, ASSET_SLOTS, TEXT_DEFAULTS, TEXT_SLOTS, fa, type AssetSlotDTO } from '@mp/shared';
 import type { DB } from '../db.ts';
 import { bad, makeGuards, notFound, requireArea } from '../core.ts';
 import { getSetting, setSetting, uploadUrl } from '../repo.ts';
@@ -127,6 +127,14 @@ export default async function assetRoutes(app: FastifyInstance, { db, uploadsDir
       if (slot.max && t.length > slot.max) throw bad('«' + slot.label + '» حداکثر ' + fa(slot.max) + ' کاراکتره.');
       for (const ph of slot.vars ?? []) if (!t.includes(ph)) throw bad('«' + slot.label + '» باید ' + ph + ' رو داشته باشه.');
       out[slot.key] = t;
+    }
+    // literal app texts (the original text is the key)
+    for (const [k, v] of Object.entries(b)) {
+      if (!APP_TEXT_SET.has(k)) continue;
+      const t = v.replace(/\r/g, '').trim();
+      if (!t || t === k) continue;
+      if (t.length > 300) throw bad('متن «' + k.slice(0, 30) + '» حداکثر ۳۰۰ کاراکتره.');
+      out[k] = t;
     }
     setSetting(db, 'texts', out);
     return { overrides: out, defaults: TEXT_DEFAULTS };

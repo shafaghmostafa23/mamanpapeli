@@ -9,7 +9,8 @@
     "dev:admin": "pnpm --filter @mp/admin dev",
     "dev:student": "pnpm --filter @mp/student start",
     "seed": "pnpm --filter @mp/api seed",
-    "typecheck": "pnpm -r --parallel typecheck",
-    "test": "pnpm -r test"
+    "typecheck": "node scripts/gen-app-texts.mjs --check && pnpm -r --parallel typecheck",
+    "test": "pnpm -r test",
+    "texts": "node scripts/gen-app-texts.mjs"
   }
 }

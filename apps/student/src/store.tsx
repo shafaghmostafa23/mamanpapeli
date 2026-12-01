@@ -20,7 +20,9 @@ import {
   type SubmitResponse,
 } from '@mp/shared';
 import { api, ApiError, loadToken, setToken, setUnauthorizedHandler } from './api';
+import { setTextOverrides } from './i18n';
 import type { BgKey } from './ui/Background';
+import { tr } from './i18n';
 
 export type Screen = BgKey;
 export type SheetKey =
@@ -104,6 +106,7 @@ function useAppState() {
   const [s, setS] = useState<State>(initial);
   const ref = useRef(s);
   ref.current = s;
+  const lastTexts = useRef<Record<string, string> | undefined>(undefined);
   const set = useCallback((p: Partial<State> | ((st: State) => Partial<State>)) => setS((st) => ({ ...st, ...(typeof p === 'function' ? p(st) : p) })), []);
 
   const toastT = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -115,7 +118,7 @@ function useAppState() {
     },
     [set],
   );
-  const fail = useCallback((e: unknown) => toast(e instanceof ApiError ? e.message : 'یه مشکلی پیش اومد.'), [toast]);
+  const fail = useCallback((e: unknown) => toast(e instanceof ApiError ? e.message : tr('یه مشکلی پیش اومد.')), [toast]);
 
   const go = useCallback((screen: Screen, extra?: Partial<State>) => set({ screen, sheet: null, ...(extra ?? {}) }), [set]);
 
@@ -175,6 +178,34 @@ function useAppState() {
       set((st) => ({ config: st.config ?? cfg, booted: true }));
     })();
   }, [loadAll, logout, set]);
+
+  // admin-edited texts: literal texts (tr) and keyed texts (tx) both come from config.texts
+  // set during render (not in an effect) so this very render already shows the new wording
+  if (lastTexts.current !== s.config?.texts) {
+    lastTexts.current = s.config?.texts;
+    setTextOverrides(s.config?.texts);
+  }
+
+  // Admin preview (?preview=1 inside the admin's texts editor): texts arrive live via postMessage
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || !/[?&]preview=1/.test(window.location.search)) return;
+    const onMsg = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin || !e.data || typeof e.data !== 'object') return;
+      const d = e.data as { type?: string; texts?: Record<string, string>; screen?: Screen };
+      if (d.type === 'mp-texts' && d.texts) set((st) => (st.config ? { config: { ...st.config, texts: { ...st.config.texts, ...d.texts } } } : {}));
+      if (d.type === 'mp-go' && d.screen) {
+        const st = ref.current;
+        const needsMe = !['splash', 'onb', 'auth'].includes(d.screen);
+        if (needsMe && !st.me) return;
+        set({ screen: d.screen, sheet: d.screen === 'home' && (d as { sheet?: string }).sheet === 'builder' ? 'builder' : null, ...(d.screen === 'onb' ? { onb: { ...st.onb, i: 0, mode: 'help', ret: 'splash', tick: st.onb.tick + 1 } } : {}) });
+      }
+    };
+    window.addEventListener('message', onMsg);
+    const ready = () => window.parent?.postMessage({ type: 'mp-preview', signedIn: !!ref.current.me, screen: ref.current.screen }, window.location.origin);
+    const id = setInterval(ready, 1500);
+    ready();
+    return () => (window.removeEventListener('message', onMsg), clearInterval(id));
+  }, [set]);
 
   // periodic refresh of mentor chat + notifications while signed in
   useEffect(() => {
@@ -293,7 +324,7 @@ function useAppState() {
 
   const openReview = useCallback(
     async (id: number) => {
-      const rv = await withBusy('داریم آزمونت رو باز می‌کنیم…', () => api.review(id));
+      const rv = await withBusy(tr('داریم آزمونت رو باز می‌کنیم…'), () => api.review(id));
       if (!rv) return;
       const st = ref.current;
       set({ review: rv, screen: 'review', sheet: null, reviewReturn: st.screen === 'review' ? st.reviewReturn : st.screen });

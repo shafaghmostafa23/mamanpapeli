@@ -240,6 +240,12 @@ test('admin texts override defaults and validate placeholders', async () => {
   assert.equal(ok.status, 200);
   const c = await call('GET', '/config');
   assert.equal(c.body.texts['mentor.title'], 'گفتگو با مشاور');
+  // any literal app text can be overridden; unknown keys are ignored
+  const lit = await call('PUT', '/admin/texts', { 'عملکرد من': 'کارنامه‌ی کلی من', 'متن ناشناخته': 'x' }, a);
+  assert.equal(lit.status, 200);
+  const c2 = await call('GET', '/config');
+  assert.equal(c2.body.texts['عملکرد من'], 'کارنامه‌ی کلی من');
+  assert.equal(c2.body.texts['متن ناشناخته'], undefined);
   await call('PUT', '/admin/texts', {}, a);
   assert.equal((await call('GET', '/config')).body.texts['mentor.title'], 'ارتباط با منتور');
 });

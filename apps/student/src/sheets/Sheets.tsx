@@ -27,6 +27,7 @@ import { Icon, T, Tile3D, shadow } from '../ui/base';
 import { Chip, CloseBtn, GhostBtn, Press, PrimaryBtn, Sheet, SheetTitle } from '../ui/kit';
 import { DATE_RANGES, customRangeError, emptyFilter, passFilter } from '../filters';
 import { Logo } from '../screens/Entry';
+import { tr } from '../i18n';
 
 export function Backdrop({ onPress }: { onPress: () => void }) {
   const o = useRef(new Animated.Value(0)).current;
@@ -69,12 +70,12 @@ export function Prep() {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <View style={shadow(6, 16, C.pink, 0.18)}><Logo kind="prep" /></View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <T s={13} w={700} c={C.pink}>{tx('prep.kicker')}{ex.kind === 'desc' ? ' · تشریحی' : ex.mode === 'practice' ? ' · آموزشی' : ''}</T>
+          <T s={13} w={700} c={C.pink}>{tx('prep.kicker')}{ex.kind === 'desc' ? tr(' · تشریحی') : ex.mode === 'practice' ? tr(' · آموزشی') : ''}</T>
           <T s={21} w={800} numberOfLines={1} style={{ letterSpacing: -0.3 }}>{ex.name}</T>
         </View>
         <CloseBtn onPress={() => set({ sheet: null })} />
       </View>
-      <T s={13} c={C.text2} lh={1.8} style={{ marginTop: 10 }}>{ex.gradeLabel} · {ex.lessons.join('، ')} · هدف: {ex.goal}</T>
+      <T s={13} c={C.text2} lh={1.8} style={{ marginTop: 10 }}>{ex.gradeLabel} · {ex.lessons.join('، ')} {tr(' · هدف: ')}{ex.goal}</T>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
         {chips.map((c) => (
           <View key={c} style={{ backgroundColor: 'rgba(194,49,116,.09)', paddingVertical: 4, paddingHorizontal: 10, borderRadius: 8 }}>
@@ -131,11 +132,11 @@ export function NavSheet() {
   return (
     <Sheet pad={[8, 20, 38]} bg="rgba(255,251,253,.94)">
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <T s={18} w={800}>همه‌ی سؤال‌ها</T>
-        <T s={12} c={C.text2}>{fa(answered)} پاسخ‌داده · {fa(ss.exam.n - answered)} نزده</T>
+        <T s={18} w={800}>{tr('همه‌ی سؤال‌ها')}</T>
+        <T s={12} c={C.text2}>{fa(answered)} {tr(' پاسخ‌داده · ')}{fa(ss.exam.n - answered)} {tr(' نزده')}</T>
       </View>
       <View style={{ flexDirection: 'row', gap: 14, marginTop: 10 }}>
-        {[[C.ink, 'فعلی'], [C.lilac, 'پاسخ‌داده'], ['#fff', 'نزده']].map(([c, l]) => (
+        {[[C.ink, 'فعلی'], [C.lilac, 'پاسخ‌داده'], ['#fff', tr('نزده')]].map(([c, l]) => (
           <View key={l} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
             <View style={{ width: 11, height: 11, borderRadius: 6, backgroundColor: c, borderWidth: c === '#fff' ? 1 : 0, borderColor: 'rgba(42,31,45,.15)' }} />
             <T s={11.5} c="#6E5E70">{l}</T>
@@ -153,7 +154,7 @@ export function NavSheet() {
           );
         })}
       </ScrollView>
-      <PrimaryBtn label="پایان آزمون" h={52} size={15} bg={C.ink} onPress={() => set({ sheet: 'finish' })} style={{ marginTop: 18 }} />
+      <PrimaryBtn label={tr('پایان آزمون')} h={52} size={15} bg={C.ink} onPress={() => set({ sheet: 'finish' })} style={{ marginTop: 18 }} />
     </Sheet>
   );
 }
@@ -171,7 +172,7 @@ export function FinishSheet() {
       </T>
       {blanks ? (
         <Press onPress={() => set({ session: { ...ss, qi: ss.ans.findIndex((x) => x == null), qTick: ss.qTick + 1 }, sheet: null })} style={{ marginTop: 10, alignSelf: 'flex-start', backgroundColor: 'rgba(254,236,200,.8)', borderRadius: 14, paddingVertical: 8, paddingHorizontal: 12 }}>
-          <T s={12.5} w={600} c="#6B4C12">{ss.exam.kind === 'desc' ? 'برو به اولین سؤال تصحیح‌نشده' : 'برو به اولین سؤال نزده'}</T>
+          <T s={12.5} w={600} c="#6B4C12">{ss.exam.kind === 'desc' ? tr('برو به اولین سؤال تصحیح‌نشده') : tr('برو به اولین سؤال نزده')}</T>
         </Press>
       ) : null}
       <View style={{ flexDirection: 'row', gap: 10, marginTop: 20 }}>
@@ -196,7 +197,7 @@ export function TimeUpSheet() {
           </View>
         </View>
         <T s={16.5} w={700} lh={1.9} center style={{ marginTop: 16 }}>{tx('timeup.body')}</T>
-        <T s={12.5} c={C.text2} style={{ marginTop: 4 }}>{fa(answered)} پاسخ‌داده · {fa(ss.exam.n - answered)} نزده</T>
+        <T s={12.5} c={C.text2} style={{ marginTop: 4 }}>{fa(answered)} {tr(' پاسخ‌داده · ')}{fa(ss.exam.n - answered)} {tr(' نزده')}</T>
       </View>
       <View style={{ flexDirection: 'row', gap: 10, marginTop: 20 }}>
         <GhostBtn flat label={tx('finish.back')} onPress={() => set({ sheet: null })} style={{ flex: 1 }} />
@@ -214,24 +215,24 @@ export function ExLessonsSheet() {
   return (
     <Sheet maxH="80%" scroll>
       <T s={18} w={800}>{X.name}</T>
-      <T s={12.5} c={C.text2} style={{ marginTop: 2 }}>{X.gradeLabel} · {fa(X.n)} سؤال · {fmtDT(X.finishedAt)}</T>
+      <T s={12.5} c={C.text2} style={{ marginTop: 2 }}>{X.gradeLabel} · {fa(X.n)} {tr(' سؤال · ')}{fmtDT(X.finishedAt)}</T>
       <View style={{ gap: 8, marginTop: 14 }}>
         {X.perLesson.map((l) => (
           <View key={l.lesson} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 18, backgroundColor: '#fff', ...shadow(4, 14, 'rgb(110,60,100)', 0.05) }}>
             <View style={{ width: 10, height: 36, borderRadius: 5, backgroundColor: lessonColor(l.lesson).bg }} />
             <View style={{ flex: 1, minWidth: 0 }}>
               <T s={14.5} w={700}>{l.lesson}</T>
-              <T s={12} c={C.text2}>{fa(l.n)} سؤال</T>
+              <T s={12} c={C.text2}>{fa(l.n)} {tr(' سؤال')}</T>
             </View>
             <View style={{ flexDirection: 'row', gap: 10 }}>
-              <T s={12} c={C.mintInk}>درست {fa(l.c)}</T>
-              <T s={12} c="#9A2E48">غلط {fa(l.w)}</T>
-              <T s={12} c={C.blankInk}>نزده {fa(l.b)}</T>
+              <T s={12} c={C.mintInk}>{tr('درست ')}{fa(l.c)}</T>
+              <T s={12} c="#9A2E48">{tr('غلط ')}{fa(l.w)}</T>
+              <T s={12} c={C.blankInk}>{tr('نزده ')}{fa(l.b)}</T>
             </View>
           </View>
         ))}
       </View>
-      <PrimaryBtn label="مشاهده آزمون" h={52} size={15} onPress={() => openReview(X.id)} style={{ marginTop: 16 }} />
+      <PrimaryBtn label={tr('مشاهده آزمون')} h={52} size={15} onPress={() => openReview(X.id)} style={{ marginTop: 16 }} />
     </Sheet>
   );
 }
@@ -241,25 +242,25 @@ export function ExMoreSheet() {
   const X = s.history?.find((x) => x.id === s.exSel);
   if (!X) return null;
   const acts = [
-    { icon: 'visibility', label: 'مشاهده آزمون', fg: C.ink, onPress: () => openReview(X.id) },
+    { icon: 'visibility', label: tr('مشاهده آزمون'), fg: C.ink, onPress: () => openReview(X.id) },
     {
       icon: 'replay',
-      label: 'آزمون دوباره با همین تنظیمات',
+      label: tr('آزمون دوباره با همین تنظیمات'),
       fg: C.ink,
       onPress: async () => {
-        const ex = await withBusy('داریم آزمونت رو آماده می‌کنیم…', () => api.retake(X.id));
+        const ex = await withBusy(tr('داریم آزمونت رو آماده می‌کنیم…'), () => api.retake(X.id));
         if (ex) startLoading(ex);
       },
     },
     {
       icon: 'delete',
-      label: 'حذف از تاریخچه',
+      label: tr('حذف از تاریخچه'),
       fg: C.errorText,
       onPress: async () => {
         try {
           await api.deleteExam(X.id);
           set({ sheet: null, history: (s.history ?? []).filter((x) => x.id !== X.id) });
-          toast('آزمون حذف شد');
+          toast(tr('آزمون حذف شد'));
           void refreshHistory();
           void refreshMe();
         } catch (e) {
@@ -304,7 +305,7 @@ export function PtsInfoSheet() {
         <View style={{ borderRadius: 20, backgroundColor: 'rgba(218,191,234,.32)', paddingVertical: 14, paddingHorizontal: 16 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Icon name="target" size={20} color={C.lilacDeep} />
-            <T s={14.5} w={800} c={C.lilacNight} style={{ flex: 1 }}>امتیاز دقت</T>
+            <T s={14.5} w={800} c={C.lilacNight} style={{ flex: 1 }}>{tr('امتیاز دقت')}</T>
             <T s={14.5} w={800} c={C.lilacNight}>{nf(e.points.acc)}+</T>
           </View>
           <T s={13} lh={1.9} c={C.body2} style={{ marginTop: 6 }}>{tx('pts.acc')}</T>
@@ -313,13 +314,13 @@ export function PtsInfoSheet() {
         <View style={{ borderRadius: 20, backgroundColor: 'rgba(187,231,225,.4)', paddingVertical: 14, paddingHorizontal: 16 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <Icon name="speed" size={20} color={C.mintDeep} />
-            <T s={14.5} w={800} c={C.mintInk} style={{ flex: 1 }}>امتیاز سرعت</T>
+            <T s={14.5} w={800} c={C.mintInk} style={{ flex: 1 }}>{tr('امتیاز سرعت')}</T>
             <T s={14.5} w={800} c={C.mintInk}>{nf(e.points.spd)}+</T>
           </View>
           <T s={13} lh={1.9} c={C.body2} style={{ marginTop: 6 }}>{tx('pts.spd')}</T>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 8 }}>
-            <T s={12} c="#226A60">زمان تو {dur(e.time)}</T>
-            <T s={12} c="#226A60">استاندارد {dur(e.std)}</T>
+            <T s={12} c="#226A60">{tr('زمان تو ')}{dur(e.time)}</T>
+            <T s={12} c="#226A60">{tr('استاندارد ')}{dur(e.std)}</T>
           </View>
           <View style={{ height: 6, borderRadius: 3, backgroundColor: 'rgba(42,31,45,.07)', marginTop: 5, overflow: 'hidden' }}>
             <View style={{ height: '100%', width: `${Math.min(100, (e.time / e.std) * 100)}%`, backgroundColor: C.mintBar, borderRadius: 3 }} />
@@ -327,11 +328,11 @@ export function PtsInfoSheet() {
           <T s={13} w={700} c={C.mintInk} style={{ marginTop: 8 }}>{spdF}</T>
         </View>
         <View style={{ borderRadius: 20, backgroundColor: C.ink, paddingVertical: 14, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <T s={14.5} w={800} c="#fff" style={{ flex: 1 }}>امتیاز این آزمون</T>
-          <T s={13} c="rgba(255,255,255,.75)">دقت + سرعت =</T>
+          <T s={14.5} w={800} c="#fff" style={{ flex: 1 }}>{tr('امتیاز این آزمون')}</T>
+          <T s={13} c="rgba(255,255,255,.75)">{tr('دقت + سرعت =')}</T>
           <T s={20} w={800} c="#fff">{nf(e.points.total)}</T>
         </View>
-        <T s={12} c={C.muted} center lh={1.8}>امتیاز کل تو جمع امتیاز همه‌ی آزمون‌هاته.</T>
+        <T s={12} c={C.muted} center lh={1.8}>{tr('امتیاز کل تو جمع امتیاز همه‌ی آزمون‌هاته.')}</T>
       </View>
     </Sheet>
   );
@@ -340,10 +341,10 @@ export function PtsInfoSheet() {
 export function CompInfoSheet() {
   const { set, tx } = useApp();
   const rules = [
-    { t: 'چه کسانی توی گروهن؟', b: 'دانش‌آموزای هم‌مقطع و هم‌رشته که مشاور به این گروه اضافه کرده.', icon: 'group', bg: 'rgba(218,191,234,.5)', fg: C.lilacDeep },
-    { t: 'دوره‌ی رقابت', b: 'هر دوره یک هفته‌ست (شنبه تا جمعه). رتبه‌ها هر شب به‌روز می‌شن و آخر هفته صفر می‌شن.', icon: 'event_repeat', bg: 'rgba(187,231,225,.55)', fg: C.mintDeep },
-    { t: 'سه معیار رتبه‌بندی', b: 'امتیاز کل، دقت و سرعت. بالای جدول می‌تونی بین این سه جابه‌جا شی.', icon: 'leaderboard', bg: 'rgba(254,236,200,.85)', fg: C.vanillaInk },
-    { t: 'چطور بالا برم؟', b: 'آزمون منظم بده، با دقت جواب بده و سؤال مطمئن‌نبودی رو نزن؛ هر ۳ غلط یه درست رو حذف می‌کنه.', icon: 'rocket_launch', bg: 'rgba(254,196,224,.5)', fg: C.pink },
+    { t: tr('چه کسانی توی گروهن؟'), b: tr('دانش‌آموزای هم‌مقطع و هم‌رشته که مشاور به این گروه اضافه کرده.'), icon: 'group', bg: 'rgba(218,191,234,.5)', fg: C.lilacDeep },
+    { t: tr('دوره‌ی رقابت'), b: tr('هر دوره یک هفته‌ست (شنبه تا جمعه). رتبه‌ها هر شب به‌روز می‌شن و آخر هفته صفر می‌شن.'), icon: 'event_repeat', bg: 'rgba(187,231,225,.55)', fg: C.mintDeep },
+    { t: tr('سه معیار رتبه‌بندی'), b: tr('امتیاز کل، دقت و سرعت. بالای جدول می‌تونی بین این سه جابه‌جا شی.'), icon: 'leaderboard', bg: 'rgba(254,236,200,.85)', fg: C.vanillaInk },
+    { t: tr('چطور بالا برم؟'), b: tr('آزمون منظم بده، با دقت جواب بده و سؤال مطمئن‌نبودی رو نزن؛ هر ۳ غلط یه درست رو حذف می‌کنه.'), icon: 'rocket_launch', bg: 'rgba(254,196,224,.5)', fg: C.pink },
   ];
   return (
     <Sheet maxH="84%" scroll pad={[8, 22, 36]} bg="rgba(255,251,253,.95)">
@@ -361,7 +362,7 @@ export function CompInfoSheet() {
         ))}
         <View style={{ flexDirection: 'row', gap: 6 }}>
           <Icon name="info" size={15} color={C.muted} />
-          <T s={11.5} c={C.muted} lh={1.8} style={{ flex: 1 }}>فرمول دقیق «امتیاز کل» توسط تیم آموزشی تعیین می‌شه و ممکنه در طول ترم تغییر کنه.</T>
+          <T s={11.5} c={C.muted} lh={1.8} style={{ flex: 1 }}>{tr('فرمول دقیق «امتیاز کل» توسط تیم آموزشی تعیین می‌شه و ممکنه در طول ترم تغییر کنه.')}</T>
         </View>
       </View>
     </Sheet>
@@ -378,16 +379,16 @@ export function CompHistorySheet() {
   }, [fail]);
   return (
     <Sheet maxH="88%" scroll pad={[8, 20, 36]}>
-      <SheetTitle title="تاریخچه‌ی هفته‌ها" sub={data ? data.group.name + ' · رتبه‌های هفته‌های قبل' : undefined} onClose={() => set({ sheet: null })} />
+      <SheetTitle title={tr('تاریخچه‌ی هفته‌ها')} sub={data ? data.group.name + tr(' · رتبه‌های هفته‌های قبل') : undefined} onClose={() => set({ sheet: null })} />
       {!data ? (
         <View style={{ paddingVertical: 40, alignItems: 'center' }}>
-          <T s={13} c={C.text2}>داریم تاریخچه رو میاریم…</T>
+          <T s={13} c={C.text2}>{tr('داریم تاریخچه رو میاریم…')}</T>
         </View>
       ) : !data.weeks.length ? (
         <View style={{ paddingVertical: 30, alignItems: 'center', gap: 6 }}>
           <Icon name="event_repeat" size={34} color={C.lilacDeep} />
-          <T s={14.5} w={700}>هنوز هفته‌ی تموم‌شده‌ای نداریم</T>
-          <T s={12.5} c={C.text2} center lh={1.8}>آخر هر هفته (جمعه) رتبه‌های گروه اینجا ثبت می‌شه.</T>
+          <T s={14.5} w={700}>{tr('هنوز هفته‌ی تموم‌شده‌ای نداریم')}</T>
+          <T s={12.5} c={C.text2} center lh={1.8}>{tr('آخر هر هفته (جمعه) رتبه‌های گروه اینجا ثبت می‌شه.')}</T>
         </View>
       ) : (
         <View style={{ gap: 10 }}>
@@ -400,10 +401,10 @@ export function CompHistorySheet() {
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                     <View style={{ flex: 1 }}>
                       <T s={14.5} w={800}>{w.label}</T>
-                      <T s={11.5} c={C.text2}>{w.weeksAgo === 1 ? 'هفته‌ی پیش' : fa(w.weeksAgo) + ' هفته پیش'} · {fa(w.rows.length)} نفر شرکت کردن</T>
+                      <T s={11.5} c={C.text2}>{w.weeksAgo === 1 ? tr('هفته‌ی پیش') : fa(w.weeksAgo) + tr(' هفته پیش')} · {fa(w.rows.length)} {tr(' نفر شرکت کردن')}</T>
                     </View>
                     <View style={{ paddingVertical: 4, paddingHorizontal: 10, borderRadius: 10, backgroundColor: w.myRank ? 'rgba(194,49,116,.1)' : 'rgba(42,31,45,.05)' }}>
-                      <T s={12} w={800} c={w.myRank ? C.pinkDark : C.muted}>{w.myRank ? 'رتبه‌ی تو ' + fa(w.myRank) : 'شرکت نکردی'}</T>
+                      <T s={12} w={800} c={w.myRank ? C.pinkDark : C.muted}>{w.myRank ? tr('رتبه‌ی تو ') + fa(w.myRank) : tr('شرکت نکردی')}</T>
                     </View>
                     <Icon name={isOpen ? 'expand_less' : 'expand_more'} size={22} color={C.text2} />
                   </View>
@@ -428,8 +429,8 @@ export function CompHistorySheet() {
                           <T s={11.5} w={800} c={i < 3 ? '#fff' : C.text2}>{fa(i + 1)}</T>
                         </View>
                         <View style={{ flex: 1, minWidth: 0 }}>
-                          <T s={13.5} w={u.me ? 800 : 600} numberOfLines={1}>{u.name}{u.me ? ' (تو)' : ''}</T>
-                          <T s={11} c={C.text2}>{fa(u.exams)} آزمون · دقت {pct(u.acc)}</T>
+                          <T s={13.5} w={u.me ? 800 : 600} numberOfLines={1}>{u.name}{u.me ? tr(' (تو)') : ''}</T>
+                          <T s={11} c={C.text2}>{fa(u.exams)} {tr(' آزمون · دقت ')}{pct(u.acc)}</T>
                         </View>
                         <T s={14} w={800}>{nf(u.points.total)}</T>
                       </View>
@@ -473,7 +474,7 @@ export function ForgotSheet() {
         {row([201, 92], '#1E88C7', 'send', 'پیام در تلگرام', sup.tg, 'https://t.me/' + sup.tg)}
         {row([172, 47], C.mintDeep, 'chat', 'پیام در بله', sup.bale, 'https://ble.ir/' + sup.bale)}
       </View>
-      <GhostBtn flat label="بازگشت به ورود" h={50} onPress={() => set({ sheet: null })} style={{ marginTop: 16 }} />
+      <GhostBtn flat label={tr('بازگشت به ورود')} h={50} onPress={() => set({ sheet: null })} style={{ marginTop: 16 }} />
     </Sheet>
   );
 }
@@ -496,7 +497,7 @@ export function BirthSheet({ value, onConfirm }: { value: JDate | null; onConfir
   );
   return (
     <Sheet pad={[8, 20, 38]}>
-      <SheetTitle title="تاریخ تولد" onClose={() => set({ sheet: null })} />
+      <SheetTitle title={tr('تاریخ تولد')} onClose={() => set({ sheet: null })} />
       <View style={{ flexDirection: 'row', gap: 8 }}>
         {[['روز', 1], ['ماه', 1.5], ['سال', 1.2]].map(([l, f]) => (
           <T key={l as string} s={12} c={C.text2} center style={{ flex: f as number }}>{l}</T>
@@ -508,7 +509,7 @@ export function BirthSheet({ value, onConfirm }: { value: JDate | null; onConfir
         <View style={{ flex: 1.2 }}>{col(years.map((y) => ({ label: fa(y), on: p.y === y, onPress: () => pick({ y }) })), years.indexOf(p.y))}</View>
       </View>
       <T s={15} w={700} center style={{ marginTop: 14 }}>{jText(p)}</T>
-      <PrimaryBtn label="تأیید" size={15.5} onPress={() => onConfirm(p)} style={{ marginTop: 14 }} />
+      <PrimaryBtn label={tr('تأیید')} size={15.5} onPress={() => onConfirm(p)} style={{ marginTop: 14 }} />
     </Sheet>
   );
 }
@@ -560,10 +561,10 @@ export function FilterSheet({ value, onApply }: { value: DateFilter; onApply: (f
   };
   return (
     <Sheet maxH="88%" scroll>
-      <SheetTitle title="فیلتر آزمون‌ها" onClose={() => set({ sheet: null })} />
+      <SheetTitle title={tr('فیلتر آزمون‌ها')} onClose={() => set({ sheet: null })} />
       <View style={{ gap: 18 }}>
         <View>
-          <T s={13} w={700} c={C.body2} style={{ marginBottom: 8 }}>تاریخ</T>
+          <T s={13} w={700} c={C.body2} style={{ marginBottom: 8 }}>{tr('تاریخ')}</T>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
             {DATE_RANGES.map(([k, l]) => <Chip key={k} dark label={l} on={D.date === k} onPress={() => setD({ ...D, date: k })} />)}
           </View>
@@ -576,22 +577,22 @@ export function FilterSheet({ value, onApply }: { value: DateFilter; onApply: (f
           ) : null}
         </View>
         <View>
-          <T s={13} w={700} c={C.body2} style={{ marginBottom: 8 }}>مقطع <T s={13} c={C.muted}>· چندتایی</T></T>
+          <T s={13} w={700} c={C.body2} style={{ marginBottom: 8 }}>{tr('مقطع ')}<T s={13} c={C.muted}>{tr('· چندتایی')}</T></T>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
             {['دهم', 'یازدهم', 'دوازدهم', COMBO_GRADE].map((g) => <Chip key={g} dark label={g} on={D.grades.includes(g)} onPress={() => tog('grades', g)} />)}
           </View>
         </View>
         <View>
-          <T s={13} w={700} c={C.body2} style={{ marginBottom: 8 }}>درس <T s={13} c={C.muted}>· چندتایی</T></T>
+          <T s={13} w={700} c={C.body2} style={{ marginBottom: 8 }}>{tr('درس ')}<T s={13} c={C.muted}>{tr('· چندتایی')}</T></T>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
             {lessons.map((l) => <Chip key={l} dark label={l} on={D.lessons.includes(l)} onPress={() => tog('lessons', l)} />)}
           </View>
         </View>
       </View>
       <View style={{ flexDirection: 'row', gap: 8, marginTop: 22 }}>
-        <GhostBtn flat label="پاک کردن" h={54} onPress={() => (setD(emptyFilter()), setErr(null))} />
+        <GhostBtn flat label={tr('پاک کردن')} h={54} onPress={() => (setD(emptyFilter()), setErr(null))} />
         <PrimaryBtn
-          label={n ? 'نمایش ' + fa(n) + ' آزمون' : 'آزمونی پیدا نشد'}
+          label={n ? tr('نمایش ') + fa(n) + tr(' آزمون') : tr('آزمونی پیدا نشد')}
           dim={!n}
           size={15}
           onPress={() => {
@@ -655,15 +656,15 @@ export function Celebration() {
         <Animated.View style={{ transform: [{ scale: pop.interpolate({ inputRange: [0, 1], outputRange: [0.7, 1] }) }], opacity: pop, ...shadow(24, 50, C.pink, 0.22) }}>
           <CelebrationArt />
         </Animated.View>
-        <T s={14} w={700} c={C.lilacDeep} style={{ marginTop: 22 }}>{R.tier >= 70 ? 'بالای ۷۰ درصد' : 'بالای ۶۰ درصد'}</T>
+        <T s={14} w={700} c={C.lilacDeep} style={{ marginTop: 22 }}>{R.tier >= 70 ? tr('بالای ۷۰ درصد') : tr('بالای ۶۰ درصد')}</T>
         <T s={32} w={800} center style={{ marginTop: 2, letterSpacing: -0.4 }}>{R.message.t}</T>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12, height: 38, paddingHorizontal: 16, borderRadius: 19, backgroundColor: C.ink }}>
           <Icon name="stars" size={20} color="#FEC4E0" />
-          <T s={15} w={800} c="#fff">{nf(R.exam.points.total)}+ امتیاز</T>
+          <T s={15} w={800} c="#fff">{nf(R.exam.points.total)}{tr('+ امتیاز')}</T>
         </View>
         <View style={{ marginTop: 16, flexDirection: 'row', alignItems: 'baseline', gap: 8, backgroundColor: 'rgba(255,255,255,.7)', borderWidth: 1, borderColor: 'rgba(255,255,255,.95)', borderRadius: 20, paddingVertical: 10, paddingHorizontal: 20 }}>
           <T s={30} w={800}>{pct(R.exam.neg)}</T>
-          <T s={12.5} c={C.text2}>{R.exam.kind === 'desc' ? 'درصد' : 'با نمره منفی'}</T>
+          <T s={12.5} c={C.text2}>{R.exam.kind === 'desc' ? tr('درصد') : tr('با نمره منفی')}</T>
         </View>
         <T s={14} c="#6E5E70" lh={1.9} center style={{ marginTop: 16, maxWidth: 290 }}>{R.message.b}</T>
       </View>
@@ -727,10 +728,10 @@ export function Toast({ msg }: { msg: string }) {
 export function TabBar() {
   const { s, go } = useApp();
   const tabs: [keyof typeof TAB_HUES, string, string][] = [
-    ['home', 'خانه', 'cottage'],
-    ['exams', 'آزمون', 'assignment'],
-    ['perf', 'عملکرد', 'monitoring'],
-    ['comp', 'رقابت', 'trophy'],
+    ['home', tr('خانه'), 'cottage'],
+    ['exams', tr('آزمون'), 'assignment'],
+    ['perf', tr('عملکرد'), 'monitoring'],
+    ['comp', tr('رقابت'), 'trophy'],
   ];
   return (
     <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 88, zIndex: 20, borderTopWidth: 1, borderTopColor: 'rgba(42,31,45,.05)', overflow: 'hidden' }}>

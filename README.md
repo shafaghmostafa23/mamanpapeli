@@ -92,7 +92,7 @@ Per-lesson seconds and points, difficulty weights and mixed-exam grade weights a
 ### Admin-managed content
 
 - **Fields and grades** (Bank → Structure): the fields (رشته) and active grades offered at sign-up; each lesson can be limited to fields (none ticked = every field). Students only see their field's lessons.
-- **Texts** (App Experience → Texts, and next to each screen's images): titles and bodies of the popups, bottom sheets, onboarding, loading and empty states. Empty = default (`packages/shared/src/texts.ts`). Placeholders like `{n}` are required where marked.
+- **Texts** (App Experience → متن‌ها): every text of the student app, page by page, with a live phone preview (the real app in an iframe, `/?preview=1`, receiving edits via `postMessage`). Empty = the original text. In code, visible texts are written as `tr('…')` (`apps/student/src/i18n.ts`, the text is its own key) or `tx('key')` for the few with placeholders (`packages/shared/src/texts.ts`). After adding or changing app texts run `pnpm texts` to regenerate `packages/shared/src/appTexts.ts` (`pnpm typecheck` fails while it's stale); `scripts/extract-app-texts.mjs` wraps new literal texts automatically.
 - **Difficulty** has three levels: ساده، متوسط، سخت (older five-level labels are migrated).
 
 ### Exam builder
