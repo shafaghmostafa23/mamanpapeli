@@ -175,7 +175,8 @@ export function Builder() {
           <View key={i} style={{ flex: 1, height: 4, borderRadius: 4, backgroundColor: i <= b.step ? C.pink : 'rgba(194,49,116,.12)' }} />
         ))}
       </View>
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingTop: 16, gap: 18 }} keyboardShouldPersistTaps="handled">
+      {/* keyed by step: every step starts scrolled to the top */}
+      <ScrollView key={b.step} style={{ flex: 1 }} contentContainerStyle={{ padding: 20, paddingTop: 16, gap: 18 }} keyboardShouldPersistTaps="handled">
         {b.step === 1 ? (
           <>
             <T s={17} w={800}>{tx('builder.kindTitle')}</T>

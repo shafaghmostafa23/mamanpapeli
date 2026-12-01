@@ -244,11 +244,11 @@ export function Results() {
   const R = s.result!;
   const e = R.exam;
   const desc = e.kind === 'desc';
-  const stat = (l: string, v: string, dot: string) => (
-    <View style={{ flex: 1, borderRadius: 18, borderWidth: 1, borderColor: C.glassBorder, backgroundColor: 'rgba(255,255,255,.8)', padding: 12, alignItems: 'center' }}>
-      <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot, marginBottom: 6 }} />
-      <T s={20} w={800}>{v}</T>
-      <T s={12} c={C.text2}>{l}</T>
+  const stat = (l: string, v: string, dot: string, last?: boolean) => (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 16, borderBottomWidth: last ? 0 : 1, borderBottomColor: 'rgba(42,31,45,.05)' }}>
+      <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: dot }} />
+      <T s={14} w={600} style={{ flex: 1 }}>{l}</T>
+      <T s={18} w={800}>{v}</T>
     </View>
   );
   return (
@@ -277,25 +277,25 @@ export function Results() {
             <T s={30} w={800} lh={1.15}>{pct(e.neg)}</T>
             <T s={11.5} c={C.text2}>{desc ? 'درصد' : 'با نمره منفی'}</T>
           </ScoreRing>
-          <View style={{ flexDirection: 'row', gap: 10, marginTop: 16, alignSelf: 'stretch' }}>
+          <View style={{ gap: 8, marginTop: 16, alignSelf: 'stretch' }}>
             {desc ? null : (
-              <View style={{ flex: 1, borderRadius: 16, backgroundColor: 'rgba(218,191,234,.32)', padding: 10, alignItems: 'center' }}>
-                <T s={11.5} c={C.lilacInk}>بدون نمره منفی</T>
-                <T s={18} w={800}>{pct(e.raw)}</T>
+              <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: 14, backgroundColor: 'rgba(218,191,234,.32)', paddingVertical: 10, paddingHorizontal: 14 }}>
+                <T s={13} c={C.lilacInk} style={{ flex: 1 }}>بدون نمره منفی</T>
+                <T s={17} w={800}>{pct(e.raw)}</T>
               </View>
             )}
-            <View style={{ flex: 1, borderRadius: 16, backgroundColor: 'rgba(187,231,225,.4)', padding: 10, alignItems: 'center' }}>
-              <T s={11.5} c="#226A60">زمان صرف‌شده</T>
-              <T s={15} w={800} style={{ marginTop: 2 }}>{dur(e.time)}</T>
+            <View style={{ flexDirection: 'row', alignItems: 'center', borderRadius: 14, backgroundColor: 'rgba(187,231,225,.4)', paddingVertical: 10, paddingHorizontal: 14 }}>
+              <T s={13} c="#226A60" style={{ flex: 1 }}>زمان صرف‌شده</T>
+              <T s={15} w={800}>{dur(e.time)}</T>
             </View>
           </View>
           <T s={11.5} c={C.text2} style={{ marginTop: 10 }}>{desc ? 'آزمون تشریحی نمره‌ی منفی نداره؛ درصد = سؤال‌های درست حل‌شده.' : 'هر ۳ پاسخ غلط، ۱ پاسخ صحیح رو حذف می‌کنه.'}</T>
         </Glass>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
+        <Glass style={{ overflow: 'hidden' }}>
           {stat(desc ? 'درست حل‌شده' : 'صحیح', fa(e.c), C.mintBar)}
-          {stat(desc ? 'غلط' : 'غلط', fa(e.w), C.wrongBar)}
-          {stat(desc ? 'بی‌جواب' : 'نزده', fa(e.b), C.blankBar)}
-        </View>
+          {stat('غلط', fa(e.w), C.wrongBar)}
+          {stat(desc ? 'بی‌جواب' : 'نزده', fa(e.b), C.blankBar, true)}
+        </Glass>
         <View style={{ borderRadius: 22, padding: 16, flexDirection: 'row', gap: 12, alignItems: 'center', backgroundColor: 'rgba(200,225,254,.6)' }}>
           <View style={{ width: 56, height: 56, borderRadius: 16, backgroundColor: 'rgba(255,255,255,.7)', alignItems: 'center', justifyContent: 'center' }}>
             <Icon name={R.message.i} size={28} color={C.vanillaInk} />

@@ -129,16 +129,16 @@ export function Profile({ openHelp }: { openHelp: () => void }) {
           <T s={15} w={800}>امتیازهای من</T>
           <T s={11.5} c={C.muted}>کل = دقت + سرعت</T>
         </View>
-        <View style={{ flexDirection: 'row', gap: 8 }}>
+        <View style={{ gap: 6 }}>
           {[
-            ['target', 'rgba(218,191,234,.38)', C.lilacDeep, C.lilacNight, C.lilacInk, me.points.acc, 'امتیاز دقت'],
-            ['speed', 'rgba(187,231,225,.45)', C.mintDeep, C.mintInk, '#226A60', me.points.spd, 'امتیاز سرعت'],
-            ['stars', 'rgba(254,196,224,.45)', C.pink, '#8E1F52', C.pinkDark, me.points.total, 'امتیاز کل'],
-          ].map(([icon, bg, ic, vc, lc, v, l]) => (
-            <View key={icon as string} style={{ flex: 1, borderRadius: 16, backgroundColor: bg as string, padding: 10, alignItems: 'center' }}>
-              <Icon name={icon as string} size={22} color={ic as string} />
+            ['target', 'rgba(218,191,234,.38)', C.lilacDeep, C.lilacNight, me.points.acc, 'امتیاز دقت'],
+            ['speed', 'rgba(187,231,225,.45)', C.mintDeep, C.mintInk, me.points.spd, 'امتیاز سرعت'],
+            ['stars', 'rgba(254,196,224,.45)', C.pink, '#8E1F52', me.points.total, 'امتیاز کل'],
+          ].map(([icon, bg, ic, vc, v, l]) => (
+            <View key={icon as string} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 14, backgroundColor: bg as string, paddingVertical: 10, paddingHorizontal: 12 }}>
+              <Icon name={icon as string} size={21} color={ic as string} />
+              <T s={13.5} w={600} c={vc as string} style={{ flex: 1 }}>{l}</T>
               <T s={17} w={800} c={vc as string}>{nf(v as number)}</T>
-              <T s={11} c={lc as string}>{l}</T>
             </View>
           ))}
         </View>

@@ -59,7 +59,9 @@ Files in `deploy/`: `mamanpapeli-api.service` (systemd), `nginx-mamanpapeli.conf
 
 Layout: student web app at `/`, admin at `/admin/`, API at `/api/v1`, files at `/uploads/`. Static files are copied to `/var/www/mamanpapeli`.
 
-Account maintenance (never prints passwords): `pnpm --filter @mp/api cli status | set-password <phone> | lock-defaults | backup <file>` (load the env file first: `set -a; . /etc/mamanpapeli.env; set +a`).
+Account maintenance (never prints passwords): `pnpm --filter @mp/api cli status | set-password <phone> | lock-defaults | reset-accounts | backup <file>` (load the env file first: `set -a; . /etc/mamanpapeli.env; set +a`). `reset-accounts` backs up the DB, deletes all staff and the demo/test students, and creates Owner `09100000002` and student `09100000001` with the password read from stdin.
+
+Schema upgrades run automatically when the API starts (idempotent `migrate()` in `apps/api/src/db.ts`), so a deploy only needs `deploy/deploy.sh`.
 
 ## How the design rules are implemented
 
@@ -82,9 +84,20 @@ Account maintenance (never prints passwords): `pnpm --filter @mp/api cli status 
 
 Per-lesson seconds and points, difficulty weights and mixed-exam grade weights are edited in the admin under «بانک سؤال → زمان، امتیاز و وزن». Both apps read them from the API, so admin edits reach the student app. Grade weights always sum to 100: changing one rebalances the others proportionally.
 
+### Exam kinds
+
+- **تستی (mcq)**: four options, negative marking (3 wrong cancel 1 right).
+- **تشریحی (desc)**: the admin writes a model answer and a solve time. In the app the student solves on paper, taps «نمایش پاسخ», then grades themself (درست/غلط). No negative marking; the exam's standard time is the sum of the questions' solve times.
+
+### Admin-managed content
+
+- **Fields and grades** (Bank → Structure): the fields (رشته) and active grades offered at sign-up; each lesson can be limited to fields (none ticked = every field). Students only see their field's lessons.
+- **Texts** (App Experience → Texts, and next to each screen's images): titles and bodies of the popups, bottom sheets, onboarding, loading and empty states. Empty = default (`packages/shared/src/texts.ts`). Placeholders like `{n}` are required where marked.
+- **Difficulty** has three levels: ساده، متوسط، سخت (older five-level labels are migrated).
+
 ### Exam builder
 
-The student picks one or more grades, one or more lessons, and for a single lesson an optional chapter and topic. Optional filters are source, design year and difficulty. Questions are drawn randomly, split by the grade weights; lessons share each grade's quota equally, and questions the student hasn't seen are preferred. The builder shows live counts per grade and per filter value from `/builder/availability`, and blocks with «سؤال کافی … نیست» when the bank is short.
+The student first picks تستی or تشریحی, then name and goal, then one or more grades and lessons (in order), then for **each lesson** its own chapter, topic and levels. Optional filters are source, design year and difficulty. Questions are drawn randomly, split by the grade weights; lessons share each grade's quota equally, and questions the student hasn't seen are preferred. The builder shows live counts per grade and per filter value from `/builder/availability`, and blocks with «سؤال کافی … نیست» when the bank is short.
 
 ## API overview
 

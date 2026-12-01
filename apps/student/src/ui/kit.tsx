@@ -339,7 +339,7 @@ export function SheetTitle({ title, onClose, sub }: { title: string; onClose?: (
 
 export function CloseBtn({ onPress }: { onPress: () => void }) {
   return (
-    <Press onPress={onPress} scale={0.94} style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(42,31,45,.06)', alignItems: 'center', justifyContent: 'center' }}>
+    <Press onPress={onPress} accessibilityLabel="بستن" scale={0.94} style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(42,31,45,.06)', alignItems: 'center', justifyContent: 'center' }}>
       <Icon name="close" size={19} color={C.text2} w={400} />
     </Press>
   );

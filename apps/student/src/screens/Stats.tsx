@@ -229,7 +229,7 @@ function AccuracyCard({ c, w, b }: { c: number; w: number; b: number }) {
   const msg = !(c + w) ? 'هنوز به سؤالی جواب ندادی.' : acc >= 80 ? 'دقتت عالیه؛ جواب‌هات بیشتر وقت‌ها درسته.' : acc >= 60 ? 'دقتت خوبه؛ سؤال‌های مطمئن‌نبودی رو نزن تا بالاتر بره.' : 'روی دقت کار کن: سؤالی که مطمئن نیستی رو نزن.';
   return (
     <Glass style={{ padding: 16, overflow: 'hidden' }}>
-      <View style={{ position: 'absolute', left: -30, top: -30, width: 110, height: 110, borderRadius: 34, backgroundColor: 'rgba(218,191,234,.35)', transform: [{ rotate: '18deg' }] }} />
+      <View style={{ position: 'absolute', left: -46, bottom: -46, width: 96, height: 96, borderRadius: 30, backgroundColor: 'rgba(218,191,234,.28)', transform: [{ rotate: '18deg' }] }} />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Icon name="target" size={20} color={C.lilacDeep} />
         <T s={15} w={800} style={{ flex: 1 }}>دقت</T>

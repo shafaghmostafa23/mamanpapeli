@@ -86,7 +86,7 @@ export function QuestionMeta({ q, src, diff }: { q: QuestionDTO; src: string; di
           {diff ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: diff.bg, paddingVertical: 4, paddingHorizontal: 9, borderRadius: 9 }}>
               <View style={{ flexDirection: 'row', gap: 2 }}>
-                {[0, 1, 2, 3, 4].map((i) => (
+                {[0, 1, 2].map((i) => (
                   <View key={i} style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: i <= diff.level ? diff.fg : 'rgba(42,31,45,.15)' }} />
                 ))}
               </View>

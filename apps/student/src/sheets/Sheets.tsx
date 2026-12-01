@@ -56,10 +56,10 @@ export function Prep() {
   };
   const chips = [ex.chapter ?? 'همه‌ی فصل‌ها', ex.topic].filter(Boolean) as string[];
   const tile = (icon: string, bg: string, fg: string, v: string, l: string) => (
-    <View style={{ flex: 1, borderRadius: 18, backgroundColor: bg, padding: 12 }}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 14, backgroundColor: bg, paddingVertical: 10, paddingHorizontal: 14 }}>
       <Icon name={icon} size={20} color={fg} />
-      <T s={19} w={800} style={{ marginTop: 4 }}>{v}</T>
-      <T s={11.5} c={fg}>{l}</T>
+      <T s={13.5} w={600} c={fg} style={{ flex: 1 }}>{l}</T>
+      <T s={16} w={800}>{v}</T>
     </View>
   );
   return (
@@ -80,7 +80,7 @@ export function Prep() {
           </View>
         ))}
       </View>
-      <View style={{ flexDirection: 'row', gap: 8, marginTop: 16 }}>
+      <View style={{ gap: 6, marginTop: 16 }}>
         {tile('format_list_numbered', 'rgba(218,191,234,.38)', '#4A3570', fa(ex.n), 'سؤال')}
         {tile('schedule', 'rgba(187,231,225,.5)', C.mintInk, fa(Math.round(ex.std / 60)) + ' دقیقه', 'زمان استاندارد')}
         {tile('timer', 'rgba(254,236,200,.8)', '#7A520D', ex.min ? fa(Math.round(ex.min / 60)) + ' دقیقه' : 'ندارد', 'حداقل زمان')}
