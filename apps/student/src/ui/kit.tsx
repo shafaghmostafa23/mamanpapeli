@@ -15,6 +15,15 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { BlurView } from 'expo-blur';
+
+/**
+ * Blur on native. On the web `backdrop-filter` makes Safari repaint every frame while lists scroll,
+ * so there it's skipped: callers already lay a translucent colour on top.
+ */
+export function SoftBlur(props: React.ComponentProps<typeof BlurView>) {
+  if (Platform.OS === 'web') return null;
+  return <BlurView {...props} />;
+}
 import { C } from '@mp/shared';
 import { FAMILY, Icon, T, shadow, type Weight } from './base';
 
@@ -247,9 +256,10 @@ export function Marquee({ children, s = 14, w = 400, c = C.ink, style }: { child
   const [full, setFull] = useState(0);
   const x = useRef(new Animated.Value(0)).current;
   const over = full > box + 2 && box > 0;
+  const web = Platform.OS === 'web';
   useEffect(() => {
     x.setValue(0);
-    if (!over) return;
+    if (!over || web) return;
     const d = full - box;
     const a = Animated.loop(
       Animated.sequence([
@@ -264,9 +274,42 @@ export function Marquee({ children, s = 14, w = 400, c = C.ink, style }: { child
   }, [over, full, box, x]);
   const [moving, setMoving] = useState(false);
   useEffect(() => {
+    if (web) return;
     const id = x.addListener(({ value }) => setMoving(value > 0.5));
     return () => x.removeListener(id);
-  }, [x]);
+  }, [x, web]);
+  if (web && over) {
+    const d = full - box;
+    const total = 3.2 + (d * 22) / 1000 + 0.3; // pause, scroll, pause, back
+    const p = (t: number) => Math.round((t / total) * 1000) / 10 + '%';
+    return (
+      <View style={[{ overflow: 'hidden', flexShrink: 1, minWidth: 0 }, style]} onLayout={(e: LayoutChangeEvent) => setBox(e.nativeEvent.layout.width)}>
+        <View
+          style={
+            {
+              flexDirection: 'row',
+              width: full,
+              alignSelf: 'flex-end',
+              animationKeyframes: [
+                {
+                  '0%': { transform: [{ translateX: 0 }] },
+                  [p(1.6)]: { transform: [{ translateX: 0 }] },
+                  [p(1.6 + (d * 22) / 1000)]: { transform: [{ translateX: d }] },
+                  [p(3.2 + (d * 22) / 1000)]: { transform: [{ translateX: d }] },
+                  '100%': { transform: [{ translateX: 0 }] },
+                },
+              ],
+              animationDuration: total + 's',
+              animationIterationCount: 'infinite',
+              animationTimingFunction: 'linear',
+            } as object
+          }
+        >
+          <T s={s} w={w} c={c} numberOfLines={1} style={{ width: full }}>{children}</T>
+        </View>
+      </View>
+    );
+  }
   return (
     <View style={[{ overflow: 'hidden', flexShrink: 1, minWidth: 0 }, style]} onLayout={(e: LayoutChangeEvent) => setBox(e.nativeEvent.layout.width)}>
       {/* measuring copy */}
@@ -316,7 +359,9 @@ export function Sheet({ children, maxH, height, pad = [8, 20, 34], bg = C.sheetB
         style,
       ]}
     >
-      <BlurView intensity={40} tint="light" style={{ position: 'absolute', inset: 0 }} />
+      <SoftBlur intensity={40} tint="light" style={{ position: 'absolute', inset: 0 }} />
+      {/* web has no blur behind the sheet: an opaque base keeps the screen underneath from showing through */}
+      {Platform.OS === 'web' ? <View style={{ position: 'absolute', inset: 0, backgroundColor: '#FFFBFD' }} /> : null}
       <View style={{ position: 'absolute', inset: 0, backgroundColor: bg }} />
       {scroll ? (
         <ScrollView contentContainerStyle={{ paddingTop: pad[0], paddingHorizontal: pad[1], paddingBottom: pad[2] }} showsVerticalScrollIndicator={false}>{body}</ScrollView>

@@ -16,6 +16,7 @@ import {
   standardTime,
   type AvailabilityResponse,
   type ExamKind,
+  type ExamMode,
   type LessonPick,
 } from '@mp/shared';
 import { useApp } from '../store';
@@ -29,6 +30,7 @@ interface Per { chapters: string[]; topics: string[]; diff: string[] }
 interface B {
   step: Step;
   kind: ExamKind | null;
+  mode: ExamMode | null;
   name: string;
   goal: string;
   grades: string[];
@@ -41,11 +43,11 @@ interface B {
 const P0: Per = { chapters: [], topics: [], diff: [] };
 
 export function Builder() {
-  const { s, set, toast, tx, startLoading, pointsCfg } = useApp();
+  const { s, set, toast, tx, startLoading, pointsCfg, withBusy } = useApp();
   const activeGrades = (s.config?.grades?.length ? s.config.grades : [...GRADES]).filter((g) => (GRADES as readonly string[]).includes(g));
   const g0 = s.me && activeGrades.includes(s.me.grade) ? s.me.grade : activeGrades[activeGrades.length - 1]!;
   const kinds = s.config?.kinds ?? { mcq: 1, desc: 1 };
-  const [b, setB] = useState<B>({ step: 1, kind: null, name: '', goal: '', grades: [g0], lessons: [], per: {}, src: [], year: [], count: 10 });
+  const [b, setB] = useState<B>({ step: 1, kind: null, mode: null, name: '', goal: '', grades: [g0], lessons: [], per: {}, src: [], year: [], count: 10 });
   const [err, setErr] = useState<Record<string, string | undefined>>({});
   const [av, setAv] = useState<AvailabilityResponse | null>(null);
   const [open, setOpen] = useState<string | null>(null); // expanded lesson in step 4
@@ -82,6 +84,7 @@ export function Builder() {
   const next = async () => {
     const e: Record<string, string> = {};
     if (b.step === 1 && !b.kind) e.kind = 'نوع آزمون رو انتخاب کن.';
+    else if (b.step === 1 && b.kind === 'mcq' && !b.mode) e.kind = 'مدل آزمون تستی رو انتخاب کن.';
     if (b.step === 2) {
       if (!b.name.trim()) e.name = 'یه اسم برای آزمونت بنویس.';
       else if (b.name.trim().length > 40) e.name = 'نام آزمون حداکثر ۴۰ کاراکتره.';
@@ -95,23 +98,21 @@ export function Builder() {
     if (b.step < 5) return upd({ step: (b.step + 1) as Step });
     if (short || busy || !total) return;
     setBusy(true);
-    try {
-      const ex = await api.buildExam({
+    const ex = await withBusy('داریم آزمونت رو آماده می‌کنیم…', () =>
+      api.buildExam({
         name: b.name.trim(),
         goal: b.goal.trim(),
         kind: b.kind ?? 'mcq',
+        mode: b.kind === 'mcq' && b.mode === 'practice' ? 'practice' : 'timed',
         grades: b.grades,
         lessons: b.lessons,
         per: picks,
         filters: { src: b.src, year: b.year, diff: [] },
         count: b.count,
-      });
-      startLoading(ex);
-    } catch (x) {
-      toast(x instanceof ApiError ? x.message : 'یه مشکلی پیش اومد.');
-    } finally {
-      setBusy(false);
-    }
+      }),
+    );
+    setBusy(false);
+    if (ex) startLoading(ex);
   };
 
   const chk = (on: boolean, round: boolean) => (
@@ -152,7 +153,7 @@ export function Builder() {
     b.year.length && 'سال: ' + (b.year.length > 1 ? fa(b.year.length) + ' مورد' : fa(b.year[0]!)),
   ].filter(Boolean) as string[];
   const summary: [string, string][] = [
-    ['نوع', desc ? 'تشریحی' : 'تستی'],
+    ['نوع', desc ? 'تشریحی' : b.mode === 'practice' ? 'تستی · بدون زمان (آموزشی)' : 'تستی · زمان‌دار'],
     ['نام آزمون', b.name.trim() || '—'],
     ['مقطع', combo ? COMBO_GRADE : b.grades.join('، ')],
     ...b.lessons.map((l) => [l, perSummary(l)] as [string, string]),
@@ -166,7 +167,7 @@ export function Builder() {
       <View style={{ width: 36, height: 5, borderRadius: 3, backgroundColor: 'rgba(42,31,45,.14)', alignSelf: 'center', marginTop: 8 }} />
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 14, paddingHorizontal: 20 }}>
         <View style={{ flex: 1 }}>
-          <T s={19} w={800}>ساخت آزمون{b.kind ? <T s={13} w={700} c={C.pink}>{'  ' + (desc ? 'تشریحی' : 'تستی')}</T> : null}</T>
+          <T s={19} w={800}>ساخت آزمون{b.kind ? <T s={13} w={700} c={C.pink}>{'  ' + (desc ? 'تشریحی' : b.mode === 'practice' ? 'تستی · آموزشی' : 'تستی')}</T> : null}</T>
           <T s={12} c={C.text2} style={{ marginTop: 1 }}>مرحله‌ی {fa(b.step)} از ۵ · {STEPS[b.step]}</T>
         </View>
         <CloseBtn onPress={() => set({ sheet: null })} />
@@ -209,6 +210,35 @@ export function Builder() {
                 </Press>
               );
             })}
+            {b.kind === 'mcq' ? (
+              <View style={{ gap: 10, marginTop: 4 }}>
+                <T s={15} w={800}>{tx('builder.modeTitle')}</T>
+                {(
+                  [
+                    ['timed', 'زمان‌دار', tx('builder.timed'), 'timer', C.pink, 'rgba(254,196,224,.55)'],
+                    ['practice', 'بدون زمان (آموزشی)', tx('builder.practice'), 'school', C.lilacDeep, 'rgba(218,191,234,.5)'],
+                  ] as const
+                ).map(([m, t, d, icon, fg, bg]) => {
+                  const on = b.mode === m;
+                  return (
+                    <Press
+                      key={m}
+                      onPress={() => (upd({ mode: m }), setErr({}))}
+                      style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 20, backgroundColor: '#fff', borderWidth: on ? 2 : 1, borderColor: on ? C.pink : 'rgba(42,31,45,.06)', ...(on ? shadow(8, 20, C.pink, 0.12) : shadow(4, 14, 'rgb(110,60,100)', 0.05)) }}
+                    >
+                      <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: bg, alignItems: 'center', justifyContent: 'center' }}>
+                        <Icon name={icon} size={23} color={fg} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <T s={15.5} w={800}>{t}</T>
+                        <T s={12.5} c={C.text2} lh={1.8} style={{ marginTop: 2 }}>{d}</T>
+                      </View>
+                      {radio(on)}
+                    </Press>
+                  );
+                })}
+              </View>
+            ) : null}
             {err.kind ? <T s={12} c={C.errText}>{err.kind}</T> : null}
           </>
         ) : null}

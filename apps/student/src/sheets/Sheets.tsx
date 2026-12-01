@@ -1,7 +1,7 @@
 // All the smaller bottom sheets + overlays (countdown, celebration, toast) + tab bar.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Linking, Platform, Pressable, ScrollView, View } from 'react-native';
-import { BlurView } from 'expo-blur';
+import { SoftBlur as BlurView } from '../ui/kit';
 import {
   C,
   COMBO_GRADE,
@@ -67,7 +67,7 @@ export function Prep() {
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <View style={shadow(6, 16, C.pink, 0.18)}><Logo kind="prep" /></View>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <T s={13} w={700} c={C.pink}>{tx('prep.kicker')}{ex.kind === 'desc' ? ' · تشریحی' : ''}</T>
+          <T s={13} w={700} c={C.pink}>{tx('prep.kicker')}{ex.kind === 'desc' ? ' · تشریحی' : ex.mode === 'practice' ? ' · آموزشی' : ''}</T>
           <T s={21} w={800} numberOfLines={1} style={{ letterSpacing: -0.3 }}>{ex.name}</T>
         </View>
         <CloseBtn onPress={() => set({ sheet: null })} />
@@ -82,12 +82,18 @@ export function Prep() {
       </View>
       <View style={{ gap: 6, marginTop: 16 }}>
         {tile('format_list_numbered', 'rgba(218,191,234,.38)', '#4A3570', fa(ex.n), 'سؤال')}
-        {tile('schedule', 'rgba(187,231,225,.5)', C.mintInk, fa(Math.round(ex.std / 60)) + ' دقیقه', 'زمان استاندارد')}
-        {tile('timer', 'rgba(254,236,200,.8)', '#7A520D', ex.min ? fa(Math.round(ex.min / 60)) + ' دقیقه' : 'ندارد', 'حداقل زمان')}
+        {ex.mode === 'practice' ? (
+          tile('school', 'rgba(218,191,234,.38)', '#4A3570', 'بدون تایمر', 'آموزشی')
+        ) : (
+          <>
+            {tile('schedule', 'rgba(187,231,225,.5)', C.mintInk, fa(Math.round(ex.std / 60)) + ' دقیقه', 'زمان استاندارد')}
+            {tile('timer', 'rgba(254,236,200,.8)', '#7A520D', ex.min ? fa(Math.round(ex.min / 60)) + ' دقیقه' : 'ندارد', 'حداقل زمان')}
+          </>
+        )}
       </View>
       <View style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start', marginTop: 14 }}>
         <Icon name="info" size={18} color={C.text2} />
-        <T s={12.5} c={C.body2} lh={1.9} style={{ flex: 1 }}>{ex.kind === 'desc' ? tx('prep.noteDesc') : tx('prep.note', { sec: Math.round(ex.std / ex.n) })}</T>
+        <T s={12.5} c={C.body2} lh={1.9} style={{ flex: 1 }}>{ex.kind === 'desc' ? tx('prep.noteDesc') : ex.mode === 'practice' ? tx('prep.notePractice') : tx('prep.note', { sec: Math.round(ex.std / ex.n) })}</T>
       </View>
       <PrimaryBtn label={tx('prep.cta')} iconLeft="play_arrow" h={56} size={16.5} onPress={start} style={{ marginTop: 18, ...shadow(12, 28, C.pink, 0.3) }} />
     </Sheet>
@@ -104,7 +110,7 @@ export function Countdown({ n }: { n: number }) {
   return (
     <View style={{ position: 'absolute', inset: 0, zIndex: 65, alignItems: 'center', justifyContent: 'center' }}>
       <BlurView intensity={50} tint="light" style={{ position: 'absolute', inset: 0 }} />
-      <View style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(255,249,252,.82)' }} />
+      <View style={{ position: 'absolute', inset: 0, backgroundColor: Platform.OS === 'web' ? 'rgba(255,249,252,.95)' : 'rgba(255,249,252,.82)' }} />
       <View style={{ width: 180, height: 180, borderRadius: 90, backgroundColor: 'rgba(255,255,255,.9)', alignItems: 'center', justifyContent: 'center', ...shadow(20, 50, C.pink, 0.16) }}>
         <Animated.View style={{ opacity: a, transform: [{ scale: a.interpolate({ inputRange: [0, 1], outputRange: [1.6, 1] }) }] }}>
           <T s={96} w={800} c={C.pink} lh={1.1}>{fa(n)}</T>
@@ -229,7 +235,7 @@ export function ExLessonsSheet() {
 }
 
 export function ExMoreSheet() {
-  const { s, set, toast, fail, openReview, startLoading, refreshHistory, refreshMe } = useApp();
+  const { s, set, toast, fail, openReview, startLoading, refreshHistory, refreshMe, withBusy } = useApp();
   const X = s.history?.find((x) => x.id === s.exSel);
   if (!X) return null;
   const acts = [
@@ -239,11 +245,8 @@ export function ExMoreSheet() {
       label: 'آزمون دوباره با همین تنظیمات',
       fg: C.ink,
       onPress: async () => {
-        try {
-          startLoading(await api.retake(X.id));
-        } catch (e) {
-          fail(e);
-        }
+        const ex = await withBusy('داریم آزمونت رو آماده می‌کنیم…', () => api.retake(X.id));
+        if (ex) startLoading(ex);
       },
     },
     {
@@ -604,6 +607,28 @@ function CelebrationArt() {
   return <Sprite w={150} h={150} sheetW={647.2} x={-451.7} y={-53.5} radius={42} />;
 }
 
+// ---------- loading overlay ----------
+/** Full-screen «please wait» with the logo and a spinner (building an exam, opening a review, submitting). */
+export function BusyOverlay({ msg }: { msg: string }) {
+  const a = useRef(new Animated.Value(0)).current;
+  const spin = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(a, { toValue: 1, duration: 180, useNativeDriver: Platform.OS !== 'web' }).start();
+    const l = Animated.loop(Animated.timing(spin, { toValue: 1, duration: 900, easing: Easing.linear, useNativeDriver: Platform.OS !== 'web' }));
+    l.start();
+    return () => l.stop();
+  }, [a, spin]);
+  return (
+    <Animated.View accessibilityRole="progressbar" accessibilityLabel={msg} style={{ position: 'absolute', inset: 0, zIndex: 90, opacity: a, backgroundColor: 'rgba(255,249,252,.94)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 40 }}>
+      <View style={{ width: 120, height: 120, alignItems: 'center', justifyContent: 'center' }}>
+        <Animated.View style={{ position: 'absolute', inset: 0, borderRadius: 60, borderWidth: 4, borderColor: 'rgba(194,49,116,.12)', borderTopColor: C.pink, transform: [{ rotate: spin.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }] }} />
+        <Logo kind="prep" />
+      </View>
+      <T s={15.5} w={700} center style={{ marginTop: 22 }}>{msg}</T>
+    </Animated.View>
+  );
+}
+
 // ---------- toast ----------
 export function Toast({ msg }: { msg: string }) {
   const a = useRef(new Animated.Value(0)).current;
@@ -631,7 +656,7 @@ export function TabBar() {
   return (
     <View style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 88, zIndex: 20, borderTopWidth: 1, borderTopColor: 'rgba(42,31,45,.05)', overflow: 'hidden' }}>
       <BlurView intensity={60} tint="light" style={{ position: 'absolute', inset: 0 }} />
-      <View style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(255,255,255,.7)' }} />
+      <View style={{ position: 'absolute', inset: 0, backgroundColor: Platform.OS === 'web' ? 'rgba(255,255,255,.94)' : 'rgba(255,255,255,.7)' }} />
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-around', paddingTop: 8, paddingHorizontal: 10 }}>
         {tabs.map(([k, label, icon]) => {
           const a = s.screen === k;

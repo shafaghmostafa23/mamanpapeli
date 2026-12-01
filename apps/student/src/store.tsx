@@ -61,6 +61,8 @@ export interface State {
   notifReturn: Screen;
   exSel: number | null; // exam id for exLessons / exMore sheets
   toast: string | null;
+  /** full-screen loading overlay while something slow happens (building an exam, opening a review…) */
+  busy: string | null;
   onb: { i: number; mode: 'first' | 'help'; ret: Screen; tick: number };
   authMode: 'login' | 'signup';
 }
@@ -85,6 +87,7 @@ const initial: State = {
   notifReturn: 'home',
   exSel: null,
   toast: null,
+  busy: null,
   onb: { i: 0, mode: 'first', ret: 'home', tick: 0 },
   authMode: 'signup',
 };
@@ -193,7 +196,8 @@ function useAppState() {
       const st = ref.current;
       if (st.screen !== 'session' || !st.session || st.sheet === 'timeup') return;
       const el = st.session.elapsed + 1;
-      const up = !st.session.timeUpSeen && el >= st.session.exam.std;
+      // practice exams have no timer: time is still recorded, but never «time's up»
+      const up = st.session.exam.mode !== 'practice' && !st.session.timeUpSeen && el >= st.session.exam.std;
       set({ session: { ...st.session, elapsed: el, timeUpSeen: st.session.timeUpSeen || up }, ...(up ? { sheet: 'timeup' } : {}) });
       if (el % 15 === 0) void api.progress(st.session.exam.id, st.session.ans, el).catch(() => {});
     }, 1000);
@@ -256,7 +260,8 @@ function useAppState() {
   );
   const finish = useCallback(async () => {
     const ss = ref.current.session;
-    if (!ss) return;
+    if (!ss || ref.current.busy) return; // a second tap while submitting is ignored
+    set({ busy: 'داریم کارنامه‌ات رو آماده می‌کنیم…' });
     try {
       const res = await api.submit(ss.exam.id, ss.ans, Math.max(ss.elapsed, 1));
       set({ result: res, screen: 'results', sheet: null, celebrate: res.tier >= 60, session: null });
@@ -264,23 +269,39 @@ function useAppState() {
       void refreshMe();
     } catch (e) {
       fail(e);
+    } finally {
+      set({ busy: null });
     }
   }, [fail, refreshHistory, refreshMe, set]);
 
-  const openReview = useCallback(
-    async (id: number) => {
+  /** Runs `fn` behind the loading overlay; returns undefined (after a toast) when it fails. */
+  const withBusy = useCallback(
+    async <R,>(msg: string, fn: () => Promise<R>): Promise<R | undefined> => {
+      if (ref.current.busy) return undefined; // ignore double taps
+      set({ busy: msg });
       try {
-        const rv = await api.review(id);
-        const st = ref.current;
-        set({ review: rv, screen: 'review', sheet: null, reviewReturn: st.screen === 'review' ? st.reviewReturn : st.screen });
+        return await fn();
       } catch (e) {
         fail(e);
+        return undefined;
+      } finally {
+        set({ busy: null });
       }
     },
     [fail, set],
   );
 
-  return { s, set, go, tx, toast, fail, pointsCfg, loadAll, refreshMe, refreshHistory, logout, signedIn, startLoading, startSession, finish, openReview };
+  const openReview = useCallback(
+    async (id: number) => {
+      const rv = await withBusy('داریم آزمونت رو باز می‌کنیم…', () => api.review(id));
+      if (!rv) return;
+      const st = ref.current;
+      set({ review: rv, screen: 'review', sheet: null, reviewReturn: st.screen === 'review' ? st.reviewReturn : st.screen });
+    },
+    [set, withBusy],
+  );
+
+  return { s, set, go, tx, toast, fail, withBusy, pointsCfg, loadAll, refreshMe, refreshHistory, logout, signedIn, startLoading, startSession, finish, openReview };
 }
 
 export function AppProvider({ children }: { children: React.ReactNode }) {

@@ -297,6 +297,7 @@ function migrate(db: DB) {
   add('questions', 'seconds', 'INTEGER'); // descriptive solve time
   add('exams', 'kind', "TEXT NOT NULL DEFAULT 'mcq'");
   add('exams', 'per', 'TEXT'); // JSON LessonPick[]
+  add('exams', 'mode', "TEXT NOT NULL DEFAULT 'timed'"); // timed | practice (mcq)
   add('lessons', 'fields', "TEXT NOT NULL DEFAULT '[]'"); // JSON string[]; [] = every field
   add('students', 'avatar_crop', 'TEXT'); // JSON AvatarCrop
   db.exec('CREATE INDEX IF NOT EXISTS q_kind ON questions(kind)');

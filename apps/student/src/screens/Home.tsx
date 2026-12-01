@@ -317,7 +317,7 @@ function ExamCard({ x, onMore, onLessons, onOpen }: { x: ExamSummary; onMore: ()
           <T s={12.5} w={600} c={C.body2}>{fa(x.n)} سؤال</T>
         </View>
         <View style={{ height: 28, paddingHorizontal: 10, borderRadius: 14, backgroundColor: x.kind === 'desc' ? 'rgba(187,231,225,.55)' : 'rgba(218,191,234,.4)', justifyContent: 'center' }}>
-          <T s={12} w={700} c={x.kind === 'desc' ? C.mintInk : C.lilacInk}>{x.kind === 'desc' ? 'تشریحی' : 'تستی'}</T>
+          <T s={12} w={700} c={x.kind === 'desc' ? C.mintInk : C.lilacInk}>{x.kind === 'desc' ? 'تشریحی' : x.mode === 'practice' ? 'تستی · آموزشی' : 'تستی'}</T>
         </View>
         <T s={12.5} w={800}>{pct(x.neg)}</T>
         <T s={11.5} c={C.muted}>{fmtDT(x.finishedAt)}</T>

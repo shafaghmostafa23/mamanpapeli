@@ -57,6 +57,9 @@ export const normDifficulty = (d: string | null | undefined): Difficulty | null 
 export const EXAM_KINDS = ['mcq', 'desc'] as const;
 export type ExamKind = (typeof EXAM_KINDS)[number];
 export const KIND_LABEL: Record<ExamKind, string> = { mcq: 'تستی', desc: 'تشریحی' };
+/** Mcq exams are timed (with a timer and speed points) or practice / «آموزشی» (no timer, the answer is shown after each question). */
+export const EXAM_MODES = ['timed', 'practice'] as const;
+export type ExamMode = (typeof EXAM_MODES)[number];
 /** Default solve time for a descriptive question (seconds). */
 export const DESC_DEFAULT_SECONDS = 300;
 

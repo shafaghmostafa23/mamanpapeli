@@ -53,7 +53,8 @@ function Blob({ size, color, op, blur, top, left }: (typeof BLOBS)[number] & { t
   );
 }
 
-export function Background({ screen }: { screen: BgKey }) {
+// memoised: the app state changes every second during an exam (timer), the background only per screen
+export const Background = React.memo(function Background({ screen }: { screen: BgKey }) {
   const vals = useRef(BG.splash.map((v) => new Animated.Value(v))).current;
   useEffect(() => {
     const B = BG[screen] ?? BG.home;
@@ -68,4 +69,4 @@ export function Background({ screen }: { screen: BgKey }) {
       ))}
     </View>
   );
-}
+});

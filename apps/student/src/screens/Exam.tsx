@@ -91,7 +91,10 @@ export function Session() {
     if (i < 0 || i >= n || i === qi) return;
     set({ session: { ...ss, qi: i, qTick: ss.qTick + 1 }, sheet: null });
   };
+  const practice = exam.mode === 'practice';
+  const shown = practice && !!ss.revealed[qi];
   const pick = (i: number) => {
+    if (shown) return; // answer locked once the key was shown
     const ans = [...ss.ans];
     ans[qi] = i;
     set({ session: { ...ss, ans } });
@@ -125,10 +128,17 @@ export function Session() {
           <T s={15} w={700}>سؤال {fa(qi + 1)} از {fa(n)}</T>
           <T s={11.5} c={C.text2}>{fa(answered)} {desc ? 'تصحیح‌شده' : 'پاسخ‌داده'} · {fa(n - answered)} {desc ? 'مونده' : 'نزده'}</T>
         </View>
+        {practice ? (
+          <View style={{ height: 36, minWidth: 84, borderRadius: 18, backgroundColor: 'rgba(218,191,234,.45)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 12 }}>
+            <Icon name="school" size={17} color={C.lilacDeep} />
+            <T s={13} w={700} c={C.lilacInk}>آموزشی</T>
+          </View>
+        ) : (
         <Press onPress={() => set({ session: { ...ss, timerHidden: !ss.timerHidden } })} style={{ height: 36, minWidth: 84, borderWidth: 1, borderColor: C.glassBorder, borderRadius: 18, backgroundColor: timer.bg, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 12 }}>
           <Icon name={timer.icon} size={17} color={timer.fg} />
           <T s={13.5} w={600} c={timer.fg} style={{ writingDirection: 'ltr', fontVariant: ['tabular-nums'] }}>{timer.text}</T>
         </Press>
+        )}
       </View>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: 8, paddingHorizontal: 20, paddingBottom: 16 }}>
         <Animated.View style={{ opacity: a, transform: [{ translateX: a.interpolate({ inputRange: [0, 1], outputRange: [-12, 0] }) }] }}>
@@ -152,12 +162,22 @@ export function Session() {
           <OptionGrid cols={1}>
             {q.options.map((o, i) => {
               const on = sel === i;
+              const key = exam.keys[qi];
+              const isKey = shown && i === key;
+              const isWrong = shown && on && i !== key;
+              const rv = isKey
+                ? { borderColor: C.mintBar, backgroundColor: 'rgba(187,231,225,.55)' }
+                : isWrong
+                  ? { borderColor: C.wrongBar, backgroundColor: 'rgba(242,160,180,.25)' }
+                  : shown
+                    ? { opacity: 0.6 }
+                    : null;
               return (
                 <Press
                   key={i}
-                  scale={0.985}
+                  scale={shown ? 1 : 0.985}
                   onPress={() => pick(i)}
-                  style={{
+                  style={[{
                     minHeight: 58,
                     flexDirection: 'row',
                     alignItems: 'center',
@@ -169,7 +189,7 @@ export function Session() {
                     borderColor: on ? '#B892DC' : C.glassBorder,
                     backgroundColor: on ? 'rgba(236,224,248,.85)' : 'rgba(255,255,255,.66)',
                     ...(on ? shadow(8, 20, C.lilacDeep, 0.1) : shadow(4, 16, 'rgb(110,60,100)', 0.05)),
-                  }}
+                  }, rv ? { ...rv, borderWidth: 1.5 } : null]}
                 >
                   <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: on ? C.lilacDeep : 'rgba(42,31,45,.05)', alignItems: 'center', justifyContent: 'center' }}>
                     <T s={13} w={700} c={on ? '#fff' : '#6E5E70'}>{OPTION_LABELS[i]}</T>
@@ -177,13 +197,32 @@ export function Session() {
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <OptionText o={o} s={15.5} />
                   </View>
-                  {on ? <Icon name="check_circle" size={22} color={C.lilacDeep} fill w={400} /> : null}
+                  {isKey ? <Icon name="check_circle" size={22} color={C.mintDeep} fill w={400} /> : isWrong ? <Icon name="cancel" size={22} color={C.errText} fill w={400} /> : on ? <Icon name="check_circle" size={22} color={C.lilacDeep} fill w={400} /> : null}
                 </Press>
               );
             })}
           </OptionGrid>
           )}
-          {sel != null && !desc ? (
+          {shown ? (
+            <View style={{ marginTop: 14, gap: 10 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 16, backgroundColor: sel == null ? C.blankBg : sel === exam.keys[qi] ? 'rgba(187,231,225,.5)' : 'rgba(242,160,180,.22)' }}>
+                <Icon name={sel == null ? 'remove' : sel === exam.keys[qi] ? 'check_circle' : 'cancel'} size={20} color={sel == null ? C.blankInk : sel === exam.keys[qi] ? C.mintDeep : C.errText} />
+                <T s={13.5} w={700} c={sel == null ? C.blankInk : sel === exam.keys[qi] ? C.mintInk : '#9A2E48'} style={{ flex: 1 }}>
+                  {sel == null ? 'جواب ندادی · پاسخ درست گزینه‌ی ' + OPTION_LABELS[exam.keys[qi] ?? 0] : sel === exam.keys[qi] ? 'آفرین! درست جواب دادی.' : 'پاسخ درست گزینه‌ی ' + OPTION_LABELS[exam.keys[qi] ?? 0] + ' بود.'}
+                </T>
+              </View>
+              {exam.explanations[qi] ? (
+                <View style={{ flexDirection: 'row', gap: 8, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 16, backgroundColor: 'rgba(218,191,234,.3)' }}>
+                  <Icon name="lightbulb" size={19} color={C.lilacDeep} />
+                  <View style={{ flex: 1 }}>
+                    <T s={12.5} w={700} c={C.lilacInk}>توضیح</T>
+                    <T s={14} lh={1.95} style={{ marginTop: 2 }}>{exam.explanations[qi]}</T>
+                  </View>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+          {sel != null && !desc && !shown ? (
             <Press onPress={clear} style={{ marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 6, alignSelf: 'flex-start' }}>
               <Icon name="undo" size={17} color={C.text2} />
               <T s={13} w={500} c={C.text2}>پاک کردن پاسخ</T>
@@ -213,7 +252,11 @@ export function Session() {
         <Press onPress={() => goQ(qi - 1)} style={{ width: 54, height: 54, borderRadius: 27, borderWidth: 1, borderColor: C.glassBorder, backgroundColor: 'rgba(255,255,255,.86)', alignItems: 'center', justifyContent: 'center', opacity: qi === 0 ? 0.35 : 1, ...shadow(6, 18, 'rgb(110,60,100)', 0.06) }}>
           <Icon name="arrow_forward" size={22} />
         </Press>
-        <PrimaryBtn label={last ? 'پایان آزمون' : 'سؤال بعد'} icon={last ? 'flag' : 'arrow_back'} bg={last ? C.ink : C.pink} size={15} onPress={() => (last ? set({ sheet: 'finish' }) : goQ(qi + 1))} style={{ flex: 1, ...shadow(10, 22, C.ink, 0.12) }} />
+        {practice && !shown ? (
+          <PrimaryBtn label="مشاهده‌ی پاسخ" iconLeft="visibility" bg={C.lilacDeep} size={15} onPress={reveal} style={{ flex: 1, ...shadow(10, 22, C.lilacDeep, 0.2) }} />
+        ) : (
+          <PrimaryBtn label={last ? 'پایان آزمون' : 'سؤال بعد'} icon={last ? 'flag' : 'arrow_back'} bg={last ? C.ink : C.pink} size={15} onPress={() => (last ? set({ sheet: 'finish' }) : goQ(qi + 1))} style={{ flex: 1, ...shadow(10, 22, C.ink, 0.12) }} />
+        )}
       </View>
     </View>
   );
@@ -258,6 +301,12 @@ export function Results() {
         <View style={{ alignItems: 'center', paddingVertical: 4 }}>
           <T s={12.5} w={600} c={C.text2}>کارنامه</T>
           <T s={21} w={800} center style={{ marginTop: 2 }}>{e.name}</T>
+          {e.mode === 'practice' ? (
+            <View style={{ marginTop: 6, flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 3, paddingHorizontal: 10, borderRadius: 10, backgroundColor: 'rgba(218,191,234,.45)' }}>
+              <Icon name="school" size={15} color={C.lilacDeep} />
+              <T s={12} w={700} c={C.lilacInk}>آموزشی · بدون امتیاز سرعت</T>
+            </View>
+          ) : null}
         </View>
         <Press onPress={() => set({ sheet: 'ptsInfo' })} scale={0.98} style={{ borderRadius: 22, overflow: 'hidden', paddingVertical: 14, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12, ...shadow(10, 24, C.pink, 0.22) }}>
           <LinearGradient colors={['#F566AA', '#C23174']} start={{ x: 1, y: 0 }} end={{ x: 0, y: 1 }} style={{ position: 'absolute', inset: 0 }} />

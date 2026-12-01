@@ -326,3 +326,25 @@ test('avatar crop is stored and returned', async () => {
   assert.equal(comp.body.group.league, undefined);
   assert.ok(comp.body.rows.find((r: { me: boolean }) => r.me).avatarCrop);
 });
+
+test('practice («آموزشی») exam: keys sent up front, no speed points, retake keeps mode', async () => {
+  const t = await login('09123456789');
+  const ex = await call('POST', '/exams', { name: 'آموزشی', goal: 'تمرین', kind: 'mcq', mode: 'practice', grades: ['یازدهم'], lessons: ['زیست‌شناسی'], count: 5 }, t);
+  assert.equal(ex.status, 200);
+  assert.equal(ex.body.mode, 'practice');
+  assert.ok(ex.body.keys.every((k: number) => k >= 0 && k <= 3));
+  const sub = await call('POST', `/exams/${ex.body.id}/submit`, { answers: ex.body.keys, elapsed: 5 }, t);
+  assert.equal(sub.body.exam.c, 5);
+  assert.equal(sub.body.exam.points.spd, 0, 'no speed points without a timer');
+  assert.ok(sub.body.exam.points.acc > 0);
+  assert.equal(sub.body.exam.mode, 'practice');
+  const re = await call('POST', `/exams/${ex.body.id}/retake`, undefined, t);
+  assert.equal(re.body.mode, 'practice');
+  // timed exams never leak the keys
+  const timed = await call('POST', '/exams', { name: 'زمان‌دار', goal: 'تست', grades: ['یازدهم'], lessons: ['زیست‌شناسی'], count: 3 }, t);
+  assert.equal(timed.body.mode, 'timed');
+  assert.ok(timed.body.keys.every((k: unknown) => k === null));
+  // desc ignores mode
+  const d = await call('POST', '/exams', { name: 'ت', goal: 'ت', kind: 'desc', mode: 'practice', grades: ['دهم', 'یازدهم', 'دوازدهم'], lessons: ['زیست‌شناسی'], count: 1 }, t);
+  assert.equal(d.body.mode, 'timed');
+});

@@ -23,6 +23,7 @@ import { Builder } from './src/sheets/Builder';
 import {
   Backdrop,
   BirthSheet,
+  BusyOverlay,
   Celebration,
   CompInfoSheet,
   Countdown,
@@ -61,7 +62,7 @@ function Root() {
   const [birthSu, setBirthSu] = useState<JDate | null>(null);
   const [birthEd, setBirthEd] = useState<JDate | null>(null);
 
-  if (!s.booted) return <View style={{ flex: 1, backgroundColor: C.appBg }} />;
+  if (!s.booted) return <BusyOverlay msg="کمی صبر کن…" />;
 
   const openBuilder = () => set({ sheet: 'builder' });
   const openHelp = () => go('onb', { onb: { i: 0, mode: 'help', ret: s.screen, tick: s.onb.tick + 1 } });
@@ -122,6 +123,7 @@ function Root() {
       {sh === 'compInfo' ? <CompInfoSheet /> : null}
       {s.countdown > 0 ? <Countdown n={s.countdown} /> : null}
       {s.celebrate && s.result && sc === 'results' ? <Celebration /> : null}
+      {s.busy ? <BusyOverlay msg={s.busy} /> : null}
       {s.toast ? <Toast msg={s.toast} /> : null}
     </View>
   );

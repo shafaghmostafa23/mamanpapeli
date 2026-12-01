@@ -1,5 +1,5 @@
 // REST contract for /api/v1 — DTOs shared by the API and both clients.
-import type { AccessArea, AccessLevel, ExamKind, Role, StudentScope, LessonSettings } from './constants.ts';
+import type { AccessArea, AccessLevel, ExamKind, ExamMode, Role, StudentScope, LessonSettings } from './constants.ts';
 import type { OptionValue } from './question.ts';
 import type { JDate } from './jalali.ts';
 
@@ -139,6 +139,8 @@ export interface BuildExamBody {
   name: string;
   goal: string;
   kind?: ExamKind;
+  /** mcq only: timed (default) or practice («آموزشی») */
+  mode?: ExamMode;
   grades: string[];
   lessons: string[];
   /** per-lesson chapter / topic / difficulty (overrides chapter/topic) */
@@ -175,6 +177,10 @@ export interface AvailabilityResponse {
 export interface ExamSessionDTO {
   id: number;
   kind: ExamKind;
+  mode: ExamMode;
+  /** practice exams only: correct option and explanation per question */
+  keys: (number | null)[];
+  explanations: (string | null)[];
   name: string;
   goal: string;
   gradeLabel: string;
@@ -198,6 +204,7 @@ export interface SubmitBody { answers: (number | null)[]; elapsed: number }
 export interface ExamSummary {
   id: number;
   kind: ExamKind;
+  mode: ExamMode;
   name: string;
   goal: string;
   gradeLabel: string;

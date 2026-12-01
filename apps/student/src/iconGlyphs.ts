@@ -76,6 +76,7 @@ export const GLYPHS: Record<string, string> = {
   "restart_alt": "\u{f053}",
   "rocket_launch": "\u{eb9b}",
   "schedule": "\u{efd6}",
+  "school": "\u{e80c}",
   "science": "\u{ea4b}",
   "search": "\u{ef7a}",
   "self_improvement": "\u{ea78}",

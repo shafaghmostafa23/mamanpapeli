@@ -213,6 +213,7 @@ export function buildExam(db: DB, studentId: number, b: BuildExamBody): number {
   if (!(Number.isInteger(b.count) && b.count >= 1 && b.count <= MAX_COUNT)) errs.count = 'تعداد سؤال باید بین ۱ و ۵۰ باشه.';
   if (Object.keys(errs).length) throw bad(Object.values(errs)[0]!, errs);
   const kind: ExamKind = b.kind === 'desc' ? 'desc' : 'mcq';
+  const mode = kind === 'mcq' && b.mode === 'practice' ? 'practice' : 'timed';
   const grades = GRADES.filter((g) => b.grades.includes(g));
   if (!grades.length) throw bad('مقطع معتبر نیست.', { grade: 'مقطع معتبر نیست.' });
   const per = picksOf(b);
@@ -230,12 +231,13 @@ export function buildExam(db: DB, studentId: number, b: BuildExamBody): number {
   const tx = db.transaction(() => {
     const r = db
       .prepare(
-        `INSERT INTO exams(student_id, kind, name, goal, grade_label, grades, lessons, chapter, topic, filters, per, n, std, min_time)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO exams(student_id, kind, mode, name, goal, grade_label, grades, lessons, chapter, topic, filters, per, n, std, min_time)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         studentId,
         kind,
+        mode,
         name,
         b.goal.trim(),
         gradeLabel(grades),
@@ -258,7 +260,7 @@ export function buildExam(db: DB, studentId: number, b: BuildExamBody): number {
 }
 
 export interface ExamRow {
-  id: number; student_id: number; kind: string; per: string | null; name: string; goal: string; grade_label: string; grades: string; lessons: string;
+  id: number; student_id: number; kind: string; mode: string; per: string | null; name: string; goal: string; grade_label: string; grades: string; lessons: string;
   chapter: string | null; topic: string | null; filters: string | null; n: number; std: number; min_time: number;
   status: string; elapsed: number; c: number | null; w: number | null; b: number | null; acc_pts: number | null;
   spd_pts: number | null; avg_weight: number | null; msg: string | null; hidden: number; created_at: string;
@@ -282,9 +284,14 @@ function itemsOf(db: DB, examId: number) {
 export function sessionDTO(db: DB, e: ExamRow): ExamSessionDTO {
   const it = itemsOf(db, e.id);
   const desc = e.kind === 'desc';
+  const practice = e.mode === 'practice';
   return {
     id: e.id,
     kind: desc ? 'desc' : 'mcq',
+    mode: practice ? 'practice' : 'timed',
+    // practice shows the key after each question, so the client needs it up front
+    keys: it.map((x) => (practice ? x.q.answer : null)),
+    explanations: it.map((x) => (practice ? x.q.explanation : null)),
     name: e.name,
     goal: e.goal,
     gradeLabel: e.grade_label,
@@ -328,6 +335,8 @@ export function submitExam(db: DB, e: ExamRow, answers: (number | null)[], elaps
   });
   const time = Math.max(1, Math.round(elapsed));
   const p = computePoints(scored, time, pointsConfig(db));
+  // practice exams have no timer: no speed points
+  if (e.mode === 'practice') p.spd = 0;
   const neg = scoreOf(e.kind, c, w, e.n);
   const msg = messageFor(neg, e.id);
   db.prepare(
@@ -353,6 +362,7 @@ export function summaryDTO(db: DB, e: ExamRow): ExamSummary {
   return {
     id: e.id,
     kind: e.kind === 'desc' ? 'desc' : 'mcq',
+    mode: e.mode === 'practice' ? 'practice' : 'timed',
     name: e.name,
     goal: e.goal,
     gradeLabel: e.grade_label,
