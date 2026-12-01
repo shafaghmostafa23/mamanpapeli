@@ -103,7 +103,7 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
       <div dir="rtl" style={{ minHeight: '100vh', display: 'grid', gridTemplateColumns: '232px minmax(0,1fr)', background: '#FAF6F9' }}>
         <aside style={{ position: 'sticky', top: 0, height: '100vh', padding: '22px 12px 16px', display: 'flex', flexDirection: 'column', gap: 2, background: '#fff', borderLeft: '1px solid rgba(42,31,45,.06)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '0 8px 22px' }}>
-            <div style={{ flex: 'none', width: 34, height: 34, borderRadius: 10, background: 'url(/brand-sheet.png) no-repeat', backgroundSize: '147px auto', backgroundPosition: '-102.6px -12.2px' }} />
+            <div style={{ flex: 'none', width: 34, height: 34, borderRadius: 10, background: `url(${import.meta.env.BASE_URL}brand-sheet.png) no-repeat`, backgroundSize: '147px auto', backgroundPosition: '-102.6px -12.2px' }} />
             <div style={{ fontSize: 15, fontWeight: 700 }}>مامان پاپلی</div>
           </div>
           {NAV.filter(([k]) => allowed[k]).map(([k, l, ic]) => {
@@ -215,7 +215,7 @@ function Login({ onIn }: { onIn: (m: StaffDTO) => void }) {
   return (
     <div dir="rtl" style={{ position: 'fixed', inset: 0, background: '#FAF6F9', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
       <div style={{ width: 'min(380px,100%)', display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'stretch', textAlign: 'center' }}>
-        <div style={{ margin: '0 auto', width: 64, height: 64, borderRadius: 18, background: 'url(/brand-sheet.png) no-repeat', backgroundSize: '277px auto', backgroundPosition: '-193.5px -23px', boxShadow: '0 6px 20px rgba(194,49,116,.15)' }} />
+        <div style={{ margin: '0 auto', width: 64, height: 64, borderRadius: 18, background: `url(${import.meta.env.BASE_URL}brand-sheet.png) no-repeat`, backgroundSize: '277px auto', backgroundPosition: '-193.5px -23px', boxShadow: '0 6px 20px rgba(194,49,116,.15)' }} />
         {mode === 'login' ? (
           <form style={{ display: 'flex', flexDirection: 'column', gap: 12 }} onSubmit={(e) => (e.preventDefault(), run(async () => {
             const r = await post<{ token: string; user: StaffDTO }>('/auth/login', { phone: ph, password: f.pass });

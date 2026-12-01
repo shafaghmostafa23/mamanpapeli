@@ -16,6 +16,7 @@ export interface Config {
 export function loadConfig(env = process.env): Config {
   const secret = env.JWT_SECRET ?? (env.NODE_ENV === 'production' ? '' : 'dev-only-secret-change-me');
   if (!secret) throw new Error('JWT_SECRET is required in production');
+  if (env.NODE_ENV === 'production' && secret.length < 32) throw new Error('JWT_SECRET must be at least 32 characters in production');
   return {
     dbFile: env.DB_FILE ?? 'data/mamanpapli.db',
     uploadsDir: env.UPLOADS_DIR ?? 'uploads',
@@ -153,10 +154,16 @@ export interface StudentRow {
 }
 
 /** Normalises a phone typed with Persian digits/spaces; returns null when invalid. */
-export function normPhone(p: unknown): string | null {
-  const s = String(p ?? '')
+/** Persian (۰-۹) and Arabic (٠-٩) digits → ASCII, so a phone keyboard in Persian still works. */
+export const latinDigits = (v: unknown): string =>
+  String(v ?? '')
     .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
-    .replace(/\s|-/g, '');
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+/** Passwords are compared and stored with Latin digits. */
+export const pw = (v: unknown): string => latinDigits(v);
+
+export function normPhone(p: unknown): string | null {
+  const s = latinDigits(p).replace(/\s|-/g, '');
   return /^09\d{9}$/.test(s) ? s : null;
 }
 

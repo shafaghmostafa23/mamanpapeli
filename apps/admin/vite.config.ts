@@ -1,7 +1,9 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-export default defineConfig({
+// Production is served under /admin/ (see deploy/nginx). Override with ADMIN_BASE.
+export default defineConfig(({ command }) => ({
+  base: command === 'build' ? (process.env.ADMIN_BASE ?? '/admin/') : '/',
   plugins: [react()],
   server: {
     port: 5173,
@@ -10,4 +12,4 @@ export default defineConfig({
       '/uploads': process.env.API_URL ?? 'http://localhost:4000',
     },
   },
-});
+}));

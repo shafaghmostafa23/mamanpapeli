@@ -19,7 +19,16 @@ import type {
   JDate,
 } from '@mp/shared';
 
-export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:4000').replace(/\/$/, '');
+/**
+ * API origin. EXPO_PUBLIC_API_URL may be given with or without the `/api/v1` suffix
+ * (`https://mamanpapeli.ir` and `https://mamanpapeli.ir/api/v1` both work).
+ * Without it: a web build served from a real domain talks to its own origin; otherwise localhost:4000.
+ */
+const webOrigin = (): string | null => {
+  const loc = (globalThis as { location?: { origin?: string; hostname?: string } }).location;
+  return loc?.origin && loc.hostname && !/^(localhost|127\.0\.0\.1)$/.test(loc.hostname) ? loc.origin : null;
+};
+export const API_URL = (process.env.EXPO_PUBLIC_API_URL || webOrigin() || 'http://localhost:4000').replace(/\/+$/, '').replace(/\/api\/v1$/, '');
 const KEY = 'mp_token';
 
 export class ApiError extends Error {

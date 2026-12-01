@@ -105,7 +105,7 @@ export function AppExperience() {
                 {LOGO_GUIDE.map((g) => (
                   <div key={g.t} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: '14px 10px', borderRadius: 16, background: g.bg }}>
                     <div style={{ height: 96, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <div style={{ width: g.px, height: g.px, borderRadius: g.r, background: 'url(/brand-sheet.png) no-repeat', backgroundSize: g.bs + ' auto', backgroundPosition: g.bp, boxShadow: '0 0 0 1px rgba(42,31,45,.06)' }} />
+                      <div style={{ width: g.px, height: g.px, borderRadius: g.r, background: `url(${import.meta.env.BASE_URL}brand-sheet.png) no-repeat`, backgroundSize: g.bs + ' auto', backgroundPosition: g.bp, boxShadow: '0 0 0 1px rgba(42,31,45,.06)' }} />
                     </div>
                     <div style={{ fontSize: 13, fontWeight: 700 }}>{g.t}</div>
                     <div style={{ fontSize: 11.5, color: '#6E5F6F', textAlign: 'center', lineHeight: 1.7 }}>{g.d}</div>

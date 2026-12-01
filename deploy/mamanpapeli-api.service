@@ -1,0 +1,28 @@
+# /etc/systemd/system/mamanpapeli-api.service
+[Unit]
+Description=Mama Papli API (Fastify + SQLite)
+After=network-online.target
+Wants=network-online.target
+# Give up after 5 failed starts in 2 minutes instead of looping forever.
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=/root/mamanpapeli/apps/api
+EnvironmentFile=/etc/mamanpapeli.env
+# Run node directly (no pnpm wrapper) so systemd signals reach the server.
+ExecStart=/usr/bin/env node --import tsx src/server.ts
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+# hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectKernelTunables=true
+ProtectControlGroups=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

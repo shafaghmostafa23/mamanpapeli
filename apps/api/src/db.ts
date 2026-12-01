@@ -1,8 +1,79 @@
-import Database from 'better-sqlite3';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 
-export type DB = Database.Database;
+/**
+ * Minimal SQLite surface the app uses. Two drivers implement it:
+ *  - `node`   (default): Node's built-in `node:sqlite` (Node ≥ 22.13). No native addon to build or crash.
+ *  - `better`: better-sqlite3 (native addon). Opt in with SQLITE_DRIVER=better.
+ */
+export interface Stmt {
+  run(...params: unknown[]): { changes: number | bigint; lastInsertRowid: number | bigint };
+  get(...params: unknown[]): unknown;
+  all(...params: unknown[]): unknown[];
+}
+export interface DB {
+  prepare(sql: string): Stmt;
+  exec(sql: string): void;
+  transaction<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R;
+  close(): void;
+}
+
+const require = createRequire(import.meta.url);
+
+function openNode(file: string): DB {
+  // Silence the one-time ExperimentalWarning for node:sqlite only.
+  const emit = process.emitWarning;
+  process.emitWarning = ((w: string | Error, ...rest: unknown[]) => {
+    if (String(typeof w === 'string' ? w : w.message).includes('SQLite')) return;
+    return (emit as (...a: unknown[]) => void).call(process, w, ...rest);
+  }) as typeof process.emitWarning;
+  const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
+  process.emitWarning = emit;
+  const raw = new DatabaseSync(file);
+  const cache = new Map<string, Stmt>();
+  let depth = 0;
+  const db: DB = {
+    prepare(sql) {
+      let s = cache.get(sql);
+      if (!s) {
+        const st = raw.prepare(sql);
+        s = {
+          run: (...p) => st.run(...(p as never[])) as { changes: number; lastInsertRowid: number },
+          get: (...p) => st.get(...(p as never[])),
+          all: (...p) => st.all(...(p as never[])),
+        };
+        cache.set(sql, s);
+      }
+      return s;
+    },
+    exec: (sql) => raw.exec(sql),
+    transaction(fn) {
+      return (...args) => {
+        const sp = 'sp' + depth;
+        raw.exec(depth === 0 ? 'BEGIN IMMEDIATE' : `SAVEPOINT ${sp}`);
+        depth++;
+        try {
+          const r = fn(...args);
+          depth--;
+          raw.exec(depth === 0 ? 'COMMIT' : `RELEASE ${sp}`);
+          return r;
+        } catch (e) {
+          depth--;
+          raw.exec(depth === 0 ? 'ROLLBACK' : `ROLLBACK TO ${sp}; RELEASE ${sp}`);
+          throw e;
+        }
+      };
+    },
+    close: () => raw.close(),
+  };
+  return db;
+}
+
+function openBetter(file: string): DB {
+  const Database = require('better-sqlite3') as new (f: string) => DB;
+  return new Database(file);
+}
 
 const SCHEMA = /* sql */ `
 PRAGMA journal_mode = WAL;
@@ -207,7 +278,9 @@ CREATE TABLE IF NOT EXISTS comp_members (
 
 export function openDb(file: string): DB {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
-  const db = new Database(file);
+  const driver = process.env.SQLITE_DRIVER ?? 'node';
+  const db = driver === 'better' ? openBetter(file) : openNode(file);
+  db.exec('PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
   return db;
 }

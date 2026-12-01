@@ -234,14 +234,7 @@ export async function seed(db: DB, cfg: Config) {
   for (const f of fs.readdirSync(path.join(here, '..', 'seed-assets'))) fs.copyFileSync(path.join(here, '..', 'seed-assets', f), path.join(dst, f));
   ensureDefaultAssets(db);
 
-  // clean test accounts (no history), separate from the demo cast
-  const testHash = await bcrypt.hash(TEST_PASSWORD, 10);
-  db.prepare(`INSERT INTO staff(name, phone, pass_hash, role, title, tg, bale, access, scope, fields, status) VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(
-    'ادمین تست', TEST_ADMIN_PHONE, testHash, 'Owner', 'حساب تست', '', '', JSON.stringify({ bank: 'full', app: 'full', team: 'full' }), 'all', '[]', 'active',
-  );
-  db.prepare(`INSERT INTO students(code, name, phone, pass_hash, birth, grade, field, school, mentor_id, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)`).run(
-    'PP-TEST1', 'دانش‌آموز تست', TEST_STUDENT_PHONE, testHash, '1388/01/01', 'یازدهم', 'تجربی', 'دبیرستان تست', 1, new Date().toISOString(),
-  );
+  await ensureTestAccounts(db);
 }
 
 export const TEST_PASSWORD = 'test1234';
@@ -251,6 +244,27 @@ export const TEST_ADMIN_PHONE = '09100000002';
 export async function seedIfEmpty(db: DB, cfg: Config) {
   const n = (db.prepare('SELECT COUNT(*) n FROM lessons').get() as { n: number }).n;
   if (!n) await seed(db, cfg);
+  else await ensureTestAccounts(db);
+}
+
+/** Clean test accounts (no history). Created if missing and their password reset to TEST_PASSWORD on every start. */
+export async function ensureTestAccounts(db: DB) {
+  if (process.env.NODE_ENV === 'production') return;
+  const h = await bcrypt.hash(TEST_PASSWORD, 10);
+  const staff = db.prepare('SELECT id FROM staff WHERE phone = ?').get(TEST_ADMIN_PHONE) as { id: number } | undefined;
+  if (staff) db.prepare("UPDATE staff SET pass_hash = ?, status = 'active' WHERE id = ?").run(h, staff.id);
+  else
+    db.prepare(`INSERT INTO staff(name, phone, pass_hash, role, title, tg, bale, access, scope, fields, status) VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(
+      'ادمین تست', TEST_ADMIN_PHONE, h, 'Owner', 'حساب تست', '', '', JSON.stringify({ bank: 'full', app: 'full', team: 'full' }), 'all', '[]', 'active',
+    );
+  const st = db.prepare('SELECT id FROM students WHERE phone = ?').get(TEST_STUDENT_PHONE) as { id: number } | undefined;
+  if (st) db.prepare('UPDATE students SET pass_hash = ? WHERE id = ?').run(h, st.id);
+  else {
+    const mentor = (db.prepare("SELECT id FROM staff WHERE role = 'Owner' ORDER BY id LIMIT 1").get() as { id: number } | undefined)?.id ?? null;
+    db.prepare(`INSERT INTO students(code, name, phone, pass_hash, birth, grade, field, school, mentor_id, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)`).run(
+      'PP-TEST1', 'دانش‌آموز تست', TEST_STUDENT_PHONE, h, '1388/01/01', 'یازدهم', 'تجربی', 'دبیرستان تست', mentor, new Date().toISOString(),
+    );
+  }
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {

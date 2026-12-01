@@ -18,6 +18,7 @@ import {
   type StaffCtx,
   type StaffRow,
   type StudentRow,
+  pw,
 } from '../core.ts';
 import { birthText, messageDTO, notify, requestDTO, staffDTO, uploadUrl, type MessageRow, type RequestRow } from '../repo.ts';
 import { finishedExams, reviewDTO, studentPoints } from '../exams.ts';
@@ -79,7 +80,7 @@ export default async function adminRoutes(app: FastifyInstance, { db, uploadsDir
     if (!phone) throw bad(PHONE_MSG, { phone: PHONE_MSG });
     const s = db.prepare('SELECT * FROM staff WHERE phone = ?').get(phone) as StaffRow | undefined;
     if (s && s.status === 'invited') throw bad('این شماره هنوز ثبت‌نام نکرده؛ از «ثبت‌نام با دعوت» وارد شو.');
-    if (!s || !s.pass_hash || !(await bcrypt.compare(b.password, s.pass_hash))) {
+    if (!s || s.status !== 'active' || !s.pass_hash || !(await bcrypt.compare(pw(b.password), s.pass_hash))) {
       throw new HttpError(401, 'invalid_credentials', 'شماره یا رمز عبور اشتباهه.');
     }
     return { token: sign(s), user: staffDTO(s) };
@@ -103,7 +104,7 @@ export default async function adminRoutes(app: FastifyInstance, { db, uploadsDir
     if (!b.name.trim()) throw bad('اسمت رو بنویس.');
     if (b.password.length < 8) throw bad('رمز عبور حداقل ۸ کاراکتر باشه.');
     if (b.password !== b.password2) throw bad('تکرار رمز یکی نیست.');
-    db.prepare("UPDATE staff SET name = ?, pass_hash = ?, status = 'active' WHERE id = ?").run(b.name.trim(), await bcrypt.hash(b.password, 10), s.id);
+    db.prepare("UPDATE staff SET name = ?, pass_hash = ?, status = 'active' WHERE id = ?").run(b.name.trim(), await bcrypt.hash(pw(b.password), 10), s.id);
     const n = getStaff(s.id);
     return { token: sign(n), user: staffDTO(n) };
   });
@@ -214,7 +215,7 @@ export default async function adminRoutes(app: FastifyInstance, { db, uploadsDir
       const b = z.object({ password: z.string(), password2: z.string() }).parse(req.body);
       if (b.password.length < 6) throw bad('رمز باید حداقل ۶ کاراکتر باشه.');
       if (b.password !== b.password2) throw bad('تکرار رمز یکی نیست.');
-      db.prepare('UPDATE students SET pass_hash = ?, token_ver = token_ver + 1 WHERE id = ?').run(await bcrypt.hash(b.password, 10), id);
+      db.prepare('UPDATE students SET pass_hash = ?, token_ver = token_ver + 1 WHERE id = ?').run(await bcrypt.hash(pw(b.password), 10), id);
       return { ok: true };
     });
 

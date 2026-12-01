@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Build and publish. Safe to re-run; the database and uploads are never touched (a backup is taken first).
+#   Usage: bash deploy/deploy.sh
+set -euo pipefail
+REPO=${REPO:-/root/mamanpapeli}
+ENVF=${ENVF:-/etc/mamanpapeli.env}
+WWW=${WWW:-/var/www/mamanpapeli}
+API_URL=${API_URL:-https://mamanpapeli.ir/api/v1}
+cd "$REPO"
+
+echo "== 1/6 code"
+git pull --ff-only
+
+echo "== 2/6 dependencies"
+pnpm install --frozen-lockfile
+
+echo "== 3/6 typecheck + API tests"
+pnpm --filter @mp/api typecheck
+pnpm --filter @mp/api test 2>&1 | grep -E '^# (pass|fail)'
+
+echo "== 4/6 build admin (/admin/) and student web (API: $API_URL)"
+pnpm --filter @mp/admin build
+(cd apps/student && EXPO_OFFLINE=1 CI=1 EXPO_PUBLIC_API_URL="$API_URL" npx expo export --platform web --output-dir dist --clear >/dev/null)
+
+echo "== 5/6 publish static files to $WWW"
+install -d -m 755 "$WWW/admin" "$WWW/student"
+rsync -a --delete apps/admin/dist/ "$WWW/admin/"
+rsync -a --delete apps/student/dist/ "$WWW/student/"
+chmod -R a+rX "$WWW"
+
+echo "== 6/6 backup DB, restart API"
+if [ -f "$ENVF" ]; then
+  set -a; . "$ENVF"; set +a
+  if [ -f "${DB_FILE:-}" ]; then
+    install -d -m 700 /var/backups/mamanpapeli
+    (cd apps/api && node --import tsx src/cli.ts backup "/var/backups/mamanpapeli/pre-deploy-$(date +%Y%m%d-%H%M%S).db" 2>&1 | grep -v Experimental)
+  fi
+fi
+systemctl restart mamanpapeli-api
+sleep 3
+systemctl is-active mamanpapeli-api
+curl -fsS http://127.0.0.1:4000/api/v1/health && echo
+echo "done"

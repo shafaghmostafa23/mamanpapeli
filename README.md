@@ -49,7 +49,17 @@ EXPO_PUBLIC_API_URL=http://<your-LAN-IP>:4000 pnpm dev:student   # Expo; press w
 | `JWT_SECRET` | dev value | **Required** when `NODE_ENV=production` |
 | `CORS_ORIGINS` | all | Comma-separated list |
 | `PDF_EXTRACTOR` | `none` | `none`: PDF import explains that OCR isn't enabled yet. `sample`: demo mode, where any PDF yields the 8 sample konkur questions (the prototype's behaviour). |
-| `SEED` | on | `SEED=0` skips seeding an empty DB on start |
+| `SEED` | on in dev | Seeds an **empty** DB on start. Dev: on unless `SEED=0`. Production: only with `SEED=1` (demo data has default passwords). |
+| `SQLITE_DRIVER` | `node` | `node` = Node's built-in `node:sqlite` (no native addon). `better` = better-sqlite3. |
+| `HOST` | `0.0.0.0` | Use `127.0.0.1` in production behind Nginx |
+
+## Deploy (single server, Nginx + systemd)
+
+Files in `deploy/`: `mamanpapeli-api.service` (systemd), `nginx-mamanpapeli.conf`, `deploy.sh` (pull → install → test → build → publish → backup DB → restart), `check.sh` (read-only diagnostics, prints no secrets).
+
+Layout: student web app at `/`, admin at `/admin/`, API at `/api/v1`, files at `/uploads/`. Static files are copied to `/var/www/mamanpapeli`.
+
+Account maintenance (never prints passwords): `pnpm --filter @mp/api cli status | set-password <phone> | lock-defaults | backup <file>` (load the env file first: `set -a; . /etc/mamanpapeli.env; set +a`).
 
 ## How the design rules are implemented
 

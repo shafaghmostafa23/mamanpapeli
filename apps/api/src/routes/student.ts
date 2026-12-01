@@ -18,7 +18,7 @@ import {
 } from '@mp/shared';
 import type { DB } from '../db.ts';
 import { nowIso } from '../db.ts';
-import { HttpError, PHONE_MSG, bad, makeGuards, normPhone, notFound, unauthorized, type StudentRow } from '../core.ts';
+import { HttpError, PHONE_MSG, bad, makeGuards, normPhone, notFound, pw, unauthorized, type StudentRow } from '../core.ts';
 import {
   birthText,
   getSetting,
@@ -115,7 +115,7 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
     if (phone && db.prepare('SELECT 1 FROM students WHERE phone = ?').get(phone)) e.phone = 'با این شماره قبلاً ثبت‌نام شده؛ وارد شو.';
     if (Object.keys(e).length) throw bad(Object.values(e)[0]!, e);
     const grade = body.grade === GRADUATE ? 'دوازدهم' : body.grade;
-    const hash = await bcrypt.hash(body.password, 10);
+    const hash = await bcrypt.hash(pw(body.password), 10);
     // new students are assigned to the mentor with the fewest students who serves this field
     const mentor = db
       .prepare(
@@ -140,7 +140,7 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
     if (!phone) throw bad(PHONE_MSG, { phone: PHONE_MSG });
     if (!body.password) throw bad('رمز عبور رو وارد کن.', { pass: 'رمز عبور رو وارد کن.' });
     const s = db.prepare('SELECT * FROM students WHERE phone = ?').get(phone) as StudentRow | undefined;
-    if (!s || !(await bcrypt.compare(body.password, s.pass_hash))) {
+    if (!s || !(await bcrypt.compare(pw(body.password), s.pass_hash))) {
       throw new HttpError(401, 'invalid_credentials', 'شماره یا رمز عبور اشتباهه.', { pass: 'شماره یا رمز عبور اشتباهه.' });
     }
     return { token: sign(s), user: studentProfile(db, s) };
@@ -166,11 +166,11 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
       const s = getStudent(db, req.studentId!);
       const e: Record<string, string> = {};
       if (!b.old) e.old = 'رمز قبلی رو وارد کن.';
-      else if (!(await bcrypt.compare(b.old, s.pass_hash))) e.old = 'رمز قبلی درست نیست.';
+      else if (!(await bcrypt.compare(pw(b.old), s.pass_hash))) e.old = 'رمز قبلی درست نیست.';
       if (!(b.next.length >= 8 && /\d|[۰-۹]/.test(b.next) && b.next !== b.old)) e.n = 'شرایط رمز جدید کامل نیست.';
       if (!b.confirm || b.confirm !== b.next) e.c = 'تأیید رمز با رمز جدید یکی نیست.';
       if (Object.keys(e).length) throw bad(Object.values(e)[0]!, e);
-      db.prepare('UPDATE students SET pass_hash = ?, token_ver = token_ver + 1 WHERE id = ?').run(await bcrypt.hash(b.next, 10), s.id);
+      db.prepare('UPDATE students SET pass_hash = ?, token_ver = token_ver + 1 WHERE id = ?').run(await bcrypt.hash(pw(b.next), 10), s.id);
       return { token: sign(getStudent(db, s.id)) };
     });
 
