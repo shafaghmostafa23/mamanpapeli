@@ -13,7 +13,9 @@ export interface StemPart {
   ltr: boolean;
 }
 
-const MATH_RE = /(?:[A-Za-z(][A-Za-z0-9۰-۹()+\-−=∥/ .٫]*[A-Za-z0-9۰-۹)])/g;
+// Latin / math runs, including chemical symbols with Unicode indices («₁₉K⁺», «CaCl₂», «۱۰⁵»).
+// A Persian comma or word ends a run, so «₁₉K⁺، ₁₇Cl⁻» stay two items read right to left.
+const MATH_RE = /(?:[A-Za-z(₀-₉⁰-⁹¹²³ΔρθλμαβπΩ√][A-Za-z0-9۰-۹()+\-−=∥/ .٫₀-₉⁰-⁹¹²³⁺⁻₊₋ΔρθλμαβπΩ√'‘’“”]*[A-Za-z0-9۰-۹)₀-₉⁰-⁹¹²³⁺⁻'‘’“”]|[A-Za-z₀-₉⁰-⁹¹²³])/g;
 
 /** Splits a stem into runs: emphasised words, isolated LTR math, and plain text. */
 export function stemParts(text: string | null | undefined): StemPart[] {
@@ -113,3 +115,19 @@ export function textBlocks(s: string | null | undefined): TextBlock[] {
 
 /** Text with pictures replaced by a short label (lists, search, exports). */
 export const plainText = (s: string | null | undefined, label = '[فرمول]') => String(s ?? '').replace(IMG_RE, ' ' + label + ' ').replace(/\s{2,}/g, ' ').trim();
+
+/**
+ * Largest font size (from `base` down to `min`, in 0.5 steps) at which `text` fits in `maxLines`
+ * lines of `width` px. Persian glyphs average ≈ 0.5em; pictures count by their width.
+ * When even `min` doesn't fit, `min` is returned and the text simply wraps further.
+ */
+export function fitFontSize(text: string, width: number, base: number, min: number, maxLines = 3): number {
+  if (!width || width < 40) return base;
+  const imgW = [...text.matchAll(/\[\[img:[^|\]]+\|(\d+)\|\d+\]\]/g)].reduce((a, m) => a + Number(m[1]), 0);
+  const chars = plainText(text, '').length;
+  for (let s = base; s > min; s -= 0.5) {
+    const lines = Math.ceil((chars * s * 0.5 + imgW * (s / 16)) / (width * 0.96));
+    if (lines <= maxLines) return s;
+  }
+  return min;
+}

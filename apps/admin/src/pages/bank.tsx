@@ -20,6 +20,7 @@ import {
   stemParts,
   textBlocks,
   plainText,
+  fitFontSize,
   type AdminQuestionDTO,
   type Taxonomy,
   type ImportRowError,
@@ -46,7 +47,9 @@ export function RichText({ text, scale = 0.8 }: { text: string; scale?: number }
         b.k === 'img' ? (
           <img key={i} src={fileUrl('/uploads/' + b.path) ?? ''} alt="فرمول" style={{ width: b.w * scale, maxWidth: '100%', height: 'auto', display: 'block', margin: '2px 0' }} />
         ) : (
-          <span key={i} style={{ whiteSpace: 'pre-line', unicodeBidi: 'isolate', direction: /[\u0600-\u06FF]/.test(b.t.replace(/[۰-۹٫،]/g, '')) ? 'rtl' : 'ltr' }}>{b.t}</span>
+          <span key={i} style={{ whiteSpace: 'pre-line', unicodeBidi: 'isolate', direction: /[\u0600-\u06FF]/.test(b.t.replace(/[۰-۹٫،]/g, '')) ? 'rtl' : 'ltr' }}>
+            {stemParts(b.t).map((p, j) => (p.ltr ? <span key={j} style={{ direction: 'ltr', unicodeBidi: 'isolate' }}>{p.t}</span> : p.t))}
+          </span>
         ),
       )}
     </>
@@ -122,7 +125,7 @@ export function QPreview({ q, mark }: { q: { grade: string; lesson: string; text
                   <span>{p.den}</span>
                 </span>
               ) : (
-                <span style={{ fontSize: 12, lineHeight: 1.6, color: '#2A1F2D', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}><RichText text={p.text} /></span>
+                <span style={{ fontSize: fitFontSize(p.text, 214, 13.5, 11.5), lineHeight: 1.6, color: '#2A1F2D', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4, flex: 1, minWidth: 0 }}><RichText text={p.text} scale={fitFontSize(p.text, 214, 13.5, 11.5) / 16} /></span>
               )}
             </div>
           );

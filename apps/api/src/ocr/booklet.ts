@@ -69,7 +69,34 @@ interface Band {
  * Groups words into visual lines. Words whose centres are much closer than a line's height
  * (a fraction's numerator, an exponent) join the nearest line, and that line is marked stacked.
  */
-function bands(words: TLWord[], h: number): Band[] {
+const SUP: Record<string, string> = { '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹', '+': '⁺', '-': '⁻', '−': '⁻' };
+const SUB: Record<string, string> = { '0': '₀', '1': '₁', '2': '₂', '3': '₃', '4': '₄', '5': '₅', '6': '₆', '7': '₇', '8': '₈', '9': '₉', '+': '₊', '-': '₋', '−': '₋' };
+
+/**
+ * Small raised / lowered numbers and charges (₁₉K⁺, CaCl₂, ۱۰⁵) become Unicode super/subscripts
+ * placed on their neighbour's line, so the line stays text instead of turning into a picture.
+ */
+export function scriptify(words: TLWord[], h: number): TLWord[] {
+  const big = words.filter((w) => hgt(w) >= h * 0.8);
+  return words.map((w) => {
+    const t = w.t.replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+    if (hgt(w) >= h * 0.8 || !/^[0-9+\-−]{1,4}$/.test(t)) return w;
+    // the full-size word level with it, nearest horizontally
+    let near: TLWord | null = null;
+    let dist = Infinity;
+    for (const b of big) {
+      if (w.y2 < b.y || w.y > b.y2) continue;
+      const d = w.x >= b.x2 ? w.x - b.x2 : b.x >= w.x2 ? b.x - w.x2 : 0;
+      if (d < dist) (dist = d), (near = b);
+    }
+    if (!near || dist > h) return w;
+    const up = cy(w) < cy(near);
+    return { ...w, y: near.y, y2: near.y2, t: [...t].map((c) => (up ? SUP : SUB)[c] ?? c).join(''), script: true };
+  });
+}
+
+function bands(words0: TLWord[], h: number): Band[] {
+  const words = scriptify(words0, h);
   const ws = [...words].sort((a, b) => cy(a) - cy(b));
   const rows: TLWord[][] = [];
   for (const w of ws) {

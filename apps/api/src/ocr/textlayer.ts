@@ -20,6 +20,8 @@ export interface Box {
 export interface TLWord extends Box {
   /** text in reading order */
   t: string;
+  /** a raised / lowered index written as Unicode super/subscript: joins its neighbour without a space */
+  script?: boolean;
 }
 export interface PageLayout {
   page: number;
@@ -94,11 +96,16 @@ export function lineText(words: TLWord[]): string {
   const out: string[] = [];
   let ltr: TLWord[] = [];
   const flush = () => {
-    if (ltr.length) out.push(ltr.sort((a, b) => a.x - b.x).map((w) => w.t).join(' '));
+    if (ltr.length) {
+      const ws = ltr.sort((a, b) => a.x - b.x);
+      // no space after a touching glyph run («F e» → «Fe») or around a super/subscript
+      out.push(ws.map((w, i) => (i && !(w.x - ws[i - 1]!.x2 < 0.9 || (/^[A-Za-z]$/.test(w.t) && /[A-Z]$/.test(ws[i - 1]!.t) && w.x - ws[i - 1]!.x2 < 2.5) || ((w.script || ws[i - 1]!.script) && w.x - ws[i - 1]!.x2 < 3)) ? ' ' : '') + w.t).join(''));
+    }
     ltr = [];
   };
   for (const w of ws) {
-    if (isRtlWord(w.t)) {
+    // a Persian comma ends a Latin run: «₁₉K⁺، ₁₇Cl⁻» are separate items read right to left
+    if (isRtlWord(w.t) || /[،؛]/.test(w.t)) {
       flush();
       out.push(w.t);
     } else ltr.push(w);
@@ -183,4 +190,4 @@ export const fixZwnj = (s: string) =>
     .replace(/‌\s+/g, ' ')
     .replace(/‌(?=[.،؛؟!:)»]|$)/g, '');
 
-export const cleanLayerText = (s: string) => fixZwnj(fixLamAlef(s));
+export const cleanLayerText = (s: string) => fixZwnj(fixLamAlef(s)).replace(/ ([،؛])/g, '$1');

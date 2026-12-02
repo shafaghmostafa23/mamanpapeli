@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   fa, en, nf, pct, mmss, timerText, dur,
   g2j, j2g, jText,
-  stemParts, parseOption, optionColumns,
+  stemParts, parseOption, optionColumns, fitFontSize,
   computePoints, speedFactor, rebalanceWeights, apportion, tally, tierOf,
   DEFAULT_POINTS_CONFIG, DIFFICULTIES, normDifficulty, normDifficultyWeights } from '../src/index.ts';
 
@@ -32,6 +32,17 @@ test('stem formatting underlines negative words and isolates math', () => {
   assert.ok(p.some((x) => x.em && x.t === 'نادرست'));
   const m = stemParts('در شکل مقابل EF ∥ KL ∥ BC است.');
   assert.ok(m.some((x) => x.ltr && x.t.includes('EF')));
+  // chemical symbols with Unicode indices are isolated one by one; the Persian comma stays between
+  const c = stemParts('گونه‌های ₁₉K⁺، ₁₇Cl⁻ و ₁₆S²⁻ مشابه آرگون است.').filter((x) => x.ltr).map((x) => x.t);
+  assert.deepEqual(c, ['₁₉K⁺', '₁₇Cl⁻', '₁₆S²⁻']);
+});
+
+test('option font fits three lines without going below the floor', () => {
+  const long = 'در آرایش الکترونی کاتیون سازندهٔ ترکیب CaCl₂، تعداد الکترون‌های با n = ۲ با تعداد الکترون‌های با n = ۳ برابر است.';
+  assert.equal(fitFontSize('کوتاه', 280, 15.5, 13), 15.5);
+  const f = fitFontSize(long, 280, 15.5, 13);
+  assert.ok(f <= 15.5 && f >= 13);
+  assert.equal(fitFontSize(long.repeat(4), 280, 15.5, 13), 13);
 });
 
 test('option layout and fractions', () => {

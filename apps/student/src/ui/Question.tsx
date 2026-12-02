@@ -1,7 +1,7 @@
 // Question body shared by the exam session and the review screen.
 import React from 'react';
 import { Image, Text, View } from 'react-native';
-import { C, STATEMENT_LABELS, fa, optionColumns, parseOption, stemParts, textBlocks, type DifficultyView, type ImgRef, type OptionValue, type QuestionDTO } from '@mp/shared';
+import { C, STATEMENT_LABELS, fa, fitFontSize, optionColumns, parseOption, stemParts, textBlocks, type DifficultyView, type ImgRef, type OptionValue, type QuestionDTO } from '@mp/shared';
 import { fileUrl } from '../api';
 import { FAMILY, Icon, T, type Weight } from './base';
 
@@ -72,9 +72,18 @@ export function Figure({ url }: { url: string | null }) {
   );
 }
 
-/** Stacked fraction or plain option text. */
-export function OptionText({ o, s, w = 500, lh = 1.7 }: { o: OptionValue; s: number; w?: Weight; lh?: number }) {
+/**
+ * Stacked fraction or option text. Long options get the largest size that keeps them within three
+ * lines (never below 82% of the normal size).
+ */
+export function OptionText({ o, s: base, w = 500, lh = 1.7 }: { o: OptionValue; s: number; w?: Weight; lh?: number }) {
   const p = parseOption(o);
+  const [width, setWidth] = React.useState(0);
+  const s = p.frac ? base : fitFontSize(p.text, width, base, Math.round(base * 0.82 * 2) / 2);
+  const onLayout = (e: { nativeEvent: { layout: { width: number } } }) => {
+    const v = Math.round(e.nativeEvent.layout.width);
+    if (Math.abs(v - width) > 4) setWidth(v);
+  };
   if (p.frac)
     return (
       <View style={{ alignItems: 'center', alignSelf: 'flex-start' }}>
@@ -84,16 +93,35 @@ export function OptionText({ o, s, w = 500, lh = 1.7 }: { o: OptionValue; s: num
       </View>
     );
   const blocks = textBlocks(p.text);
+  if (blocks.length === 1 && blocks[0]!.k === 'text' && /[\u0600-\u06FF]/.test(p.text) && /[A-Za-z₀-₉⁰-⁹]/.test(p.text))
+    return (
+      <View onLayout={onLayout} style={{ flexShrink: 1, flexGrow: 1 }}>
+        <IsolatedText text={p.text} s={s} w={w} lh={lh} />
+      </View>
+    );
   if (blocks.some((b) => b.k === 'img'))
     return (
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, flexShrink: 1 }}>
-        {blocks.map((b, i) => (b.k === 'img' ? <InlineImg key={i} img={b} scale={s / 16} /> : <T key={i} s={s} w={w} lh={lh} style={{ flexShrink: 1 }}>{b.t}</T>))}
+      <View onLayout={onLayout} style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, flexShrink: 1, flexGrow: 1 }}>
+        {blocks.map((b, i) => (b.k === 'img' ? <InlineImg key={i} img={b} scale={s / 16} /> : <IsolatedText key={i} text={b.t} s={s} w={w} lh={lh} />))}
       </View>
     );
   // an option with no Persian letters («ΔP = ΔP' > ΔP''») is a left-to-right run: isolate it so
   // its trailing marks don't jump to the other end
   const t = /[\u0600-\u06FF]/.test(p.text.replace(/[۰-۹٫،]/g, '')) ? p.text : '⁦' + p.text + '⁩';
-  return <T s={s} w={w} lh={lh} style={{ flexShrink: 1 }}>{t}</T>;
+  return (
+    <View onLayout={onLayout} style={{ flexShrink: 1, flexGrow: 1 }}>
+      <T s={s} w={w} lh={lh}>{t}</T>
+    </View>
+  );
+}
+
+/** Persian text with each Latin / formula run isolated left-to-right. */
+function IsolatedText({ text, s, w, lh }: { text: string; s: number; w: Weight; lh: number }) {
+  return (
+    <T s={s} w={w} lh={lh} style={{ flexShrink: 1 }}>
+      {stemParts(text).map((p, i) => <Text key={i}>{p.ltr ? '⁦' + p.t + '⁩' : p.t}</Text>)}
+    </T>
+  );
 }
 
 /** Source chip, topic chip, question-source chip and the difficulty dots. */
