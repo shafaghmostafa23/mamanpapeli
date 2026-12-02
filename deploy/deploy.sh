@@ -13,6 +13,8 @@ git pull --ff-only
 
 echo "== 2/6 dependencies"
 pnpm install --frozen-lockfile
+# PDF OCR renders pages with poppler-utils (pdfinfo / pdftoppm / pdftotext)
+command -v pdftoppm >/dev/null || apt-get install -y poppler-utils >/dev/null || echo "WARNING: poppler-utils missing; PDF OCR will not work"
 
 echo "== 3/6 typecheck + API tests"
 pnpm --filter @mp/api typecheck

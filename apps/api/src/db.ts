@@ -254,9 +254,10 @@ CREATE TABLE IF NOT EXISTS pdf_imports (
   id         INTEGER PRIMARY KEY,
   file       TEXT NOT NULL,
   path       TEXT NOT NULL,
-  status     TEXT NOT NULL,                 -- extracted | committed | failed
+  status     TEXT NOT NULL,                 -- processing | extracted | committed | failed
   items      TEXT NOT NULL DEFAULT '[]',    -- JSON extracted questions
-  meta       TEXT NOT NULL DEFAULT '{}',
+  meta       TEXT NOT NULL DEFAULT '{}',    -- JSON: grade, lesson, pages, OCR progress per page
+  ocr        TEXT NOT NULL DEFAULT '[]',    -- JSON: OCR text per page
   error      TEXT,
   created_by INTEGER REFERENCES staff(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
@@ -300,6 +301,7 @@ function migrate(db: DB) {
   add('exams', 'mode', "TEXT NOT NULL DEFAULT 'timed'"); // timed | practice (mcq)
   add('lessons', 'fields', "TEXT NOT NULL DEFAULT '[]'"); // JSON string[]; [] = every field
   add('students', 'avatar_crop', 'TEXT'); // JSON AvatarCrop
+  add('pdf_imports', 'ocr', "TEXT NOT NULL DEFAULT '[]'"); // JSON OCR text per page
   db.exec('CREATE INDEX IF NOT EXISTS q_kind ON questions(kind)');
   // five difficulty levels → three
   db.exec(`UPDATE questions SET difficulty = CASE

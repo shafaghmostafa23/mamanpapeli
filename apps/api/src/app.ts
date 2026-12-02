@@ -12,10 +12,13 @@ import studentRoutes from './routes/student.ts';
 import adminRoutes from './routes/admin.ts';
 import bankRoutes from './routes/bank.ts';
 import assetRoutes, { ensureDefaultAssets } from './routes/assets.ts';
+import ocrRoutes from './routes/ocr.ts';
+import { failStaleJobs } from './ocr/jobs.ts';
 
 export async function buildApp(db: DB, cfg: Config, opts: { logger?: boolean } = {}) {
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1048576 });
   ensureDefaultAssets(db);
+  failStaleJobs(db);
   const uploadsDir = path.resolve(cfg.uploadsDir);
   fs.mkdirSync(uploadsDir, { recursive: true });
 
@@ -39,6 +42,7 @@ export async function buildApp(db: DB, cfg: Config, opts: { logger?: boolean } =
     await a.register(adminRoutes, { db, uploadsDir });
     await a.register(bankRoutes, { db, uploadsDir, cfg });
     await a.register(assetRoutes, { db, uploadsDir });
+    await a.register(ocrRoutes, { db, uploadsDir, cfg });
   }, { prefix: '/api/v1/admin' });
   return app;
 }

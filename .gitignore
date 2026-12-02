@@ -12,3 +12,4 @@ ios/
 android/
 coverage/
 .DS_Store
+apps/api/ocr-test-out/

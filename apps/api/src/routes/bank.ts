@@ -23,8 +23,12 @@ import { bad, makeGuards, notFound, requireArea } from '../core.ts';
 import { Q_SELECT, adminQuestionDTO, getSetting, lessonFields, lessonId, lessons, questionDTO, setSetting, type QuestionRow } from '../repo.ts';
 import { imageSize, readCapped, writeBuffer, removeUpload, extOf } from '../uploads.ts';
 import { readSheet } from '../sheets.ts';
-import { extractPdf } from '../pdf.ts';
+import path from 'node:path';
+import { extractPdf, type ExtractedQuestion } from '../pdf.ts';
 import type { Config } from '../core.ts';
+import { engineOf, farazinKey, getOcrSettings } from '../ocr/config.ts';
+import { parsePageList, startOcrJob, type ImportMeta } from '../ocr/jobs.ts';
+import { pageCount, PopplerMissing } from '../ocr/poppler.ts';
 
 const optionSchema = z.union([z.string(), z.tuple([z.string(), z.string()])]);
 const questionSchema = z.object({
@@ -482,7 +486,8 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     throw notFound();
   });
 
-  // ---------- PDF import (3 steps). Extraction needs OCR, which is not enabled yet. ----------
+  // ---------- PDF import (3 steps): upload → OCR (background) → answer key → review & commit ----------
+  /** Step 1: upload. Fields: file, pages ("۲۱,۳۱" / "1-10", empty = all), grade, lesson (defaults when no label is found). */
   app.post('/pdf-imports', async (req) => {
     full(req);
     const f = await req.file();
@@ -490,15 +495,72 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     if (!/pdf$/i.test(f.mimetype) && !/\.pdf$/i.test(f.filename)) throw bad('فقط فایل PDF قبول می‌شه.');
     const buf = await readCapped(f, 20 * 1048576, 'حجم فایل بیشتر از ۲۰ مگابایته.');
     if (buf.subarray(0, 5).toString('ascii') !== '%PDF-') throw bad('فایل PDF معتبر نیست.');
+    const field = (k: string) => {
+      const v = (f.fields as Record<string, { value?: unknown } | undefined>)[k];
+      return typeof v?.value === 'string' ? v.value.trim() : '';
+    };
+    const s = getOcrSettings(db);
+    const engine = engineOf(s, cfg);
+    const meta = { grade: field('grade') || 'یازدهم', lesson: field('lesson') || 'زیست‌شناسی', pages: [] as number[] };
+
+    if (engine !== 'farazin') {
+      const res = await extractPdf(engine, buf);
+      const p = writeBuffer(uploadsDir, 'pdf', buf, '.pdf');
+      const id = Number(
+        db
+          .prepare('INSERT INTO pdf_imports(file, path, status, items, error, meta, created_by) VALUES (?,?,?,?,?,?,?)')
+          .run(f.filename, p, res.ok ? 'extracted' : 'failed', JSON.stringify(res.ok ? res.items : []), res.ok ? null : res.error, JSON.stringify(meta), req.staff!.id).lastInsertRowid,
+      );
+      if (!res.ok) throw bad(res.error);
+      return importDTO(id);
+    }
+
+    if (!farazinKey(db, cfg)) throw bad('کلید API فرازین تنظیم نشده. در «تیم و تنظیمات ← هوش مصنوعی و OCR» واردش کن.');
     const p = writeBuffer(uploadsDir, 'pdf', buf, '.pdf');
-    const res = await extractPdf(cfg.pdfExtractor, buf);
+    let total: number;
+    try {
+      total = await pageCount(path.resolve(uploadsDir, p));
+    } catch (e) {
+      removeUpload(uploadsDir, p);
+      throw bad(e instanceof PopplerMissing ? 'ابزار تبدیل PDF (poppler-utils) روی سرور نصب نیست.' : 'PDF باز نشد؛ شاید خراب یا رمزدار باشه.');
+    }
+    const pages = parsePageList(field('pages'), total);
+    if (typeof pages === 'string') {
+      removeUpload(uploadsDir, p);
+      throw bad(pages);
+    }
+    if (pages.length > s.maxPages) {
+      removeUpload(uploadsDir, p);
+      throw bad(`این PDF ${fa(total)} صفحه داره. هر بار حداکثر ${fa(s.maxPages)} صفحه خونده می‌شه؛ بازه‌ی صفحه‌ها رو مشخص کن.`);
+    }
+    meta.pages = pages;
     const id = Number(
-      db
-        .prepare('INSERT INTO pdf_imports(file, path, status, items, error, created_by) VALUES (?,?,?,?,?,?)')
-        .run(f.filename, p, res.ok ? 'extracted' : 'failed', JSON.stringify(res.ok ? res.items : []), res.ok ? null : res.error, req.staff!.id).lastInsertRowid,
+      db.prepare("INSERT INTO pdf_imports(file, path, status, meta, created_by) VALUES (?,?,'processing',?,?)").run(f.filename, p, JSON.stringify(meta), req.staff!.id).lastInsertRowid,
     );
-    if (!res.ok) throw bad(res.error);
-    return { id, file: f.filename, items: res.items.map((q, i) => ({ ...q, num: i + 1, figureUrl: q.figure ? '/uploads/' + q.figure : null })) };
+    void startOcrJob({ db, cfg, uploadsDir }, id);
+    return importDTO(id);
+  });
+
+  function importDTO(id: number) {
+    const r = db.prepare('SELECT * FROM pdf_imports WHERE id = ?').get(id) as { id: number; file: string; status: string; items: string; meta: string; error: string | null } | undefined;
+    if (!r) throw notFound();
+    const meta = j<ImportMeta>(r.meta, { grade: '', lesson: '', pages: [] });
+    const items = j<(ExtractedQuestion & { srcNum?: number | null; warnings?: string[] })[]>(r.items, []);
+    return {
+      id: r.id,
+      file: r.file,
+      status: r.status,
+      error: r.error,
+      progress: meta.progress ?? null,
+      pages: (meta.pageStates ?? []).map((x) => ({ ...x, imageUrl: x.image ? '/uploads/' + x.image : null, image: undefined })),
+      items: r.status === 'processing' ? [] : items.map((q, i) => ({ ...q, num: q.srcNum ?? i + 1, warnings: q.warnings ?? [], figureUrl: q.figure ? '/uploads/' + q.figure : null })),
+    };
+  }
+
+  /** Poll an import while OCR runs. */
+  app.get('/pdf-imports/:id', async (req) => {
+    view(req);
+    return importDTO(Number((req.params as { id: string }).id));
   });
 
   /** Step 2: answer key + explanations (CSV/XLSX: question number, answer الف–د, explanation). */
@@ -507,7 +569,8 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     const id = Number((req.params as { id: string }).id);
     const imp = db.prepare("SELECT * FROM pdf_imports WHERE id = ? AND status = 'extracted'").get(id) as { items: string } | undefined;
     if (!imp) throw notFound();
-    const items = j<unknown[]>(imp.items, []);
+    const items = j<{ srcNum?: number | null }[]>(imp.items, []);
+    const nums = new Set(items.map((q, i) => q.srcNum ?? i + 1));
     const f = await req.file();
     if (!f) throw bad('فایلی نفرستادی.');
     const rows = await readSheet(f.filename, await readCapped(f, 2 * 1048576, 'حجم فایل بیشتر از ۲ مگابایته.'));
@@ -522,12 +585,12 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
       const v = String(c[1] ?? '').trim();
       const k = answerIndex(v);
       if (!(num >= 1)) return void errors.push({ row, field: 'شماره سؤال', message: 'شماره‌ی سؤال معتبر نیست' });
-      if (num > items.length) return void errors.push({ row, field: 'شماره سؤال', message: 'سؤال ' + fa(num) + ' در PDF نیست' });
+      if (!nums.has(num)) return void errors.push({ row, field: 'شماره سؤال', message: 'سؤال ' + fa(num) + ' در PDF نیست' });
       if (!(k >= 0 && k <= 3)) return void errors.push({ row, field: 'پاسخ', message: 'پاسخ «' + (v || 'خالی') + '» برای سؤال ' + fa(num) + ' معتبر نیست' });
       if (keys[num]) return void errors.push({ row, field: 'شماره سؤال', message: 'سؤال ' + fa(num) + ' تکراریه' });
       keys[num] = { k, exp: (c[2] ?? '').trim() };
     });
-    return { file: f.filename, matched: Object.keys(keys).length, missing: items.length - Object.keys(keys).length, errors, keys };
+    return { file: f.filename, matched: Object.keys(keys).length, missing: Math.max(0, items.length - Object.keys(keys).length), errors, keys };
   });
 
   /** Step 3: commit the reviewed questions. */
@@ -544,6 +607,11 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
       .parse(req.body);
     if (!b.items.length) throw bad('سؤالی انتخاب نشده');
     if (b.items.some((x) => x.answer == null)) throw bad('برای همه‌ی سؤال‌های انتخاب‌شده پاسخ صحیح رو مشخص کن');
+    // OCR output is edited by hand before this: make sure nothing half-read reaches the bank
+    b.items.forEach((x, i) => {
+      if (!x.text.trim() || x.options.length !== 4 || x.options.some((o) => (Array.isArray(o) ? !o[0]?.trim() || !o[1]?.trim() : !o.trim())))
+        throw bad(`سؤال ${fa(i + 1)}ِ انتخاب‌شده متن یا چهار گزینه‌ی کامل نداره.`);
+    });
     const n = db.transaction(() => {
       const ids = b.items.map((q) => {
         const lid = lessonId(db, q.lesson);

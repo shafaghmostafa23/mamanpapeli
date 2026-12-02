@@ -46,8 +46,10 @@ export const post = <T>(p: string, b?: unknown) => req<T>('POST', p, b ?? {});
 export const put = <T>(p: string, b?: unknown) => req<T>('PUT', p, b ?? {});
 export const patch = <T>(p: string, b?: unknown) => req<T>('PATCH', p, b ?? {});
 export const del = <T>(p: string) => req<T>('DELETE', p);
-export const upload = <T>(p: string, f: File) => {
+export const upload = <T>(p: string, f: File, fields: Record<string, string> = {}) => {
   const fd = new FormData();
+  // fields first: the server reads them together with the file
+  for (const [k, v] of Object.entries(fields)) fd.append(k, v);
   fd.append('file', f);
   return req<T>('POST', p, fd);
 };

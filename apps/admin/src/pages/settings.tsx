@@ -5,6 +5,7 @@ import { useAdmin } from '../app';
 import { ApiError, del, fileUrl, get, post, put, upload } from '../api';
 import { Avatar, Dialog, Icon, Labeled, Seg, btnGhost, btnPrimary, card, input, linkBtn } from '../ui';
 import { TextStudio } from './texts';
+import { OcrSettings } from './ocr';
 
 const wrap: React.CSSProperties = { maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 20, animation: 'adIn .25s ease' };
 const RO = () => (
@@ -306,7 +307,7 @@ function AccessEditor({ d, setD, roles }: { d: Draft; setD: (d: Draft) => void; 
 }
 
 export function Team() {
-  const { setTitle, acc, toast, fail, me } = useAdmin();
+  const { setTitle, acc, toast, fail, me, ownerish } = useAdmin();
   const [members, setMembers] = useState<Member[] | null>(null);
   const [inv, setInv] = useState<(Draft & { phone: string }) | null>(null);
   const [edit, setEdit] = useState<(Draft & { m: Member }) | null>(null);
@@ -376,6 +377,7 @@ export function Team() {
             </table>
           </div>
         </div>
+        {ownerish ? <OcrSettings /> : null}
       </div>
       {inv ? (
         <Dialog title="افزودن عضو" width={560} onClose={() => setInv(null)} err={err} footer={<>

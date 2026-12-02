@@ -5,7 +5,7 @@ Konkur practice product, Persian and RTL throughout. The repo is a pnpm monorepo
 | Path | What | Stack |
 |---|---|---|
 | `apps/student` | Student mobile app (design: Student App v3) | Expo SDK 58 · React Native 0.88 · TypeScript |
-| `apps/admin` | Admin panel (design: Admin v4, without OCR) | React 19 · Vite · TypeScript |
+| `apps/admin` | Admin panel (design: Admin v4) | React 19 · Vite · TypeScript |
 | `apps/api` | REST API under `/api/v1` | Fastify 5 · SQLite (better-sqlite3) · JWT |
 | `packages/shared` | Tokens, Persian formatting, points engine, question formatting, API types | TypeScript (consumed as source) |
 
@@ -48,7 +48,8 @@ EXPO_PUBLIC_API_URL=http://<your-LAN-IP>:4000 pnpm dev:student   # Expo; press w
 | `UPLOADS_DIR` | `uploads` | Avatars, figures, assets, PDFs (served at `/uploads`) |
 | `JWT_SECRET` | dev value | **Required** when `NODE_ENV=production` |
 | `CORS_ORIGINS` | all | Comma-separated list |
-| `PDF_EXTRACTOR` | `none` | `none`: PDF import explains that OCR isn't enabled yet. `sample`: demo mode, where any PDF yields the 8 sample konkur questions (the prototype's behaviour). |
+| `PDF_EXTRACTOR` | `none` | Default PDF engine until one is picked in the admin. `none`: PDF import explains that OCR isn't enabled. `sample`: demo mode, where any PDF yields the 8 sample konkur questions. `farazin`: real OCR (see «OCR» below). |
+| `FARAZIN_API_KEY` | — | Optional fallback for the Farazin key. Prefer the admin panel, which stores it encrypted. |
 | `SEED` | on in dev | Seeds an **empty** DB on start. Dev: on unless `SEED=0`. Production: only with `SEED=1` (demo data has default passwords). |
 | `SQLITE_DRIVER` | `node` | `node` = Node's built-in `node:sqlite` (no native addon). `better` = better-sqlite3. |
 | `HOST` | `0.0.0.0` | Use `127.0.0.1` in production behind Nginx |
@@ -103,7 +104,7 @@ The student first picks تستی or تشریحی, then name and goal, then one o
 
 Student (`/api/v1`): `GET /config`, `POST /auth/signup|login`, `GET /me`, `POST /me/avatar|password`, `POST /builder/availability`, `POST /exams`, `POST /exams/:id/retake`, `GET /exams/:id/session`, `PUT /exams/:id/progress`, `POST /exams/:id/submit`, `GET /exams`, `GET|DELETE /exams/:id`, `GET /competition`, `GET|POST /chat`, `POST /chat/read`, `GET /notifications`, `POST /notifications/read`, `GET|POST|DELETE /profile-request`.
 
-Admin (`/api/v1/admin`): `POST /auth/login`, `POST /auth/join/check`, `POST /auth/join`, `GET|PATCH /me`, `POST /me/photo`, `GET /dashboard`, `GET /requests`, `POST /requests/:id/approve|reject`, `GET /students`, `GET /mentees`, `GET /students/:id`, `PUT /students/:id/mentor|password`, `GET|POST /students/:id/chat`, `GET /team`, `GET /mentors`, `POST /team/invite`, `PUT|DELETE /team/:id`, `GET|POST|PUT|DELETE /questions…`, `POST /figures`, `GET /structure`, `POST /structure/chapters|topics`, `GET|PUT /settings/scoring`, `POST /simulate`, `POST /import/:kind/validate|commit`, `POST /pdf-imports`, `POST /pdf-imports/:id/key|commit`, `GET /assets`, `POST /assets/:slot`, `PUT /assets/:slot/live`, `DELETE /assets/:slot/:id`, `PUT /support`.
+Admin (`/api/v1/admin`): `POST /auth/login`, `POST /auth/join/check`, `POST /auth/join`, `GET|PATCH /me`, `POST /me/photo`, `GET /dashboard`, `GET /requests`, `POST /requests/:id/approve|reject`, `GET /students`, `GET /mentees`, `GET /students/:id`, `PUT /students/:id/mentor|password`, `GET|POST /students/:id/chat`, `GET /team`, `GET /mentors`, `POST /team/invite`, `PUT|DELETE /team/:id`, `GET|POST|PUT|DELETE /questions…`, `POST /figures`, `GET /structure`, `POST /structure/chapters|topics`, `GET|PUT /settings/scoring`, `POST /simulate`, `POST /import/:kind/validate|commit`, `POST /pdf-imports`, `GET /pdf-imports/:id`, `POST /pdf-imports/:id/key|commit`, `GET|PUT /settings/ocr`, `PUT|DELETE /settings/ocr/key`, `POST /settings/ocr/test`, `GET /assets`, `POST /assets/:slot`, `PUT /assets/:slot/live`, `DELETE /assets/:slot/:id`, `PUT /support`.
 
 Permissions:
 
@@ -116,13 +117,36 @@ Permissions:
 
 ```bash
 pnpm --filter @mp/shared test     # formatting, jalali, stem/option layout, points engine, weights
-pnpm --filter @mp/api test        # end-to-end API flows on an in-memory DB
+pnpm --filter @mp/api test        # end-to-end API flows on an in-memory DB; OCR against a local Farazin mock (needs poppler-utils)
 pnpm typecheck
 ```
 
-## Not in this phase
+## OCR (PDF → questions)
 
-- **OCR.** The OCR settings page, engines and adapters are out of scope (PRD §5). So is the Team «هوش مصنوعی و API» key-management tab, which is part of the same work. PDF import keeps its 3-step flow behind a pluggable extractor in `apps/api/src/pdf.ts`. Without OCR it reports that extraction isn't available.
+PDF import («بانک سؤال ← ورود از PDF») uses [Farazin](https://farazinapi.ir)'s Persian OCR API.
+
+**Setup.** On the server: `apt-get install -y poppler-utils` (`deploy.sh` installs it when missing). In the admin, an Owner or Super Admin opens «تیم و تنظیمات ← هوش مصنوعی و OCR», picks «OCR فرازین», pastes the API key and saves. The key is stored AES-256-GCM-encrypted under a key derived from `JWT_SECRET`, is never returned to the panel or written to logs, and only travels in the `X-API-Key` header. If `JWT_SECRET` changes, the panel asks for the key again. The server must reach `farazinapi.ir`, which may refuse connections from outside Iran (`deploy/check.sh` checks this).
+
+**Flow.**
+1. Upload a PDF with an optional page list (`۲۱، ۳۱` or `40-45`; empty = all, capped by «حداکثر صفحه در هر بار»).
+2. The server renders each page with `pdftoppm` (default 300 DPI, grayscale JPEG) and sends it as base64 to `POST /api/v3/uncategorized/general/persian-ocr`, in the background. The admin polls `GET /pdf-imports/:id`. A 401/402/403 stops the job after the first page so no more paid requests are spent. 429 and 5xx are retried.
+3. `src/ocr/parse.ts` turns the text into questions. It reads booklet numbers (`۲۱-`), options `۱)`–`۴)` (one per line or several per line), statements `الف)`–`د)`, lesson/grade labels, and questions that continue on the next page. When the service returns word boxes, two-column pages are read right column first, and tall gaps inside a question are cropped as figures.
+4. The answer key is matched by the **booklet's** question numbers. In review each question's text, statements, options and figure can be edited, and the page image opens from «صفحه‌ی n». Incomplete questions start unselected and can't be committed.
+
+Farazin hasn't published the full response schema, so `normalizeOcrResponse` accepts the common shapes (text under `text`/`result`/`data`…, words or lines with `bbox`/`box`/polygon). If the service needs an option for word boxes, add it under «فیلدهای اضافه‌ی درخواست» as JSON. «فرمت عکس» `auto` sends plain base64 and falls back to a data URI if the body is rejected.
+
+**Testing for real.** In the panel, «تست زنده» OCRs one image or PDF page and compares it with the PDF's own text layer (character error rate, word recall, numbers, Latin/formula tokens), with the raw JSON for inspection. From a shell, without printing the key:
+
+```bash
+read -rs FARAZIN_API_KEY && export FARAZIN_API_KEY
+pnpm --filter @mp/api ocr-test /path/konkur.pdf --pages 21,31 --out /tmp/ocr-21-31
+```
+
+This writes the page images, OCR text, text layer, raw responses, parsed `questions.json` and `report.md`. Pass `--ref a.txt,b.txt` (hand-typed pages) for a fair score when the PDF's text layer is broken. Without `FARAZIN_API_KEY` it uses the key saved in the panel (`DB_FILE` and the same `JWT_SECRET` needed).
+
+Admin endpoints: `GET|PUT /settings/ocr`, `PUT|DELETE /settings/ocr/key` (write-only), `POST /settings/ocr/test`, `GET /pdf-imports/:id`.
+
+## Not in this phase
 - **SMS.** There is no SMS. Invites are recorded and the invitee signs up with the same phone in the panel. Password resets done by staff need to be passed on to the student manually.
 - **Lottie.** Lottie JSON uploaded for the loading and celebration slots is stored and served, but the app plays GIF/PNG only. A JSON animation falls back to the bundled mascot until a Lottie player is added.
 - **Competition groups.** Groups are seeded and stored (`comp_groups`). There is no admin screen for editing them yet, and students without a group are ranked within their grade and field.
