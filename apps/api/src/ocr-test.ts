@@ -11,7 +11,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadConfig } from './core.ts';
 import { openDb } from './db.ts';
-import { farazinKey, getOcrSettings, OCR_DEFAULTS, type OcrSettings } from './ocr/config.ts';
+import { getOcrSettings, OCR_DEFAULTS, type OcrEngine, type OcrSettings } from './ocr/config.ts';
+import { engineProblem, isOcrEngine, ocrKeys, type OcrKeys } from './ocr/engine.ts';
 import { compareTexts, type CompareReport } from './ocr/compare.ts';
 import { ocrPdfPage, parsePageList } from './ocr/jobs.ts';
 import { pageLines, parsePages } from './ocr/parse.ts';
@@ -30,17 +31,20 @@ if (!pdf || !fs.existsSync(pdf)) {
 
 const cfg = loadConfig({ ...process.env, JWT_SECRET: process.env.JWT_SECRET || 'cli-does-not-sign' });
 let settings: OcrSettings = { ...OCR_DEFAULTS };
-let key = cfg.farazinKeyEnv;
+let keys: OcrKeys = { farazin: cfg.farazinKeyEnv, mistral: cfg.mistralKeyEnv };
 let lessons: string[] = ['زیست‌شناسی', 'ریاضی', 'فیزیک', 'شیمی', 'زمین‌شناسی', 'ادبیات فارسی', 'عربی', 'دین و زندگی', 'زبان انگلیسی'];
 if (fs.existsSync(cfg.dbFile)) {
   const db = openDb(cfg.dbFile);
   settings = getOcrSettings(db);
-  key = farazinKey(db, cfg);
+  keys = ocrKeys(db, cfg);
   lessons = (db.prepare('SELECT name FROM lessons').all() as { name: string }[]).map((r) => r.name);
   db.close();
 }
-if (!key) {
-  console.error('No key. Set FARAZIN_API_KEY (read -rs FARAZIN_API_KEY && export FARAZIN_API_KEY) or save it in the admin panel.');
+// --engine farazin | tesseract | mistral (default: the one saved in the panel, else farazin)
+const engine = (opt('engine') ?? (settings.engine && isOcrEngine(settings.engine) ? settings.engine : 'farazin')) as OcrEngine;
+const problem = isOcrEngine(engine) ? engineProblem(engine, keys) : 'Unknown engine ' + engine;
+if (problem) {
+  console.error(problem + ' (or set FARAZIN_API_KEY / MISTRAL_API_KEY with: read -rs NAME && export NAME)');
   process.exit(1);
 }
 if (opt('dpi')) settings.dpi = Number(opt('dpi'));
@@ -60,7 +64,7 @@ const refs = (opt('ref') ?? '').split(',').filter(Boolean);
 const out = path.resolve(opt('out') ?? 'ocr-test-out');
 fs.mkdirSync(out, { recursive: true });
 
-const report: string[] = [`# OCR test: ${path.basename(pdf)}`, '', `endpoint: ${settings.endpoint} · dpi: ${settings.dpi} · pages: ${pages.join(', ')}`, ''];
+const report: string[] = [`# OCR test: ${path.basename(pdf)}`, '', `engine: ${engine} · endpoint: ${engine === 'mistral' ? settings.mistralEndpoint : settings.endpoint} · dpi: ${settings.dpi} · pages: ${pages.join(', ')}`, ''];
 const rows: string[] = ['| page | ms | chars | boxes | reference | CER | word recall | numbers | Latin/formula |', '|---|---|---|---|---|---|---|---|---|'];
 const detail: string[] = [];
 const parsedIn: { page: number; text: string; words: Parameters<typeof pageLines>[1]; w: number }[] = [];
@@ -68,7 +72,7 @@ const parsedIn: { page: number; text: string; words: Parameters<typeof pageLines
 for (const [i, page] of pages.entries()) {
   process.stdout.write(`page ${page} … `);
   try {
-    const { image, size, res } = await ocrPdfPage(pdf, page, settings, key);
+    const { image, size, res } = await ocrPdfPage(pdf, page, settings, engine, keys);
     const layer = await pageText(pdf, page).catch(() => '');
     const ref = refs[i] ? fs.readFileSync(refs[i]!, 'utf8') : layer;
     const refName = refs[i] ? path.basename(refs[i]!) : layer.trim() ? 'PDF text layer' : '—';

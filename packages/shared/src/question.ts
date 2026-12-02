@@ -54,7 +54,9 @@ export function parseOption(o: OptionValue | null | undefined):
  */
 export function optionColumns(options: OptionValue[], cols?: number | null): 1 | 2 | 4 {
   if (cols === 1 || cols === 2 || cols === 4) return cols;
-  const mx = Math.max(0, ...options.map((o) => (typeof o === 'string' && !parseOption(o).frac ? o.length : 4)));
+  // a picture counts by its width (≈ 9px per character)
+  const len = (o: string) => (/\[\[img:/.test(o) ? o.replace(/\[\[img:[^|\]]+\|(\d+)\|\d+\]\]/g, (_, w: string) => 'x'.repeat(Math.ceil(Number(w) / 9))).length : o.length);
+  const mx = Math.max(0, ...options.map((o) => (typeof o === 'string' && !parseOption(o).frac ? len(o) : 4)));
   return mx <= 6 ? 4 : mx <= 24 ? 2 : 1;
 }
 
@@ -75,3 +77,39 @@ export function difficultyView(
   return { label: n, level: DIFFICULTIES.indexOf(n), bg, fg, weight: weights[n] ?? 1 };
 }
 export const difficultyLabel = (d: string | null | undefined) => normDifficulty(d) ?? UNKNOWN_DIFFICULTY;
+
+// ---------- pictures inside text ----------
+// Questions read from a PDF keep formulas that can't be typed (stacked fractions, exponents) and
+// small pictures inside options as images. They're written into the text as
+//   [[img:<uploads path>|<width>|<height>]]      (display size in px at 1×)
+// so the stem / option stays one string in the bank, Excel exports and the API.
+
+export interface ImgRef {
+  path: string;
+  w: number;
+  h: number;
+}
+export type TextBlock = { k: 'text'; t: string } | ({ k: 'img' } & ImgRef);
+const IMG_RE = /\[\[img:([^|\]\s]+)\|(\d+)\|(\d+)\]\]/g;
+
+export const imgToken = (path: string, w: number, h: number) => `[[img:${path}|${Math.round(w)}|${Math.round(h)}]]`;
+export const hasImgToken = (s: string | null | undefined) => !!s && /\[\[img:/.test(s);
+
+/** Splits text into text runs and pictures, in order. */
+export function textBlocks(s: string | null | undefined): TextBlock[] {
+  const out: TextBlock[] = [];
+  const str = String(s ?? '');
+  let last = 0;
+  for (const m of str.matchAll(IMG_RE)) {
+    const before = str.slice(last, m.index).replace(/^\n+|\n+$/g, '');
+    if (before.trim()) out.push({ k: 'text', t: before });
+    out.push({ k: 'img', path: m[1]!, w: Number(m[2]), h: Number(m[3]) });
+    last = m.index! + m[0].length;
+  }
+  const rest = str.slice(last).replace(/^\n+|\n+$/g, '');
+  if (rest.trim() || !out.length) out.push({ k: 'text', t: rest });
+  return out;
+}
+
+/** Text with pictures replaced by a short label (lists, search, exports). */
+export const plainText = (s: string | null | undefined, label = '[فرمول]') => String(s ?? '').replace(IMG_RE, ' ' + label + ' ').replace(/\s{2,}/g, ' ').trim();

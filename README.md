@@ -48,8 +48,9 @@ EXPO_PUBLIC_API_URL=http://<your-LAN-IP>:4000 pnpm dev:student   # Expo; press w
 | `UPLOADS_DIR` | `uploads` | Avatars, figures, assets, PDFs (served at `/uploads`) |
 | `JWT_SECRET` | dev value | **Required** when `NODE_ENV=production` |
 | `CORS_ORIGINS` | all | Comma-separated list |
-| `PDF_EXTRACTOR` | `none` | Default PDF engine until one is picked in the admin. `none`: PDF import explains that OCR isn't enabled. `sample`: demo mode, where any PDF yields the 8 sample konkur questions. `farazin`: real OCR (see «OCR» below). |
+| `PDF_EXTRACTOR` | `none` | Default OCR engine until one is picked in the admin: `none` (text PDFs only), `tesseract`, `mistral`, `farazin`, `sample` (demo). See «PDF import» below. |
 | `FARAZIN_API_KEY` | — | Optional fallback for the Farazin key. Prefer the admin panel, which stores it encrypted. |
+| `MISTRAL_API_KEY` | — | Optional fallback for the Mistral OCR key (foreign engine). Prefer the admin panel. |
 | `SEED` | on in dev | Seeds an **empty** DB on start. Dev: on unless `SEED=0`. Production: only with `SEED=1` (demo data has default passwords). |
 | `SQLITE_DRIVER` | `node` | `node` = Node's built-in `node:sqlite` (no native addon). `better` = better-sqlite3. |
 | `HOST` | `0.0.0.0` | Use `127.0.0.1` in production behind Nginx |
@@ -121,25 +122,28 @@ pnpm --filter @mp/api test        # end-to-end API flows on an in-memory DB; OCR
 pnpm typecheck
 ```
 
-## OCR (PDF → questions)
+## PDF import (PDF → questions)
 
-PDF import («بانک سؤال ← ورود از PDF») uses [Farazin](https://farazinapi.ir)'s Persian OCR API.
+«بانک سؤال ← ورود از PDF». Each page is read the most exact way available:
 
-**Setup.** On the server: `apt-get install -y poppler-utils` (`deploy.sh` installs it when missing). In the admin, an Owner or Super Admin opens «تیم و تنظیمات ← هوش مصنوعی و OCR», picks «OCR فرازین», pastes the API key and saves. The key is stored AES-256-GCM-encrypted under a key derived from `JWT_SECRET`, is never returned to the panel or written to logs, and only travels in the `X-API-Key` header. If `JWT_SECRET` changes, the panel asks for the key again. The server must reach `farazinapi.ir`, which may refuse connections from outside Iran (`deploy/check.sh` checks this).
+1. **The PDF's own text layer** (on by default, «اول متن داخل خود PDF»). PDFs exported from an exam editor carry real text. Words and their boxes come from `pdftotext -bbox-layout`, embedded pictures from `pdftohtml -xml` (`src/ocr/textlayer.ts`). Visual-order Persian is put back in reading order, the broken «لا» ligature («اختالف») and split ZWNJ words are repaired, and stray LaTeX (`$۳\times {{۱۰}^{-۲}}$`) becomes readable text (`latex.ts`). Nothing leaves the server and nothing is paid for.
+2. **OCR**, only for pages without text (scanned). The engine is picked in «تیم و تنظیمات ← هوش مصنوعی و OCR»:
+   - `tesseract`: **self-hosted** Tesseract 5 with the Persian model (`apt-get install -y tesseract-ocr tesseract-ocr-fas`; `deploy.sh` installs it). Free, offline, word boxes.
+   - `mistral`: **foreign** Mistral OCR (`POST {endpoint}` with `{ model, document: { type: 'image_url', image_url } }`, `Authorization: Bearer`). Reads formulas as LaTeX. The endpoint is configurable, so a gateway with the same API (e.g. AvalAI `/v1/ocr`) works when `api.mistral.ai` isn't reachable from Iran. Key: panel or `MISTRAL_API_KEY`.
+   - `farazin`: Farazin's Persian OCR (Iran). Its `persian-ocr` service currently answers 404 «سرویس هنوز پیاده‌سازی نشده».
+   - `none`: text PDFs only. `sample`: demo questions.
 
-**Flow.**
-1. Upload a PDF with an optional page list (`۲۱، ۳۱` or `40-45`; empty = all, capped by «حداکثر صفحه در هر بار»).
-2. The server renders each page with `pdftoppm` (default 300 DPI, grayscale JPEG) and sends it as base64 to `POST /api/v3/uncategorized/general/persian-ocr`, in the background. The admin polls `GET /pdf-imports/:id`. A 401/402/403 stops the job after the first page so no more paid requests are spent. 429 and 5xx are retried.
-3. `src/ocr/parse.ts` turns the text into questions. It reads booklet numbers (`۲۱-`), options `۱)`–`۴)` (one per line or several per line), statements `الف)`–`د)`, lesson/grade labels, and questions that continue on the next page. When the service returns word boxes, two-column pages are read right column first, and tall gaps inside a question are cropped as figures.
-4. The answer key is matched by the **booklet's** question numbers. In review each question's text, statements, options and figure can be edited, and the page image opens from «صفحه‌ی n». Incomplete questions start unselected and can't be committed.
+**Booklets** laid out as a «ردیف | سوال» table (`booklet.ts`): the number column gives each question's area; lesson headings («زیست شناسی ۳», «فیزیک ۱ دهم تجربی») set lesson and grade (book ۱/۲/۳ = دهم/یازدهم/دوازدهم); options ۱)–۴) are found by position (one column, 2×2 or a row); الف/ب/ج statements become statements, while آ/ب/پ/ت items stay in the text because options refer to them. Embedded pictures become the figure, or an option's picture when they sit inside an option. Typeset formulas (stacked fractions, exponents, isotope indices) are **cropped from the page** and stored in the text as `[[img:<path>|<w>|<h>]]`; stacked number options become fractions. Other layouts go through the line parser (`parse.ts`).
 
-Farazin hasn't published the full response schema, so `normalizeOcrResponse` accepts the common shapes (text under `text`/`result`/`data`…, words or lines with `bbox`/`box`/polygon). If the service needs an option for word boxes, add it under «فیلدهای اضافه‌ی درخواست» as JSON. «فرمت عکس» `auto` sends plain base64 and falls back to a data URI if the body is rejected.
+**Review.** The admin sees the counts (questions, with picture/chart, with formula, with both), filters by them, compares each question with its crop from the PDF, edits text/options/figure, and sets lesson, chapter, topic and difficulty (chapter/topic are suggested from similar questions already in the bank; bulk setting per filter). The answer key comes from Excel/CSV (`شماره سؤال, پاسخ, پاسخ تشریحی`; a sample with this file's numbers can be downloaded) or by hand. **Approval is blocked** while a selected question has no answer, is incomplete, has no valid lesson, or is a duplicate (normalised text + options, against the bank and within the file); the server checks the same rules.
+
+`[[img:…]]` tokens are rendered by the student app (`ui/Question.tsx`), the admin preview and the student-detail view; `plainText()` shows them as «[فرمول]» in lists.
 
 **Testing for real.** In the panel, «تست زنده» OCRs one image or PDF page and compares it with the PDF's own text layer (character error rate, word recall, numbers, Latin/formula tokens), with the raw JSON for inspection. From a shell, without printing the key:
 
 ```bash
 read -rs FARAZIN_API_KEY && export FARAZIN_API_KEY
-pnpm --filter @mp/api ocr-test /path/konkur.pdf --pages 21,31 --out /tmp/ocr-21-31
+pnpm --filter @mp/api ocr-test /path/konkur.pdf --pages 21,31 --out /tmp/ocr-21-31 [--engine tesseract|mistral|farazin]
 ```
 
 This writes the page images, OCR text, text layer, raw responses, parsed `questions.json` and `report.md`. Pass `--ref a.txt,b.txt` (hand-typed pages) for a fair score when the PDF's text layer is broken. Without `FARAZIN_API_KEY` it uses the key saved in the panel (`DB_FILE` and the same `JWT_SECRET` needed).

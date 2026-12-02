@@ -18,6 +18,8 @@ import {
   rebalanceWeights,
   sourceChip,
   stemParts,
+  textBlocks,
+  plainText,
   type AdminQuestionDTO,
   type Taxonomy,
   type ImportRowError,
@@ -36,6 +38,38 @@ export interface StructData { lessons: string[]; lessonFields: Record<string, st
 export interface StructNode { grade: string; lesson: string; questions: number; chapters: { id: number; name: string; questions: number; topics: { id: number; name: string; questions: number }[] }[] }
 
 /** Phone preview of a question as the student app renders it. */
+/** Text with pictures cut from a PDF ([[img:…]] tokens), as the app shows them. */
+export function RichText({ text, scale = 0.8 }: { text: string; scale?: number }) {
+  return (
+    <>
+      {textBlocks(text).map((b, i) =>
+        b.k === 'img' ? (
+          <img key={i} src={fileUrl('/uploads/' + b.path) ?? ''} alt="فرمول" style={{ width: b.w * scale, maxWidth: '100%', height: 'auto', display: 'block', margin: '2px 0' }} />
+        ) : (
+          <span key={i} style={{ whiteSpace: 'pre-line' }}>{b.t}</span>
+        ),
+      )}
+    </>
+  );
+}
+export function RichStem({ text }: { text: string }) {
+  return (
+    <>
+      {textBlocks(text).map((b, i) =>
+        b.k === 'img' ? (
+          <img key={i} src={fileUrl('/uploads/' + b.path) ?? ''} alt="فرمول" style={{ width: b.w * 0.85, maxWidth: '100%', height: 'auto', display: 'block', margin: '4px 0' }} />
+        ) : (
+          <div key={i} style={{ whiteSpace: 'pre-line' }}>
+            {stemParts(b.t).map((p, j) => (
+              <span key={j} style={p.em ? { textDecoration: 'underline', textUnderlineOffset: 5, fontWeight: 800 } : p.ltr ? { direction: 'ltr', unicodeBidi: 'isolate', whiteSpace: 'nowrap', display: 'inline-block' } : undefined}>{p.t}</span>
+            ))}
+          </div>
+        ),
+      )}
+    </>
+  );
+}
+
 export function QPreview({ q, mark }: { q: { grade: string; lesson: string; text: string; statements: string[]; options: OptionValue[]; cols?: number | null; figureUrl?: string | null; answer?: number | null; kind?: string; answerText?: string | null; seconds?: number | null }; mark?: boolean }) {
   // the app always stacks options one under another
   const cols = 1;
@@ -47,9 +81,7 @@ export function QPreview({ q, mark }: { q: { grade: string; lesson: string; text
         <span style={{ fontSize: 11.5, fontWeight: 700, color: '#4E4250', background: 'rgba(255,255,255,.8)', padding: '4px 10px', borderRadius: 9 }}>{sourceChip(q.lesson, q.grade)}</span>
       </div>
       <div style={{ fontSize: 14, fontWeight: 700, lineHeight: 1.95, marginTop: 10, textWrap: 'pretty' } as React.CSSProperties}>
-        {stemParts(q.text).map((p, i) => (
-          <span key={i} style={p.em ? { textDecoration: 'underline', textUnderlineOffset: 5, fontWeight: 800 } : p.ltr ? { direction: 'ltr', unicodeBidi: 'isolate', whiteSpace: 'nowrap', display: 'inline-block' } : undefined}>{p.t}</span>
-        ))}
+        <RichStem text={q.text} />
       </div>
       {q.statements.length ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6, padding: '9px 11px', borderRadius: 13, background: 'rgba(255,255,255,.65)' }}>
@@ -90,7 +122,7 @@ export function QPreview({ q, mark }: { q: { grade: string; lesson: string; text
                   <span>{p.den}</span>
                 </span>
               ) : (
-                <span style={{ fontSize: 12, lineHeight: 1.6, color: '#2A1F2D' }}>{p.text}</span>
+                <span style={{ fontSize: 12, lineHeight: 1.6, color: '#2A1F2D', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}><RichText text={p.text} /></span>
               )}
             </div>
           );
@@ -204,7 +236,7 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
                     {fig ? <span style={{ fontSize: 11, color: '#2E8478' }}>شکل‌دار</span> : null}
                     {x.pdf ? <span style={{ fontSize: 11, color: '#A52862' }}>از PDF</span> : null}
                   </div>
-                  <div style={{ fontSize: 14, lineHeight: 1.85 }}>{x.text}</div>
+                  <div style={{ fontSize: 14, lineHeight: 1.85 }}><RichStem text={x.text} /></div>
                   <div style={{ fontSize: 12, color: '#857685', marginTop: 2 }}>{[x.grade, x.lesson, x.chapter || 'بدون فصل', x.topic, x.source, x.year && fa(x.year), x.difficulty].filter(Boolean).join(' · ')}</div>
                 </div>
                 <div style={{ textAlign: 'left', whiteSpace: 'nowrap' }}>
@@ -230,7 +262,7 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
       </div>
       {modal === 'add' ? <AddQuestion struct={struct} initGrade={f.g[0]} initLesson={f.l[0]} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
       {modal === 'xl' ? <ExcelModal kind="questions" onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
-      {modal === 'pdf' ? <PdfModal lessons={struct.lessons} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
+      {modal === 'pdf' ? <PdfModal lessons={struct.lessons} tree={struct.tree} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
     </div>
   );
 }
@@ -786,7 +818,7 @@ function Scoring({ canBank, lessons }: { canBank: boolean; lessons: string[] }) 
               {simRes.sample.map((x, i) => (
                 <div key={i} style={{ fontSize: 12.5, display: 'flex', gap: 8 }}>
                   <span style={{ color: '#857685' }}>{fa(i + 1)}</span>
-                  <span style={{ flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{x.text}</span>
+                  <span style={{ flex: 1, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{plainText(x.text)}</span>
                   <span style={{ color: '#857685', whiteSpace: 'nowrap' }}>{x.grade} · {x.lesson}</span>
                 </div>
               ))}

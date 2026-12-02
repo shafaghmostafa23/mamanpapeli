@@ -1,20 +1,35 @@
-// Background OCR of an uploaded PDF: render pages → Farazin OCR → questions (+ figure crops).
+// Background reading of an uploaded PDF → questions for review.
+//
+// Each page is read the most exact way available:
+//   1. its own text layer (PDFs exported from an editor): exact text, option positions, embedded
+//      pictures and typeset formulas. Free, nothing leaves the server.
+//   2. otherwise OCR with the engine picked in the admin (Farazin / Tesseract / Mistral).
+// Booklets laid out as a «ردیف | سوال» table go through booklet.ts; anything else through the
+// line-based parser (parse.ts). Formulas that can't be typed and pictures inside options are
+// cropped from the page and written into the text as [[img:…]] tokens.
 // Progress is kept on the pdf_imports row (status 'processing', meta.progress) so the admin can poll.
 import path from 'node:path';
+import { imgToken, type OptionValue } from '@mp/shared';
 import type { DB } from '../db.ts';
 import { j } from '../db.ts';
 import type { Config } from '../core.ts';
 import type { ExtractedQuestion } from '../pdf.ts';
 import { lessons as allLessons } from '../repo.ts';
 import { writeBuffer, imageSize } from '../uploads.ts';
-import { farazinKey, getOcrSettings, type OcrSettings } from './config.ts';
-import { farazinOcr, OcrError, type OcrResult, type OcrWord } from './farazin.ts';
+import { engineOf, getOcrSettings, type OcrEngine, type OcrSettings } from './config.ts';
+import { engineProblem, isOcrEngine, ocrImage, ocrKeys, type OcrKeys } from './engine.ts';
+import { OcrError, type OcrResult, type OcrWord } from './farazin.ts';
 import { figureGaps, pageLines, parsePages, type Line } from './parse.ts';
 import { renderPage } from './poppler.ts';
+import { cleanLayerText, hasTextLayer, readPageLayout, type Box, type PageLayout } from './textlayer.ts';
+import { parseBookletPage, type BookletQuestion, type OptPiece } from './booklet.ts';
+import { lessonFromHeading } from './lessons.ts';
 
 export interface PageState {
   page: number;
   status: 'waiting' | 'done' | 'failed';
+  /** text: the PDF's own text layer · ocr: read by the OCR engine */
+  source?: 'text' | 'ocr';
   ms?: number;
   chars?: number;
   boxes?: number;
@@ -29,9 +44,19 @@ export interface ImportMeta {
   progress?: { total: number; done: number; failed: number };
   pageStates?: PageState[];
   format?: 'base64' | 'dataUri';
+  engine?: OcrEngine;
 }
 /** Extracted question as stored on the import (the shape the admin reviews). */
-export type ImportItem = ExtractedQuestion & { srcNum: number | null; warnings: string[] };
+export type ImportItem = ExtractedQuestion & {
+  srcNum: number | null;
+  warnings: string[];
+  hasImage?: boolean;
+  hasFormula?: boolean;
+  /** crop of the question as printed in the PDF (uploads path) */
+  srcImage?: string | null;
+  /** lesson heading as printed («زیست شناسی ۳») */
+  heading?: string | null;
+};
 
 export interface PageOcr {
   page: number;
@@ -42,10 +67,10 @@ export interface PageOcr {
 }
 
 /** Renders one page and runs OCR on it. Shared by the import job, the panel's test and the CLI. */
-export async function ocrPdfPage(pdfFile: string, page: number, s: OcrSettings, key: string, fetchImpl?: typeof fetch): Promise<{ image: Buffer; size: { w: number; h: number }; res: OcrResult }> {
+export async function ocrPdfPage(pdfFile: string, page: number, s: OcrSettings, engine: OcrEngine, keys: OcrKeys, fetchImpl?: typeof fetch): Promise<{ image: Buffer; size: { w: number; h: number }; res: OcrResult }> {
   const image = await renderPage(pdfFile, page, { dpi: s.dpi, format: 'jpeg', gray: true });
   const size = imageSize(image) ?? { w: 0, h: 0 };
-  const res = await farazinOcr(image, 'image/jpeg', { endpoint: s.endpoint, apiKey: key, imageFormat: s.imageFormat, extra: s.extra, fetchImpl });
+  const res = await ocrImage(engine, s, keys, image, 'image/jpeg', fetchImpl);
   return { image, size, res };
 }
 
@@ -86,45 +111,63 @@ export function startOcrJob(d: JobDeps, id: number) {
   running.add(id);
   return runJob(d, id)
     .catch((e) => {
-      d.db.prepare("UPDATE pdf_imports SET status = 'failed', error = ? WHERE id = ?").run('پردازش OCR متوقف شد: ' + String((e as Error).message).slice(0, 300), id);
+      d.db.prepare("UPDATE pdf_imports SET status = 'failed', error = ? WHERE id = ?").run('خوندن PDF متوقف شد: ' + String((e as Error).message).slice(0, 300), id);
     })
     .finally(() => running.delete(id));
 }
+
+/** Crops render at this resolution; tokens carry the display size (≈ 1.33 px per PDF point). */
+const CROP_DPI = 220;
+const PX_PER_PT = 1.33;
 
 async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
   const row = db.prepare('SELECT * FROM pdf_imports WHERE id = ?').get(id) as { path: string; meta: string } | undefined;
   if (!row) return;
   const meta = j<ImportMeta>(row.meta, { grade: '', lesson: '', pages: [] });
   const s = getOcrSettings(db);
-  const key = farazinKey(db, cfg);
+  const engine = engineOf(s, cfg);
+  const keys = ocrKeys(db, cfg);
   const pdfFile = path.resolve(uploadsDir, row.path);
   const states: PageState[] = meta.pages.map((page) => ({ page, status: 'waiting' }));
   const save = () => {
     const done = states.filter((x) => x.status !== 'waiting').length;
     const failed = states.filter((x) => x.status === 'failed').length;
-    db.prepare('UPDATE pdf_imports SET meta = ? WHERE id = ?').run(JSON.stringify({ ...meta, pageStates: states, progress: { total: states.length, done, failed } }), id);
+    db.prepare('UPDATE pdf_imports SET meta = ? WHERE id = ?').run(JSON.stringify({ ...meta, engine, pageStates: states, progress: { total: states.length, done, failed } }), id);
   };
   save();
 
+  const layouts = new Map<number, PageLayout>();
   const results = new Map<number, PageOcr>();
   let fatal: string | null = null;
   let next = 0;
   const worker = async () => {
-    while (next < states.length && !fatal) {
+    while (next < states.length) {
       const st = states[next++]!;
+      const t0 = Date.now();
       try {
-        const { image, size, res } = await ocrPdfPage(pdfFile, st.page, s, key, fetchImpl);
+        // 1. the page's own text
+        if (s.textLayer) {
+          const l = await readPageLayout(pdfFile, st.page);
+          if (hasTextLayer(l)) {
+            layouts.set(st.page, l);
+            st.image = writeBuffer(uploadsDir, `pdf-pages/${id}`, await renderPage(pdfFile, st.page, { dpi: 110, format: 'jpeg' }), '.jpg');
+            Object.assign(st, { status: 'done', source: 'text', ms: Date.now() - t0, chars: l.words.reduce((n, w) => n + w.t.length + 1, 0), boxes: l.words.length });
+            save();
+            continue;
+          }
+        }
+        // 2. OCR
+        const problem = fatal ?? engineProblem(engine, keys);
+        if (problem) throw new OcrError(problem, null, false);
+        const { image, size, res } = await ocrPdfPage(pdfFile, st.page, s, engine, keys, fetchImpl);
         st.image = writeBuffer(uploadsDir, `pdf-pages/${id}`, image, '.jpg');
-        st.status = 'done';
-        st.ms = res.ms;
-        st.chars = res.text.length;
-        st.boxes = res.words.length;
+        Object.assign(st, { status: 'done', source: 'ocr', ms: res.ms, chars: res.text.length, boxes: res.words.length });
         meta.format = res.format;
         results.set(st.page, { page: st.page, text: res.text, words: res.words, w: size.w, h: size.h });
       } catch (e) {
         st.status = 'failed';
         st.error = e instanceof OcrError ? e.message : String((e as Error).message).slice(0, 300);
-        // a bad key or no credit fails every page: stop early instead of spending requests
+        // a bad key or no credit fails every page: stop OCR early instead of spending requests
         if (e instanceof OcrError && (e.status === 401 || e.status === 402 || e.status === 403 || e.status == null) && !e.retryable) fatal = st.error;
       }
       save();
@@ -134,32 +177,131 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
 
   const ocrPages = meta.pages.map((p) => results.get(p)).filter((x): x is PageOcr => !!x);
   db.prepare('UPDATE pdf_imports SET ocr = ? WHERE id = ?').run(JSON.stringify(ocrPages.map((p) => ({ page: p.page, text: p.text, w: p.w, h: p.h, words: p.words.length }))), id);
-  if (!ocrPages.length) {
+  if (!ocrPages.length && !layouts.size) {
     db.prepare("UPDATE pdf_imports SET status = 'failed', error = ? WHERE id = ?").run(fatal ?? states.find((x) => x.error)?.error ?? 'هیچ صفحه‌ای خونده نشد.', id);
     return;
   }
 
-  const lines: { page: number; lines: Line[] }[] = ocrPages.map((p) => ({ page: p.page, lines: pageLines(p.text, p.words, p.w) }));
-  const parsed = parsePages(lines, { lessons: allLessons(db).map((l) => l.name), defaultGrade: meta.grade, defaultLesson: meta.lesson });
-  const items: ImportItem[] = [];
-  for (const q of parsed) {
-    let figure: string | null = null;
-    const pg = results.get(q.page);
-    if (s.figures && pg && pg.words.length) {
-      const gap = figureGaps(q, q.page, pg.w, s.dpi * 0.5);
-      if (gap) {
+  const lessonNames = allLessons(db).map((l) => l.name);
+  const crop = async (page: number, b: Box, dpi = CROP_DPI, format: 'png' | 'jpeg' = 'png') => {
+    const k = dpi / 72;
+    const buf = await renderPage(pdfFile, page, { dpi, format, crop: { x: Math.max(0, b.x * k), y: Math.max(0, b.y * k), w: (b.x2 - b.x) * k, h: (b.y2 - b.y) * k } });
+    return writeBuffer(uploadsDir, 'figures', buf, format === 'png' ? '.png' : '.jpg');
+  };
+  const token = async (page: number, b: Box) => imgToken(await crop(page, b), (b.x2 - b.x) * PX_PER_PT, (b.y2 - b.y) * PX_PER_PT);
+
+  // ---- booklet pages (text layer, «ردیف | سوال» table) and the rest
+  const items: (ImportItem & { _order: number })[] = [];
+  const genericPages: { page: number; lines: Line[]; scale: number; ocr: boolean }[] = [];
+  let heading: string | null = null;
+  let order = 0;
+  for (const p of meta.pages) {
+    const l = layouts.get(p);
+    const bp = l ? parseBookletPage(l, lessonNames) : null;
+    if (l && bp) {
+      if (bp.carry && items.length && items[items.length - 1]!.page === p - 1) {
+        const prev = items[items.length - 1]!;
+        prev.text += '\n' + bp.carry;
+        prev.warnings.push('ادامه‌ی این سؤال در صفحه‌ی بعد بود؛ چکش کن');
+      }
+      for (const q of bp.questions) {
+        if (q.heading) heading = q.heading;
         try {
-          const png = await renderPage(pdfFile, q.page, { dpi: s.dpi, format: 'png', crop: gap });
-          figure = writeBuffer(uploadsDir, 'figures', png, '.png');
-        } catch {
-          q.warnings.push('بریدن شکل انجام نشد');
+          items.push({ ...(await bookletItem(q, heading ?? q.heading, meta, lessonNames, crop, token)), _order: order++ });
+        } catch (e) {
+          items.push({ page: p, grade: meta.grade, lesson: meta.lesson, text: '', statements: [], options: [], cols: null, figure: null, answer: null, explanation: '', srcNum: q.srcNum, warnings: ['خوندن این سؤال انجام نشد: ' + String((e as Error).message).slice(0, 120)], _order: order++ });
         }
       }
+      if (bp.lastHeading) heading = bp.lastHeading;
+      continue;
     }
-    items.push({ page: q.page, grade: q.grade, lesson: q.lesson, text: q.text, statements: q.statements, options: q.options, cols: null, figure, answer: null, explanation: '', srcNum: q.srcNum, warnings: q.warnings });
+    if (l) {
+      // text layer without the table layout: words in PDF points
+      const words: OcrWord[] = l.words.map((w) => ({ text: w.t, box: { x: w.x, y: w.y, w: w.x2 - w.x, h: w.y2 - w.y }, conf: 1 }));
+      genericPages.push({ page: p, lines: pageLines('', words, l.w).map((x) => ({ ...x, text: cleanLayerText(x.text) })), scale: 72, ocr: false });
+    } else {
+      const r = results.get(p);
+      if (r) genericPages.push({ page: p, lines: pageLines(r.text, r.words, r.w), scale: s.dpi, ocr: true });
+    }
   }
+
+  if (genericPages.length) {
+    const parsed = parsePages(genericPages.map((g) => ({ page: g.page, lines: g.lines })), { lessons: lessonNames, defaultGrade: meta.grade, defaultLesson: meta.lesson });
+    for (const q of parsed) {
+      let figure: string | null = null;
+      const gp = genericPages.find((g) => g.page === q.page);
+      if (s.figures && gp && q.boxes.some((b) => b.page === q.page)) {
+        const pageW = gp.ocr ? (results.get(q.page)?.w ?? 0) : (layouts.get(q.page)?.w ?? 0);
+        const gap = figureGaps(q, q.page, pageW, gp.ocr ? s.dpi * 0.5 : 36);
+        if (gap) {
+          try {
+            const k = 72 / gp.scale; // → points
+            figure = await crop(q.page, { x: gap.x * k, y: gap.y * k, x2: (gap.x + gap.w) * k, y2: (gap.y + gap.h) * k });
+          } catch {
+            q.warnings.push('بریدن شکل انجام نشد');
+          }
+        }
+      }
+      const hasFormula = /[=ρΔ√×÷^⁰¹²³⁴⁵⁶⁷⁸⁹⁻₀₁₂₃₄₅₆₇₈₉]/.test(q.text + q.options.join(' '));
+      items.push({ page: q.page, grade: q.grade, lesson: q.lesson, text: q.text, statements: q.statements, options: q.options, cols: null, figure, answer: null, explanation: '', srcNum: q.srcNum, warnings: q.warnings, hasImage: !!figure, hasFormula, srcImage: null, heading: null, _order: 1e6 + order++ });
+    }
+  }
+
+  items.sort((a, b) => a.page - b.page || a._order - b._order);
   const failedPages = states.filter((x) => x.status === 'failed');
-  const err = failedPages.length ? `${failedPages.length} صفحه خونده نشد: ` + failedPages.map((x) => x.page).join('، ') : null;
-  db.prepare("UPDATE pdf_imports SET status = 'extracted', items = ?, error = ? WHERE id = ?").run(JSON.stringify(items), err, id);
+  const err = failedPages.length ? `${failedPages.length} صفحه خونده نشد: ` + failedPages.map((x) => `${x.page} (${x.error ?? ''})`).join('، ').slice(0, 400) : null;
+  db.prepare("UPDATE pdf_imports SET status = 'extracted', items = ?, error = ? WHERE id = ?").run(JSON.stringify(items.map(({ _order, ...x }) => x)), err, id);
 }
 
+async function bookletItem(
+  q: BookletQuestion,
+  heading: string | null,
+  meta: ImportMeta,
+  lessonNames: string[],
+  crop: (page: number, b: Box, dpi?: number, format?: 'png' | 'jpeg') => Promise<string>,
+  token: (page: number, b: Box) => Promise<string>,
+): Promise<ImportItem> {
+  const parts: string[] = [];
+  for (const pc of q.stem) {
+    if (pc.k === 'text') parts.push(pc.t);
+    else parts.push('\n' + (await token(q.page, pc.box)) + '\n');
+  }
+  const text = parts.join(' ').replace(/ ?\n ?/g, '\n').replace(/\n{2,}/g, '\n').trim();
+  const option = async (o: OptPiece): Promise<OptionValue> => {
+    if (o.frac) return o.frac;
+    let t = o.text;
+    if (o.crop) t = (t ? t + ' ' : '') + (await token(q.page, o.crop));
+    if (o.image) t = (t ? t + ' ' : '') + (await token(q.page, o.image));
+    return t;
+  };
+  const options: OptionValue[] = [];
+  for (const o of q.options) options.push(await option(o));
+  const figure = q.figure ? await crop(q.page, q.figure) : null;
+  let srcImage: string | null = null;
+  try {
+    srcImage = await crop(q.page, q.region, 110, 'jpeg');
+  } catch {
+    /* only a convenience for review */
+  }
+  const lg = heading ? lessonFromHeading(heading, lessonNames) : null;
+  const warnings = [...q.warnings];
+  if (heading && !lg?.lesson) warnings.push(`درس «${heading}» در بانک پیدا نشد؛ درس رو انتخاب کن`);
+  return {
+    page: q.page,
+    grade: lg?.grade ?? meta.grade,
+    lesson: lg?.lesson ?? meta.lesson,
+    text,
+    statements: q.statements,
+    options,
+    cols: null,
+    figure,
+    answer: null,
+    explanation: '',
+    srcNum: q.srcNum,
+    warnings,
+    hasImage: q.hasImage,
+    hasFormula: q.hasFormula,
+    srcImage,
+    heading,
+  };
+}

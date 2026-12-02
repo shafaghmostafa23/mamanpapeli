@@ -16,6 +16,7 @@ import {
   type ProfileRequestDTO,
 } from '@mp/shared';
 import { useAdmin } from '../app';
+import { RichStem, RichText } from './bank';
 import { ApiError, fileUrl, get, post, put } from '../api';
 import { Avatar, DateFilter, Dialog, Empty, FilterRow, Icon, Labeled, MultiFilter, Seg, btnGhost, btnPrimary, card, inDate, input, linkBtn, type DateVal } from '../ui';
 
@@ -436,7 +437,7 @@ export function StudentPage() {
                           <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
                             <span style={{ flex: 'none', fontSize: 13, fontWeight: 700, color: '#857685', minWidth: 20 }}>{fa(k + 1)}</span>
                             <div style={{ flex: 1, minWidth: 0 }}>
-                              <div style={{ fontSize: 14, lineHeight: 1.9 }}>{q.text}</div>
+                              <div style={{ fontSize: 14, lineHeight: 1.9 }}><RichStem text={q.text} /></div>
                               <div style={{ fontSize: 11.5, color: '#857685' }}>{[q.grade, q.lesson, q.chapter].filter(Boolean).join(' · ')}</div>
                             </div>
                             <span style={{ flex: 'none', height: 22, padding: '0 9px', borderRadius: 11, background: S[1], color: S[2], fontSize: 12, fontWeight: 600, display: 'flex', alignItems: 'center' }}>{S[0]}</span>
@@ -449,7 +450,7 @@ export function StudentPage() {
                               return (
                                 <div key={j} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 9, background: K ? 'rgba(187,231,225,.5)' : A ? 'rgba(242,160,180,.22)' : 'transparent', color: K ? '#1F6157' : A ? '#9A2E48' : '#2A1F2D', fontSize: 13, fontWeight: K || A ? 600 : 400 }}>
                                   <span style={{ opacity: 0.6 }}>{OPTION_LABELS[j]}</span>
-                                  <span style={{ flex: 1 }}>{p.frac ? p.num + '/' + p.den : p.text}</span>
+                                  <span style={{ flex: 1 }}>{p.frac ? p.num + '/' + p.den : <RichText text={p.text} />}</span>
                                   {K || A ? <span style={{ fontSize: 11, whiteSpace: 'nowrap' }}>{K && A ? 'جواب شاگرد · درست' : K ? 'جواب درست' : 'جواب شاگرد'}</span> : null}
                                 </div>
                               );

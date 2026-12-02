@@ -1,28 +1,52 @@
-// «ورود سؤال از PDF» — 3 steps: upload PDF → answer key & explanations (Excel/CSV) → final review.
-// Extraction runs on the server's extractor (engine set in «تیم و تنظیمات ← هوش مصنوعی و OCR»).
-// With OCR the server works in the background: the modal polls the import and shows progress per page.
-// In review every question's text, statements, options and figure can be corrected before commit.
-import React, { useEffect, useRef, useState } from 'react';
-import { DIFFICULTIES, GRADES, OPTION_LABELS, QUESTION_SOURCES, fa, sourceChip, type ImportRowError, type OptionValue } from '@mp/shared';
+// «ورود سؤال از PDF»: upload → read (text layer first, OCR for scanned pages) → review & edit →
+// answer key (Excel/CSV or by hand) → final preview and approval.
+// Approval stays blocked while any selected question has no answer, is a duplicate (in the bank or
+// in this file), is incomplete, or has no valid lesson.
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { DIFFICULTIES, GRADES, OPTION_LABELS, QUESTION_SOURCES, fa, type ImportRowError, type OptionValue } from '@mp/shared';
 import { useAdmin } from '../app';
 import { ApiError, fileUrl, get, post, upload } from '../api';
 import { Dialog, Icon, Labeled, btnGhost, btnPrimary, input, linkBtn } from '../ui';
 import { GuideTable, QPreview, download } from './bank';
 
-interface Item { num: number; page: number; grade: string; lesson: string; text: string; statements: string[]; options: OptionValue[]; cols: number | null; figure: string | null; figureUrl: string | null; answer: number | null; explanation: string; warnings: string[]; inc: boolean }
-interface PageState { page: number; status: 'waiting' | 'done' | 'failed'; ms?: number; chars?: number; error?: string; imageUrl: string | null }
-interface ImportDTO { id: number; file: string; status: 'processing' | 'extracted' | 'failed' | 'committed'; error: string | null; progress: { total: number; done: number; failed: number } | null; pages: PageState[]; items: Omit<Item, 'inc'>[] }
+interface TreeNode { grade: string; lesson: string; chapters: { id: number; name: string; topics: { id: number; name: string }[] }[] }
+interface Suggestion { chapterId: number; topicId: number | null; score: number }
+interface ApiItem {
+  num: number; page: number; grade: string; lesson: string; text: string; statements: string[]; options: OptionValue[]; cols: number | null;
+  figure: string | null; figureUrl: string | null; srcImageUrl: string | null; answer: number | null; explanation: string; warnings: string[];
+  hasImage: boolean; hasFormula: boolean; heading?: string | null; dupOf: number | null; dupInFile: number | null; suggestion: Suggestion | null;
+}
+interface Item extends ApiItem { inc: boolean; chapterId: number | null; topicId: number | null; difficulty: string; suggested: boolean }
+interface PageState { page: number; status: 'waiting' | 'done' | 'failed'; source?: 'text' | 'ocr'; ms?: number; chars?: number; error?: string; imageUrl: string | null }
+interface Stats { total: number; withImage: number; withFormula: number; both: number; warnings: number; duplicates: number; textPages: number; ocrPages: number }
+interface ImportDTO { id: number; file: string; status: 'processing' | 'extracted' | 'failed' | 'committed'; error: string | null; engine: string | null; progress: { total: number; done: number; failed: number } | null; pages: PageState[]; stats: Stats; items: ApiItem[] }
+
 const optText = (o: OptionValue) => (Array.isArray(o) ? o[0] + '/' + o[1] : o);
-const complete = (q: Item) => !!q.text.trim() && q.options.length === 4 && q.options.every((o) => optText(o).trim() && optText(o) !== '/');
+const complete = (q: Pick<Item, 'text' | 'options'>) => !!q.text.trim() && q.options.length === 4 && q.options.every((o) => optText(o).trim() && optText(o) !== '/');
 const area: React.CSSProperties = { ...input, height: 'auto', minHeight: 64, padding: '8px 10px', lineHeight: 1.9, resize: 'vertical', fontFamily: 'inherit' };
 const YEARS = Array.from({ length: 22 }, (_, i) => String(1405 - i));
 const sel: React.CSSProperties = { ...input, appearance: 'auto' };
-const KEY_SAMPLE = 'شماره سؤال,پاسخ,پاسخ تشریحی\n1,الف,تستوسترون در افزایش توده‌ی استخوانی نقش داره.\n2,الف,تار سفید میوگلوبین کمتر و کانال کلسیمی بیشتری داره.\n3,ب,\n4,د,طبق قضیه‌ی تالس x = ۲۴.\n5,ب,\n6,ج,\n7,الف,\n8,ب,\n';
+const small: React.CSSProperties = { ...sel, height: 32, fontSize: 12.5, padding: '0 6px' };
+const PAGE = 20;
 
-export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onClose: () => void; onDone: () => void }) {
+type Filter = 'all' | 'image' | 'formula' | 'both' | 'warn' | 'dup' | 'nokey' | 'off';
+type Problem = { num: number; text: string };
+
+/** What stops a selected question from being approved. */
+function problemsOf(q: Item, lessons: string[]): string[] {
+  const p: string[] = [];
+  if (!complete(q)) p.push('متن یا چهار گزینه‌ی کامل نداره');
+  if (q.answer == null) p.push('پاسخ صحیح مشخص نشده');
+  if (q.dupOf != null) p.push('تکراریه؛ قبلاً در بانک هست (شناسه‌ی ' + fa(q.dupOf) + ')');
+  if (q.dupInFile != null) p.push('تکراریه؛ همون سؤال ' + fa(q.dupInFile) + ' همین فایل');
+  if (!lessons.includes(q.lesson) || !(GRADES as readonly string[]).includes(q.grade)) p.push('درس یا مقطع معتبر نیست');
+  return p;
+}
+
+export function PdfModal({ lessons, tree = [], onClose, onDone }: { lessons: string[]; tree?: TreeNode[]; onClose: () => void; onDone: () => void }) {
   const { toast } = useAdmin();
-  const [step, setStep] = useState<'up' | 'work' | 'key' | 'review'>('up');
-  const [meta, setMeta] = useState({ grade: 'یازدهم', lesson: 'زیست‌شناسی', src: '', year: '', diff: '' });
+  const [step, setStep] = useState<'up' | 'work' | 'review' | 'key' | 'final'>('up');
+  const [meta, setMeta] = useState({ grade: 'یازدهم', lesson: lessons[0] ?? 'زیست‌شناسی', src: '', year: '', diff: '' });
   const [file, setFile] = useState('');
   const [id, setId] = useState<number | null>(null);
   const [items, setItems] = useState<Item[]>([]);
@@ -31,21 +55,39 @@ export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onCl
   const [pages, setPages] = useState('');
   const [job, setJob] = useState<ImportDTO | null>(null);
   const [edit, setEdit] = useState<number | null>(null);
+  const [filter, setFilter] = useState<Filter>('all');
+  const [shown, setShown] = useState(PAGE);
+  const [busy, setBusy] = useState(false);
+  const [bulk, setBulk] = useState({ grade: '', lesson: '', chapterId: '', topicId: '', difficulty: '' });
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true; // StrictMode mounts twice
     return () => void (alive.current = false);
   }, []);
+  useEffect(() => setShown(PAGE), [filter, step]);
+
+  const chaptersOf = (grade: string, lesson: string) => tree.find((n) => n.grade === grade && n.lesson === lesson)?.chapters ?? [];
+
   const loaded = (r: ImportDTO) => {
     setJob(r);
     setId(r.id);
-    setItems(r.items.map((q) => ({ ...q, grade: q.grade || meta.grade, lesson: q.lesson || meta.lesson, inc: complete({ ...q, inc: true } as Item) })));
-    setStep('key');
+    setItems(
+      r.items.map((q) => {
+        const grade = q.grade || meta.grade;
+        const lesson = q.lesson || meta.lesson;
+        const s = q.suggestion && q.suggestion.score >= 0.25 && chaptersOf(grade, lesson).some((c) => c.id === q.suggestion!.chapterId) ? q.suggestion : null;
+        const it: Item = { ...q, grade, lesson, chapterId: s?.chapterId ?? null, topicId: s?.topicId ?? null, difficulty: meta.diff, suggested: !!s, inc: true };
+        // duplicates and half-read questions start unselected
+        it.inc = complete(it) && it.dupOf == null && it.dupInFile == null;
+        return it;
+      }),
+    );
+    setStep('review');
   };
   const poll = async (r: ImportDTO) => {
     let cur = r;
     while (alive.current && cur.status === 'processing') {
-      await new Promise((ok) => setTimeout(ok, 1500));
+      await new Promise((ok) => setTimeout(ok, 1200));
       try {
         cur = await get<ImportDTO>('/pdf-imports/' + cur.id);
       } catch {
@@ -57,7 +99,7 @@ export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onCl
     if (cur.status === 'extracted') {
       if (!cur.items.length) {
         setStep('up');
-        return setErr('سؤالی در این صفحه‌ها پیدا نشد. صفحه‌ها رو چک کن یا خروجی OCR رو در تست زنده‌ی تنظیمات ببین.');
+        return setErr('سؤالی در این صفحه‌ها پیدا نشد. صفحه‌ها رو چک کن یا خروجی رو در «تست زنده»ی تنظیمات OCR ببین.');
       }
       loaded(cur);
     } else {
@@ -90,17 +132,17 @@ export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onCl
     if (!f || id == null) return;
     try {
       const r = await upload<{ file: string; matched: number; missing: number; errors: ImportRowError[]; keys: Record<number, { k: number; exp: string }> }>(`/pdf-imports/${id}/key`, f);
-      setItems((xs) => xs.map((q) => (r.keys[q.num] ? { ...q, answer: r.keys[q.num]!.k, explanation: r.keys[q.num]!.exp } : q)));
+      setItems((xs) => xs.map((q) => (r.keys[q.num] ? { ...q, answer: r.keys[q.num]!.k, explanation: r.keys[q.num]!.exp || q.explanation } : q)));
       setKr(r);
       setErr(null);
     } catch (x) {
       setErr(x instanceof ApiError ? x.message : 'فایل کلید خونده نشد.');
     }
   };
-  const inc = items.filter((x) => x.inc);
-  const noKey = inc.filter((x) => x.answer == null).length;
-  const broken = inc.filter((x) => !complete(x)).length;
-  const pageImg = (p: number) => fileUrl(job?.pages.find((x) => x.page === p)?.imageUrl);
+  const keySample = () => {
+    const nums = items.length ? items.map((q) => q.num) : [1, 2, 3];
+    download('mamanpapli-answer-key.csv', 'شماره سؤال,پاسخ,پاسخ تشریحی\n' + nums.map((n, i) => `${n},${i === 0 ? 'ب' : ''},${i === 0 ? 'نمونه: چون …' : ''}`).join('\n') + '\n');
+  };
   const onFigure = async (i: number, e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     e.target.value = '';
@@ -112,34 +154,210 @@ export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onCl
       setErr(x instanceof ApiError ? x.message : 'شکل بارگذاری نشد.');
     }
   };
+  const upd = (i: number, o: Partial<Item>) => setItems((xs) => xs.map((x, j) => (j === i ? { ...x, ...o } : x)));
+
+  const inc = items.filter((x) => x.inc);
+  const problems: Problem[] = inc.flatMap((q) => problemsOf(q, lessons).map((t) => ({ num: q.num, text: t })));
+  const blocked = new Set(problems.map((p) => p.num));
+  const noKey = inc.filter((x) => x.answer == null).length;
+  const stats = useMemo(
+    () => ({
+      total: items.length,
+      image: items.filter((q) => q.hasImage).length,
+      formula: items.filter((q) => q.hasFormula).length,
+      both: items.filter((q) => q.hasImage && q.hasFormula).length,
+      warn: items.filter((q) => q.warnings.length || !complete(q)).length,
+      dup: items.filter((q) => q.dupOf != null || q.dupInFile != null).length,
+    }),
+    [items],
+  );
+  const match = (q: Item) =>
+    filter === 'all' ? true
+    : filter === 'image' ? q.hasImage && !q.hasFormula
+    : filter === 'formula' ? q.hasFormula && !q.hasImage
+    : filter === 'both' ? q.hasImage && q.hasFormula
+    : filter === 'warn' ? q.warnings.length > 0 || !complete(q)
+    : filter === 'dup' ? q.dupOf != null || q.dupInFile != null
+    : filter === 'nokey' ? q.inc && q.answer == null
+    : !q.inc;
+  const visible = items.map((q, i) => ({ q, i })).filter(({ q }) => match(q));
+
+  const applyBulk = () => {
+    const targets = new Set(visible.filter(({ q }) => q.inc).map(({ i }) => i));
+    if (!targets.size) return toast('سؤال انتخاب‌شده‌ای در این فیلتر نیست');
+    setItems((xs) =>
+      xs.map((x, j) => {
+        if (!targets.has(j)) return x;
+        const n = { ...x };
+        if (bulk.grade) n.grade = bulk.grade;
+        if (bulk.lesson) n.lesson = bulk.lesson;
+        if (bulk.grade || bulk.lesson) (n.chapterId = null), (n.topicId = null), (n.suggested = false);
+        if (bulk.chapterId) (n.chapterId = Number(bulk.chapterId)), (n.topicId = bulk.topicId ? Number(bulk.topicId) : null), (n.suggested = false);
+        if (bulk.difficulty) n.difficulty = bulk.difficulty;
+        return n;
+      }),
+    );
+    toast('روی ' + fa(targets.size) + ' سؤال اعمال شد');
+  };
+
   const commit = async () => {
     if (!inc.length || id == null) return;
-    if (broken) return toast(fa(broken) + ' سؤال انتخاب‌شده متن یا چهار گزینه‌ی کامل نداره؛ ویرایشش کن یا از انتخاب درش بیار');
-    if (noKey) return toast('برای همه‌ی سؤال‌های انتخاب‌شده پاسخ صحیح رو مشخص کن');
+    if (problems.length) return toast(fa(blocked.size) + ' سؤال انتخاب‌شده هنوز ایراد داره');
+    setBusy(true);
     try {
       const r = await post<{ created: number }>(`/pdf-imports/${id}/commit`, {
         source: meta.src || null,
         year: meta.year || null,
         difficulty: meta.diff || null,
-        items: inc.map(({ grade, lesson, text, statements, options, cols, answer, explanation, figure }) => ({ grade, lesson, text, statements: statements.map((x) => x.trim()).filter(Boolean), options, cols, answer, explanation, figure })),
+        items: inc.map(({ num, grade, lesson, chapterId, topicId, difficulty, text, statements, options, cols, answer, explanation, figure }) => ({
+          num, grade, lesson, chapterId, topicId, difficulty: difficulty || null, text, statements: statements.map((x) => x.trim()).filter(Boolean), options, cols, answer, explanation, figure,
+        })),
       });
       toast(fa(r.created) + ' سؤال از PDF به بانک اضافه شد');
       onDone();
     } catch (x) {
       setErr(x instanceof ApiError ? x.message : 'یه مشکلی پیش اومد.');
+    } finally {
+      setBusy(false);
     }
   };
-  const upd = (i: number, o: Partial<Item>) => setItems((xs) => xs.map((x, j) => (j === i ? { ...x, ...o } : x)));
-  const order = { up: 0, work: 0, key: 1, review: 2 }[step];
-  const steps = ['بارگذاری سؤال‌ها', 'کلید و پاسخ تشریحی', 'تأیید نهایی'];
+
+  const order = { up: 0, work: 0, review: 1, key: 2, final: 3 }[step];
+  const steps = ['بارگذاری', 'بررسی و ویرایش', 'کلید پاسخ', 'تأیید نهایی'];
+  const go = (s: typeof step) => {
+    setErr(null);
+    setEdit(null);
+    setStep(s);
+  };
   const rules = [
-    ['label', 'برچسب درس و پایه', 'بالای هر سؤال، مثل «زیست ۲ یازدهم». مقطع و درس از همین خونده می‌شه.'],
-    ['format_list_numbered', 'شماره و چهار گزینه', 'هر سؤال شماره داره و گزینه‌ها با ۱) تا ۴) شروع می‌شن.'],
-    ['checklist', 'گزاره‌ها', 'گزاره‌های الف) تا د) جدا تشخیص داده و به‌صورت فهرست نمایش داده می‌شن.'],
-    ['image', 'شکل و نمودار', 'شکل کنار یا زیر متن سؤال جدا می‌شه و در اپ زیر متن سؤال میاد.'],
+    ['description', 'اول متن خود PDF', 'PDFی که از ادیتور خروجی گرفته شده متن واقعی داره و دقیق خونده می‌شه. صفحه‌های اسکن‌شده با OCR خونده می‌شن.'],
+    ['format_list_numbered', 'شماره، درس و چهار گزینه', 'ستون «ردیف»، عنوان درس (مثل «زیست شناسی ۳»)، گزاره‌ها و گزینه‌های ۱) تا ۴) تشخیص داده می‌شن.'],
+    ['functions', 'فرمول و نمودار', 'نمودار و شکل جدا می‌شه؛ فرمول‌هایی که تایپ‌شدنی نیستن عیناً به‌صورت عکس داخل سؤال می‌شینن.'],
+    ['fact_check', 'بررسی قبل از ورود', 'تعداد سؤال‌ها، تصویردارها و فرمول‌دارها رو می‌بینی، ویرایش می‌کنی، کلید رو می‌دی و بعد تأیید.'],
   ];
+
+  const statCard = (f: Filter, n: number, label: string, icon: string, tone: [string, string]) => (
+    <button key={f} onClick={() => setFilter(filter === f ? 'all' : f)} style={{ flex: '1 1 120px', textAlign: 'right', border: 0, cursor: 'pointer', padding: '12px 14px', borderRadius: 16, background: filter === f ? tone[0] : '#FAF6F9', boxShadow: filter === f ? `inset 0 0 0 1.5px ${tone[1]}` : 'none', display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#6E5F6F' }}><Icon name={icon} size={16} color={tone[1]} />{label}</span>
+      <span style={{ fontSize: 22, fontWeight: 800, color: '#2A1F2D' }}>{fa(n)}</span>
+    </button>
+  );
+
+  const card = (q: Item, i: number, final: boolean) => {
+    const probs = q.inc ? problemsOf(q, lessons) : [];
+    const chs = chaptersOf(q.grade, q.lesson);
+    const tps = chs.find((c) => c.id === q.chapterId)?.topics ?? [];
+    const chips: [string, string, string][] = [
+      ...(q.heading ? [[q.heading, 'rgba(42,31,45,.05)', '#4E4250'] as [string, string, string]] : []),
+      ...(q.hasImage ? [['تصویر/نمودار', 'rgba(187,231,225,.5)', '#1F6157'] as [string, string, string]] : []),
+      ...(q.hasFormula ? [['فرمول', 'rgba(218,191,234,.4)', '#5B3D8A'] as [string, string, string]] : []),
+      ...(q.statements.length ? [['گزاره‌ای', 'rgba(218,191,234,.25)', '#5B3D8A'] as [string, string, string]] : []),
+      ...(q.dupOf != null || q.dupInFile != null ? [['تکراری', 'rgba(154,46,72,.12)', '#9A2E48'] as [string, string, string]] : []),
+      ...q.warnings.map((w) => [w, 'rgba(255,159,10,.14)', '#8A5A10'] as [string, string, string]),
+    ];
+    return (
+      <div key={q.num + ':' + i} data-q={q.num} style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: 14, borderRadius: 18, boxShadow: `inset 0 0 0 1px ${probs.length ? 'rgba(154,46,72,.35)' : 'rgba(42,31,45,.08)'}`, opacity: q.inc ? 1 : 0.55 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <button aria-label="انتخاب سؤال" onClick={() => upd(i, { inc: !q.inc })} style={{ flex: 'none', width: 22, height: 22, borderRadius: 6, border: 0, background: q.inc ? '#C23174' : '#fff', boxShadow: `inset 0 0 0 1.5px ${q.inc ? '#C23174' : 'rgba(42,31,45,.25)'}`, color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}><Icon name="check" size={15} /></button>
+          <span style={{ fontSize: 14, fontWeight: 800 }}>سؤال {fa(q.num)}</span>
+          {job?.pages.find((x) => x.page === q.page)?.imageUrl ? <a href={fileUrl(job.pages.find((x) => x.page === q.page)!.imageUrl)!} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: '#C23174' }}>صفحه‌ی {fa(q.page)}</a> : <span style={{ fontSize: 12, color: '#857685' }}>صفحه‌ی {fa(q.page)}</span>}
+          {!final ? <button onClick={() => setEdit(edit === i ? null : i)} style={{ ...linkBtn, height: 24, fontSize: 12.5 }}><Icon name="edit" size={15} />{edit === i ? 'بستن ویرایش' : 'ویرایش'}</button> : null}
+          {chips.map(([t, bg, fg]) => <span key={t} style={{ fontSize: 11, padding: '2px 8px', borderRadius: 7, background: bg, color: fg }}>{t}</span>)}
+        </div>
+        {probs.length && (final || q.dupOf != null || q.dupInFile != null) ? (
+          <div style={{ fontSize: 12.5, color: '#9A2E48', background: 'rgba(154,46,72,.07)', borderRadius: 10, padding: '6px 10px', lineHeight: 1.8 }}>{probs.join(' · ')}</div>
+        ) : !q.inc && (q.dupOf != null || q.dupInFile != null) ? (
+          <div style={{ fontSize: 12.5, color: '#9A2E48', lineHeight: 1.8 }}>{q.dupOf != null ? 'این سؤال قبلاً در بانک هست (شناسه‌ی ' + fa(q.dupOf) + ')؛ از انتخاب خارج شد.' : 'همون سؤال ' + fa(q.dupInFile!) + ' همین فایله؛ از انتخاب خارج شد.'}</div>
+        ) : null}
+
+        <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+          {/* what was printed */}
+          {q.srcImageUrl && !final ? (
+            <div style={{ flex: '1 1 300px', minWidth: 260, display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ fontSize: 11, color: '#857685' }}>در PDF</span>
+              <img src={fileUrl(q.srcImageUrl)!} alt={'سؤال ' + q.num + ' در PDF'} loading="lazy" style={{ width: '100%', borderRadius: 12, boxShadow: 'inset 0 0 0 1px rgba(42,31,45,.08)', background: '#fff' }} />
+            </div>
+          ) : null}
+          {/* what will be saved */}
+          <div style={{ flex: 'none', display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span style={{ fontSize: 11, color: '#857685' }}>در اپ</span>
+            <QPreview mark q={{ ...q, statements: q.statements.filter((x) => x.trim()), figureUrl: fileUrl(q.figureUrl) }} />
+          </div>
+        </div>
+
+        {/* lesson / chapter / topic / difficulty */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(130px,1fr))', gap: 6 }}>
+          <select aria-label="مقطع" value={q.grade} onChange={(e) => upd(i, { grade: e.target.value, chapterId: null, topicId: null, suggested: false })} style={small}>{GRADES.map((g) => <option key={g}>{g}</option>)}</select>
+          <select aria-label="درس" value={q.lesson} onChange={(e) => upd(i, { lesson: e.target.value, chapterId: null, topicId: null, suggested: false })} style={small}>{lessons.map((l) => <option key={l}>{l}</option>)}{!lessons.includes(q.lesson) ? <option>{q.lesson}</option> : null}</select>
+          <select aria-label="فصل" value={q.chapterId ?? ''} onChange={(e) => upd(i, { chapterId: e.target.value ? Number(e.target.value) : null, topicId: null, suggested: false })} style={{ ...small, boxShadow: q.suggested ? 'inset 0 0 0 1.5px rgba(123,82,176,.45)' : undefined }}>
+            <option value="">{chs.length ? '— فصل —' : 'فصلی تعریف نشده'}</option>
+            {chs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+          <select aria-label="مبحث" value={q.topicId ?? ''} onChange={(e) => upd(i, { topicId: e.target.value ? Number(e.target.value) : null, suggested: false })} style={small} disabled={!tps.length}>
+            <option value="">— مبحث —</option>
+            {tps.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+          <select aria-label="سطح دشواری" value={q.difficulty} onChange={(e) => upd(i, { difficulty: e.target.value })} style={small}>
+            <option value="">— سطح —</option>
+            {DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}
+          </select>
+        </div>
+        {q.suggested ? <div style={{ fontSize: 11.5, color: '#5B3D8A', marginTop: -4 }}>فصل/مبحث پیشنهاد سیستمه (از روی سؤال‌های مشابه بانک)؛ اگه درست نیست عوضش کن.</div> : null}
+
+        {edit === i && !final ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12, borderRadius: 14, background: '#FAF6F9' }}>
+            <Labeled text="متن سؤال (فرمول‌ها به‌صورت [[img:…]] می‌مونن؛ پاکشون نکن مگه اینکه بخوای با متن جایگزین کنی)"><textarea value={q.text} onChange={(e) => upd(i, { text: e.target.value })} style={area} /></Labeled>
+            <Labeled text="گزاره‌ها (هر خط یکی؛ خالی = ندارد)"><textarea value={q.statements.join('\n')} onChange={(e) => upd(i, { statements: e.target.value.split('\n') })} style={{ ...area, minHeight: 44 }} /></Labeled>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              {[0, 1, 2, 3].map((j) => (
+                <input key={j} value={q.options[j] != null ? optText(q.options[j]!) : ''} placeholder={'گزینه‌ی ' + OPTION_LABELS[j]} onChange={(e) => upd(i, { options: [0, 1, 2, 3].map((k) => (k === j ? e.target.value : q.options[k] != null ? optText(q.options[k]!) : '')) })} style={{ ...input, height: 34, fontSize: 13 }} />
+              ))}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12.5 }}>
+              <span style={{ color: '#6E5F6F' }}>شکل:</span>
+              <label style={{ ...linkBtn, height: 26 }}><Icon name="add_photo_alternate" size={16} />{q.figure ? 'جایگزینی' : 'افزودن'}<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={(e) => onFigure(i, e)} style={{ display: 'none' }} /></label>
+              {q.figure ? <button onClick={() => upd(i, { figure: null, figureUrl: null, hasImage: q.options.some((o) => typeof o === 'string' && o.includes('[[img:')) })} style={{ ...linkBtn, height: 26, color: '#9A2E48' }}>حذف شکل</button> : null}
+              <span style={{ color: '#857685' }}>کسر رو مثل ۲/۲۰ بنویس.</span>
+            </div>
+            <Labeled text="پاسخ تشریحی (اختیاری)"><textarea value={q.explanation} onChange={(e) => upd(i, { explanation: e.target.value })} style={{ ...area, minHeight: 44 }} /></Labeled>
+          </div>
+        ) : null}
+
+        {q.explanation && edit !== i ? (
+          <div style={{ display: 'flex', gap: 8, padding: '9px 11px', borderRadius: 12, background: 'rgba(218,191,234,.25)', fontSize: 12.5, lineHeight: 1.85 }}>
+            <Icon name="lightbulb" size={17} color="#7B52B0" style={{ flex: 'none' }} />
+            <span><b style={{ color: '#5B3D8A' }}>پاسخ تشریحی: </b>{q.explanation}</span>
+          </div>
+        ) : null}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 12.5, color: q.inc && q.answer == null ? '#9A2E48' : '#6E5F6F', fontWeight: q.inc && q.answer == null ? 700 : 400 }}>پاسخ صحیح</span>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {OPTION_LABELS.map((n, j) => (
+              <button key={n} aria-label={'پاسخ ' + n} onClick={() => upd(i, { answer: q.answer === j ? null : j })} style={{ width: 32, height: 32, borderRadius: '50%', border: 0, background: q.answer === j ? '#2E8478' : 'rgba(42,31,45,.06)', color: q.answer === j ? '#fff' : '#6E5F6F', fontWeight: 700, cursor: 'pointer' }}>{n}</button>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const list = (final: boolean) => (
+    <>
+      {visible.slice(0, shown).map(({ q, i }) => card(q, i, final))}
+      {visible.length > shown ? <button onClick={() => setShown(shown + PAGE)} style={{ ...btnGhost, alignSelf: 'center' }}>نمایش {fa(Math.min(PAGE, visible.length - shown))} سؤال بعدی (از {fa(visible.length - shown)})</button> : null}
+      {!visible.length ? <div style={{ fontSize: 13, color: '#857685', textAlign: 'center', padding: 20 }}>سؤالی با این فیلتر نیست.</div> : null}
+    </>
+  );
+  const filters = (extra: [Filter, string, number][]) => (
+    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+      {([['all', 'همه', items.length], ...extra] as [Filter, string, number][]).map(([f, t, n]) => (
+        <button key={f} onClick={() => setFilter(f)} style={{ height: 30, padding: '0 12px', borderRadius: 15, border: 0, cursor: 'pointer', fontSize: 12.5, fontWeight: filter === f ? 700 : 500, background: filter === f ? '#2A1F2D' : 'rgba(42,31,45,.06)', color: filter === f ? '#fff' : '#4E4250' }}>{t} · {fa(n)}</button>
+      ))}
+    </div>
+  );
+
   return (
-    <Dialog title="ورود سؤال از PDF" width={820} onClose={onClose}>
+    <Dialog title="ورود سؤال از PDF" width={step === 'up' || step === 'work' ? 820 : 1080} onClose={onClose}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         {steps.map((t, i) => {
           const on = order === i;
@@ -155,11 +373,11 @@ export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onCl
 
       {step === 'up' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ fontSize: 13, color: '#6E5F6F', lineHeight: 1.9 }}>سؤال‌ها از روی فایل PDF خونده می‌شن و همون ساختار در اپ نمایش داده می‌شه: برچسب درس و پایه، متن سؤال، گزاره‌ها، شکل و چهار گزینه. قبل از ورود به بانک، همه رو بررسی می‌کنی و پاسخ صحیح رو مشخص می‌کنی.</div>
+          <div style={{ fontSize: 13, color: '#6E5F6F', lineHeight: 1.9 }}>فایل PDF سؤال‌ها رو بده. سیستم کامل می‌خونه، تعداد سؤال‌ها و سؤال‌های تصویردار و فرمول‌دار رو نشون می‌ده، و قبل از ورود به بانک همه رو بررسی و تأیید می‌کنی.</div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 10 }}>
-            {rules.map(([i, t, d]) => (
+            {rules.map(([ic, t, d]) => (
               <div key={t} style={{ display: 'flex', gap: 10, padding: '12px 14px', borderRadius: 14, background: '#FAF6F9' }}>
-                <Icon name={i!} size={20} color="#C23174" style={{ flex: 'none' }} />
+                <Icon name={ic!} size={20} color="#C23174" style={{ flex: 'none' }} />
                 <div>
                   <div style={{ fontSize: 13.5, fontWeight: 700 }}>{t}</div>
                   <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8, marginTop: 2 }}>{d}</div>
@@ -168,25 +386,25 @@ export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onCl
             ))}
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-            <Labeled text="مقطع پیش‌فرض (اگه برچسب سؤال پیدا نشد)"><select value={meta.grade} onChange={(e) => setMeta({ ...meta, grade: e.target.value })} style={sel}>{GRADES.map((g) => <option key={g}>{g}</option>)}</select></Labeled>
+            <Labeled text="مقطع پیش‌فرض (اگه عنوان درس پیدا نشد)"><select value={meta.grade} onChange={(e) => setMeta({ ...meta, grade: e.target.value })} style={sel}>{GRADES.map((g) => <option key={g}>{g}</option>)}</select></Labeled>
             <Labeled text="درس پیش‌فرض"><select value={meta.lesson} onChange={(e) => setMeta({ ...meta, lesson: e.target.value })} style={sel}>{lessons.map((l) => <option key={l}>{l}</option>)}</select></Labeled>
           </div>
           <Labeled text="صفحه‌ها (اختیاری؛ مثل ۲۱، ۳۱ یا ۴۰-۴۵ · خالی = همه‌ی صفحه‌ها)">
-            <input value={pages} onChange={(e) => setPages(e.target.value)} placeholder="۲۱، ۳۱" style={input} />
+            <input value={pages} onChange={(e) => setPages(e.target.value)} placeholder="همه‌ی صفحه‌ها" style={input} />
           </Labeled>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px', borderRadius: 14, background: '#FAF6F9' }}>
             <div style={{ fontSize: 13, fontWeight: 700 }}>مشخصات تکمیلی</div>
-            <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8 }}>روی همه‌ی سؤال‌های این فایل ثبت می‌شه و بعداً برای هر سؤال قابل تغییره. اگه خالی بمونه، سؤال «نامشخص» ثبت می‌شه.</div>
+            <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8 }}>روی همه‌ی سؤال‌های این فایل ثبت می‌شه و بعداً برای هر سؤال قابل تغییره.</div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 10 }}>
               <Labeled text="منبع سؤال (اختیاری)"><select value={meta.src} onChange={(e) => setMeta({ ...meta, src: e.target.value })} style={sel}><option value="">— انتخاب نشده —</option>{QUESTION_SOURCES.map((v) => <option key={v}>{v}</option>)}</select></Labeled>
               <Labeled text="سال طراحی (اختیاری)"><select value={meta.year} onChange={(e) => setMeta({ ...meta, year: e.target.value })} style={sel}><option value="">— انتخاب نشده —</option>{YEARS.map((v) => <option key={v} value={v}>{fa(v)}</option>)}</select></Labeled>
-              <Labeled text="سطح دشواری (اختیاری)"><select value={meta.diff} onChange={(e) => setMeta({ ...meta, diff: e.target.value })} style={sel}><option value="">— نامشخص —</option>{DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}</select></Labeled>
+              <Labeled text="سطح دشواری پیش‌فرض"><select value={meta.diff} onChange={(e) => setMeta({ ...meta, diff: e.target.value })} style={sel}><option value="">— نامشخص —</option>{DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}</select></Labeled>
             </div>
           </div>
           <label style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, padding: 26, borderRadius: 16, border: '1.5px dashed rgba(42,31,45,.18)', cursor: 'pointer', color: '#6E5F6F', textAlign: 'center' }}>
             <Icon name="upload_file" size={30} color="#C23174" />
             <div style={{ fontSize: 14, fontWeight: 700, color: '#2A1F2D' }}>انتخاب فایل PDF</div>
-            <div style={{ fontSize: 12 }}>حداکثر ۲۰ مگابایت · تا ۶۰ صفحه · PDF متنی یا اسکن‌شده</div>
+            <div style={{ fontSize: 12 }}>حداکثر ۲۰ مگابایت · PDF متنی یا اسکن‌شده</div>
             <input type="file" accept="application/pdf,.pdf" onChange={onFile} style={{ display: 'none' }} />
           </label>
           {err ? <div style={{ fontSize: 13, color: '#9A2E48', lineHeight: 1.8 }}>{err}</div> : null}
@@ -205,29 +423,69 @@ export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onCl
             )}
           </div>
           <div style={{ fontSize: 12.5, color: '#6E5F6F' }}>
-            {job?.progress ? `خوندن صفحه‌ها با OCR: ${fa(job.progress.done)} از ${fa(job.progress.total)}${job.progress.failed ? ' · ' + fa(job.progress.failed) + ' خطا' : ''}` : 'تشخیص سؤال‌ها و گزینه‌ها…'}
+            {job?.progress
+              ? job.progress.done < job.progress.total
+                ? `خوندن صفحه‌ها: ${fa(job.progress.done)} از ${fa(job.progress.total)}${job.progress.failed ? ' · ' + fa(job.progress.failed) + ' خطا' : ''}`
+                : 'جدا کردن سؤال‌ها، شکل‌ها و فرمول‌ها…'
+              : 'در حال آماده‌سازی…'}
           </div>
           {job?.pages.some((p) => p.error) ? (
             <div style={{ fontSize: 12, color: '#9A2E48', maxWidth: 520, lineHeight: 1.8, textAlign: 'center' }}>
               {job.pages.filter((p) => p.error).slice(0, 3).map((p) => <div key={p.page}>صفحه‌ی {fa(p.page)}: {p.error}</div>)}
             </div>
           ) : null}
-          {job?.progress ? <div style={{ fontSize: 12, color: '#857685' }}>می‌تونی این پنجره رو باز بذاری؛ هر صفحه چند ثانیه طول می‌کشه.</div> : null}
+          <div style={{ fontSize: 12, color: '#857685' }}>می‌تونی این پنجره رو باز بذاری؛ برای یه فایل ۳۵ صفحه‌ای حدود یک دقیقه طول می‌کشه.</div>
+        </div>
+      ) : null}
+
+      {step === 'review' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {statCard('all', stats.total, 'سؤال پیدا شد', 'quiz', ['rgba(194,49,116,.08)', '#C23174'])}
+            {statCard('image', stats.image, 'تصویر یا نمودار دار', 'image', ['rgba(187,231,225,.35)', '#2E8478'])}
+            {statCard('formula', stats.formula, 'فرمول‌دار', 'functions', ['rgba(218,191,234,.35)', '#7B52B0'])}
+            {statCard('both', stats.both, 'هم فرمول، هم تصویر', 'join_inner', ['rgba(254,236,200,.6)', '#B7791F'])}
+          </div>
+          <div style={{ fontSize: 12, color: '#857685', marginTop: -4 }}>«تصویردار» و «فرمول‌دار» شامل سؤال‌هایی هم می‌شن که هر دو رو دارن. روی هر کارت بزنی فقط همون‌ها نمایش داده می‌شن.</div>
+          {job?.stats ? (
+            <div style={{ fontSize: 12.5, color: '#4E4250', display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+              <span><Icon name="description" size={15} /> {fa(job.stats.textPages)} صفحه از متن خود PDF</span>
+              {job.stats.ocrPages ? <span><Icon name="document_scanner" size={15} /> {fa(job.stats.ocrPages)} صفحه با OCR</span> : null}
+              {job.error ? <span style={{ color: '#8A5A10' }}>{job.error}</span> : null}
+            </div>
+          ) : null}
+          {filters([['warn', 'نیاز به بررسی', stats.warn], ['dup', 'تکراری', stats.dup], ['off', 'انتخاب‌نشده', items.filter((x) => !x.inc).length]])}
+          {(filter === 'image' || filter === 'formula') ? <div style={{ fontSize: 12, color: '#857685' }}>این فیلتر فقط {filter === 'image' ? 'تصویردارهای بدون فرمول' : 'فرمول‌دارهای بدون تصویر'} رو نشون می‌ده.</div> : null}
+
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', padding: '10px 12px', borderRadius: 14, background: '#FAF6F9' }}>
+            <span style={{ fontSize: 12.5, fontWeight: 700 }}>تنظیم گروهی برای سؤال‌های انتخاب‌شده‌ی همین فیلتر:</span>
+            <select aria-label="مقطع گروهی" value={bulk.grade} onChange={(e) => setBulk({ ...bulk, grade: e.target.value, chapterId: '', topicId: '' })} style={{ ...small, width: 'auto' }}><option value="">مقطع</option>{GRADES.map((g) => <option key={g}>{g}</option>)}</select>
+            <select aria-label="درس گروهی" value={bulk.lesson} onChange={(e) => setBulk({ ...bulk, lesson: e.target.value, chapterId: '', topicId: '' })} style={{ ...small, width: 'auto' }}><option value="">درس</option>{lessons.map((l) => <option key={l}>{l}</option>)}</select>
+            {bulk.grade && bulk.lesson ? (
+              <>
+                <select aria-label="فصل گروهی" value={bulk.chapterId} onChange={(e) => setBulk({ ...bulk, chapterId: e.target.value, topicId: '' })} style={{ ...small, width: 'auto' }}><option value="">فصل</option>{chaptersOf(bulk.grade, bulk.lesson).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+                {bulk.chapterId ? <select aria-label="مبحث گروهی" value={bulk.topicId} onChange={(e) => setBulk({ ...bulk, topicId: e.target.value })} style={{ ...small, width: 'auto' }}><option value="">مبحث</option>{chaptersOf(bulk.grade, bulk.lesson).find((c) => String(c.id) === bulk.chapterId)?.topics.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select> : null}
+              </>
+            ) : null}
+            <select aria-label="سطح گروهی" value={bulk.difficulty} onChange={(e) => setBulk({ ...bulk, difficulty: e.target.value })} style={{ ...small, width: 'auto' }}><option value="">سطح</option>{DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}</select>
+            <button onClick={applyBulk} disabled={!bulk.grade && !bulk.lesson && !bulk.difficulty} style={{ ...btnGhost, height: 32, opacity: !bulk.grade && !bulk.lesson && !bulk.difficulty ? 0.45 : 1 }}>اعمال روی {fa(visible.filter(({ q }) => q.inc).length)} سؤال</button>
+          </div>
+
+          {list(false)}
+          {err ? <div style={{ fontSize: 13, color: '#9A2E48' }}>{err}</div> : null}
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', position: 'sticky', bottom: -22, background: '#fff', padding: '10px 0' }}>
+            <button onClick={onClose} style={btnGhost}>انصراف</button>
+            <button onClick={() => go('key')} style={btnPrimary}>ادامه: کلید پاسخ</button>
+          </div>
         </div>
       ) : null}
 
       {step === 'key' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 14, background: 'rgba(187,231,225,.35)' }}>
-            <Icon name="check_circle" size={20} color="#2E8478" />
-            <span style={{ fontSize: 13.5, fontWeight: 700, color: '#1F6157', flex: 1 }}>{fa(items.length)} سؤال از PDF استخراج شد</span>
-            <span style={{ fontSize: 12, color: '#226A60', direction: 'ltr' }}>{file}</span>
-          </div>
-          {job?.error ? <div style={{ fontSize: 12.5, color: '#8A5A10', padding: '8px 12px', borderRadius: 10, background: 'rgba(255,159,10,.1)' }}>{job.error}</div> : null}
-          <div style={{ fontSize: 13, color: '#6E5F6F', lineHeight: 1.9 }}>کلید و پاسخ تشریحی این مجموعه رو با یه فایل اکسل بفرست. سیستم هر ردیف رو با شماره‌ی سؤال در PDF تطبیق می‌ده.</div>
-          <GuideTable rows={[['شماره سؤال', 'اجباری', '۱', 'همون شماره‌ی سؤال در PDF'], ['پاسخ', 'اجباری', 'ب', 'الف، ب، ج یا د (۱ تا ۴ هم قبول می‌شه)'], ['پاسخ تشریحی', 'اختیاری', '…', 'بعد از آزمون در مرور پاسخ‌ها نمایش داده می‌شه']]} />
+          <div style={{ fontSize: 13, color: '#6E5F6F', lineHeight: 1.9 }}>کلید و پاسخ تشریحی رو با یه فایل اکسل یا CSV بده؛ هر ردیف با شماره‌ی سؤال در PDF تطبیق داده می‌شه. می‌تونی بعدش (یا به‌جاش) پاسخ هر سؤال رو دستی هم بزنی.</div>
+          <GuideTable rows={[['شماره سؤال', 'اجباری', '۱', 'همون شماره‌ی ستون «ردیف» در PDF'], ['پاسخ', 'اجباری', 'ب', 'الف، ب، ج یا د (۱ تا ۴ هم قبول می‌شه)'], ['پاسخ تشریحی', 'اختیاری', 'چون …', 'بعد از آزمون در مرور پاسخ‌ها نمایش داده می‌شه']]} />
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-            <button onClick={() => download('mamanpapli-answer-key-sample.csv', KEY_SAMPLE)} style={btnGhost}><Icon name="download" size={18} />دانلود فایل نمونه</button>
+            <button onClick={keySample} style={btnGhost}><Icon name="download" size={18} />دانلود فایل نمونه (با شماره‌ی {fa(items.length)} سؤال همین فایل)</button>
             <label style={btnPrimary}><Icon name="upload_file" size={18} />انتخاب فایل کلید<input type="file" accept=".xlsx,.csv" onChange={onKey} style={{ display: 'none' }} /></label>
             <span style={{ fontSize: 12.5, color: '#6E5F6F', direction: 'ltr' }}>{kr?.file}</span>
           </div>
@@ -235,10 +493,10 @@ export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onCl
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px', borderRadius: 14, background: '#FAF6F9' }}>
               <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13.5 }}>
                 <span style={{ color: '#1F6157', fontWeight: 700 }}>{fa(kr.matched)} پاسخ تطبیق داده شد</span>
-                {kr.missing ? <span style={{ color: '#8A5A10', fontWeight: 700 }}>{fa(kr.missing)} سؤال بدون پاسخ</span> : null}
+                {kr.missing ? <span style={{ color: '#8A5A10', fontWeight: 700 }}>{fa(kr.missing)} سؤال در فایل نبود</span> : null}
                 {kr.errors.length ? <span style={{ color: '#9A2E48', fontWeight: 700 }}>{fa(kr.errors.length)} ردیف خطا</span> : null}
               </div>
-              {kr.errors.slice(0, 5).map((e, i) => (
+              {kr.errors.slice(0, 6).map((e, i) => (
                 <div key={i} style={{ fontSize: 12.5, display: 'flex', gap: 8 }}>
                   <span style={{ color: '#857685', whiteSpace: 'nowrap' }}>ردیف {fa(e.row)}</span>
                   <span>{e.message}</span>
@@ -246,89 +504,53 @@ export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onCl
               ))}
             </div>
           ) : null}
+          <div style={{ fontSize: 13, fontWeight: 700 }}>{noKey ? fa(noKey) + ' سؤال انتخاب‌شده هنوز پاسخ نداره' : 'همه‌ی سؤال‌های انتخاب‌شده پاسخ دارن'}</div>
+          {noKey ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontSize: 12.5, color: '#6E5F6F' }}>پاسخ دستی:</div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(230px,1fr))', gap: 6 }}>
+                {items.map((q, i) => (q.inc && q.answer == null ? (
+                  <div key={q.num} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 12, background: '#FAF6F9' }}>
+                    <span style={{ fontSize: 12.5, fontWeight: 700, minWidth: 54 }}>سؤال {fa(q.num)}</span>
+                    {OPTION_LABELS.map((n, j) => <button key={n} onClick={() => upd(i, { answer: j })} style={{ width: 28, height: 28, borderRadius: '50%', border: 0, background: 'rgba(42,31,45,.07)', cursor: 'pointer', fontWeight: 700, color: '#4E4250' }}>{n}</button>)}
+                  </div>
+                ) : null))}
+              </div>
+            </div>
+          ) : null}
           {err ? <div style={{ fontSize: 13, color: '#9A2E48' }}>{err}</div> : null}
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-            <button onClick={() => (setStep('review'), setErr(null))} style={btnGhost}>بدون کلید، دستی وارد می‌کنم</button>
-            <button onClick={() => (kr ? (setStep('review'), setErr(null)) : setErr('اول فایل کلید رو بارگذاری کن، یا دستی ادامه بده.'))} style={{ ...btnPrimary, opacity: kr ? 1 : 0.45 }}>ادامه به تأیید نهایی</button>
+            <button onClick={() => go('review')} style={btnGhost}>برگشت به بررسی</button>
+            <button onClick={() => (go('final'), setFilter('all'))} style={btnPrimary}>ادامه: پیش‌نمایش نهایی</button>
           </div>
         </div>
       ) : null}
 
-      {step === 'review' ? (
+      {step === 'final' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '10px 14px', borderRadius: 14, background: '#FAF6F9' }}>
-            <span style={{ fontSize: 13.5, fontWeight: 700, flex: 1 }}>{fa(items.length)} سؤال پیدا شد · {fa(inc.length)} انتخاب‌شده</span>
-            <span style={{ fontSize: 12.5, color: broken || noKey ? '#8A5A10' : '#1F6157' }}>{broken ? fa(broken) + ' سؤال ناقص · ' : ''}{noKey ? fa(noKey) + ' سؤال پاسخ صحیح نداره' : broken ? '' : 'همه آماده‌ی ورود'}</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '12px 14px', borderRadius: 14, background: problems.length ? 'rgba(154,46,72,.06)' : 'rgba(187,231,225,.35)' }}>
+            <Icon name={problems.length ? 'error' : 'check_circle'} size={22} color={problems.length ? '#9A2E48' : '#2E8478'} />
+            <span style={{ fontSize: 14, fontWeight: 700, flex: 1 }}>
+              {fa(inc.length)} سؤال انتخاب شده · {problems.length ? fa(blocked.size) + ' سؤال هنوز ایراد داره و تا رفع نشه تأیید ممکن نیست' : 'همه آماده‌ی ورود به بانک'}
+            </span>
           </div>
-          {items.map((q, i) => {
-            const flags = [
-              ['برچسب: ' + sourceChip(q.lesson, q.grade), 'rgba(42,31,45,.05)', '#4E4250'],
-              ...(q.figure ? [['شکل جدا شد', 'rgba(187,231,225,.5)', '#1F6157']] : []),
-              ...(q.statements.length ? [['گزاره‌ای', 'rgba(218,191,234,.4)', '#5B3D8A']] : []),
-              ...(q.options.some(Array.isArray) ? [['گزینه‌ی کسری', 'rgba(218,191,234,.4)', '#5B3D8A']] : []),
-              ...(q.answer == null ? [['پاسخ صحیح در فایل نبود', 'rgba(255,159,10,.14)', '#8A5A10']] : []),
-              ...q.warnings.map((w) => [w, 'rgba(154,46,72,.1)', '#9A2E48']),
-            ];
-            return (
-              <div key={q.num} style={{ display: 'flex', gap: 16, alignItems: 'flex-start', padding: 14, borderRadius: 16, boxShadow: `inset 0 0 0 1px ${q.inc ? (q.answer == null ? 'rgba(255,159,10,.45)' : 'rgba(42,31,45,.08)') : 'rgba(42,31,45,.06)'}`, opacity: q.inc ? 1 : 0.5, flexWrap: 'wrap' }}>
-                <div style={{ flex: 1, minWidth: 280, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <button onClick={() => upd(i, { inc: !q.inc })} style={{ flex: 'none', width: 22, height: 22, borderRadius: 6, border: 0, background: q.inc ? '#C23174' : '#fff', boxShadow: `inset 0 0 0 1.5px ${q.inc ? '#C23174' : 'rgba(42,31,45,.25)'}`, color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}><Icon name="check" size={15} /></button>
-                    <span style={{ fontSize: 13, fontWeight: 700 }}>سؤال {fa(q.num)}</span>
-                    {pageImg(q.page) ? (
-                      <a href={pageImg(q.page)!} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: '#C23174' }}>صفحه‌ی {fa(q.page)}</a>
-                    ) : (
-                      <span style={{ fontSize: 12, color: '#857685' }}>صفحه‌ی {fa(q.page)}</span>
-                    )}
-                    <button onClick={() => setEdit(edit === i ? null : i)} style={{ ...linkBtn, height: 24, fontSize: 12.5 }}><Icon name="edit" size={15} />{edit === i ? 'بستن ویرایش' : 'ویرایش'}</button>
-                    {flags.map(([t, bg, fg]) => <span key={t} style={{ fontSize: 11, padding: '2px 8px', borderRadius: 7, background: bg, color: fg }}>{t}</span>)}
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                    <select value={q.grade} onChange={(e) => upd(i, { grade: e.target.value })} style={{ ...sel, height: 34, fontSize: 13 }}>{GRADES.map((g) => <option key={g}>{g}</option>)}</select>
-                    <select value={q.lesson} onChange={(e) => upd(i, { lesson: e.target.value })} style={{ ...sel, height: 34, fontSize: 13 }}>{lessons.map((l) => <option key={l}>{l}</option>)}</select>
-                  </div>
-                  {edit === i ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      <Labeled text="متن سؤال"><textarea value={q.text} onChange={(e) => upd(i, { text: e.target.value })} style={area} /></Labeled>
-                      <Labeled text="گزاره‌ها (هر خط یکی؛ خالی = ندارد)"><textarea value={q.statements.join('\n')} onChange={(e) => upd(i, { statements: e.target.value.split('\n') })} style={{ ...area, minHeight: 44 }} /></Labeled>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-                        {[0, 1, 2, 3].map((j) => (
-                          <input key={j} value={q.options[j] != null ? optText(q.options[j]!) : ''} placeholder={'گزینه‌ی ' + OPTION_LABELS[j]} onChange={(e) => upd(i, { options: [0, 1, 2, 3].map((k) => (k === j ? e.target.value : q.options[k] != null ? optText(q.options[k]!) : '')) })} style={{ ...input, height: 34, fontSize: 13 }} />
-                        ))}
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12.5 }}>
-                        <span style={{ color: '#6E5F6F' }}>شکل:</span>
-                        <label style={{ ...linkBtn, height: 26 }}><Icon name="add_photo_alternate" size={16} />{q.figure ? 'جایگزینی' : 'افزودن'}<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={(e) => onFigure(i, e)} style={{ display: 'none' }} /></label>
-                        {q.figure ? <button onClick={() => upd(i, { figure: null, figureUrl: null })} style={{ ...linkBtn, height: 26, color: '#9A2E48' }}>حذف شکل</button> : null}
-                        <span style={{ color: '#857685' }}>کسر رو مثل ۲/۲۰ بنویس.</span>
-                      </div>
-                    </div>
-                  ) : null}
-                  {q.explanation ? (
-                    <div style={{ display: 'flex', gap: 8, padding: '9px 11px', borderRadius: 12, background: 'rgba(218,191,234,.25)', fontSize: 12.5, lineHeight: 1.85 }}>
-                      <Icon name="lightbulb" size={17} color="#7B52B0" style={{ flex: 'none' }} />
-                      <span><b style={{ color: '#5B3D8A' }}>پاسخ تشریحی: </b>{q.explanation}</span>
-                    </div>
-                  ) : null}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                    <span style={{ fontSize: 12.5, color: '#6E5F6F' }}>پاسخ صحیح</span>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      {OPTION_LABELS.map((n, j) => (
-                        <button key={n} onClick={() => upd(i, { answer: j })} style={{ width: 32, height: 32, borderRadius: '50%', border: 0, background: q.answer === j ? '#2E8478' : 'rgba(42,31,45,.06)', color: q.answer === j ? '#fff' : '#6E5F6F', fontWeight: 700, cursor: 'pointer' }}>{n}</button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-                <div style={{ flex: 'none', transform: 'scale(.86)', transformOrigin: 'top left', marginBottom: -40 }}>
-                  <QPreview mark q={{ ...q, statements: q.statements.filter((x) => x.trim()), figureUrl: fileUrl(q.figureUrl) }} />
-                </div>
-              </div>
-            );
-          })}
-          {err ? <div style={{ fontSize: 13, color: '#9A2E48' }}>{err}</div> : null}
-          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-            <button onClick={onClose} style={btnGhost}>انصراف</button>
-            <button onClick={commit} style={{ ...btnPrimary, opacity: inc.length && !noKey && !broken ? 1 : 0.45 }}>{inc.length ? 'افزودن ' + fa(inc.length) + ' سؤال به بانک' : 'سؤالی انتخاب نشده'}</button>
+          {problems.length ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 180, overflowY: 'auto', padding: '8px 12px', borderRadius: 12, boxShadow: 'inset 0 0 0 1px rgba(154,46,72,.2)' }}>
+              {problems.map((p, k) => (
+                <button key={k} onClick={() => (setFilter('all'), setShown(items.length), setTimeout(() => document.querySelector(`[data-q="${p.num}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50))} style={{ textAlign: 'right', border: 0, background: 'none', cursor: 'pointer', fontSize: 12.5, color: '#9A2E48', padding: '2px 0' }}>
+                  سؤال {fa(p.num)}: {p.text}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {filters([['nokey', 'بدون پاسخ', noKey], ['dup', 'تکراری', stats.dup], ['off', 'انتخاب‌نشده', items.filter((x) => !x.inc).length]])}
+          {list(true)}
+          {err ? <div style={{ fontSize: 13, color: '#9A2E48', lineHeight: 1.8 }}>{err}</div> : null}
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', position: 'sticky', bottom: -22, background: '#fff', padding: '10px 0' }}>
+            <button onClick={() => go('key')} style={btnGhost}>برگشت</button>
+            <button onClick={commit} disabled={busy || !inc.length || problems.length > 0} title={problems.length ? 'اول ایرادها رو برطرف کن' : undefined} style={{ ...btnPrimary, opacity: !busy && inc.length && !problems.length ? 1 : 0.45, cursor: problems.length ? 'not-allowed' : 'pointer' }}>
+              {busy ? 'در حال ثبت…' : inc.length ? 'تأیید و افزودن ' + fa(inc.length) + ' سؤال به بانک' : 'سؤالی انتخاب نشده'}
+            </button>
           </div>
         </div>
       ) : null}

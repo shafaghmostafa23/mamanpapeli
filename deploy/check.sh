@@ -26,6 +26,8 @@ else echo "missing"; fi
 
 h "OCR (poppler-utils, Farazin reachability)"
 command -v pdftoppm >/dev/null && echo "poppler: $(pdftoppm -v 2>&1 | head -1)" || echo "poppler: MISSING  ->  apt-get install -y poppler-utils"
+command -v tesseract >/dev/null && echo "tesseract: $(tesseract --version 2>&1 | head -1) · langs: $(tesseract --list-langs 2>/dev/null | tail -n +2 | tr '\n' ' ')" || echo "tesseract: MISSING  ->  apt-get install -y tesseract-ocr tesseract-ocr-fas"
+echo "api.mistral.ai: $(curl -s -o /dev/null -w '%{http_code}' --max-time 10 https://api.mistral.ai/v1/models || echo unreachable)  (401 = reachable)"
 echo "farazinapi.ir -> HTTP $(curl -s -o /dev/null -m 10 -w '%{http_code}' https://farazinapi.ir/)  (any code = reachable; 000 = blocked/unreachable)"
 
 h "DNS"

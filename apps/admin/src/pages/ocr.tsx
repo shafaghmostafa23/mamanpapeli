@@ -6,10 +6,18 @@ import { useAdmin } from '../app';
 import { ApiError, del, get, put, upload } from '../api';
 import { Icon, Labeled, SegFull, btnGhost, btnPrimary, card, input, linkBtn } from '../ui';
 
-type Engine = 'none' | 'sample' | 'farazin';
+type Engine = 'none' | 'sample' | 'farazin' | 'tesseract' | 'mistral';
+type Provider = 'farazin' | 'mistral';
+interface KeyStatus { set: boolean; source: 'panel' | 'env' | null; updatedAt: string | null; unreadable: boolean }
 interface OcrDTO {
   engine: Engine;
   engineFromEnv: boolean;
+  textLayer: boolean;
+  mistralEndpoint: string;
+  mistralModel: string;
+  tesseractLangs: string;
+  keys: Record<Provider, KeyStatus>;
+  tesseract: { version: string; langs: string[] } | null;
   endpoint: string;
   imageFormat: 'auto' | 'base64' | 'dataUri';
   extra: Record<string, unknown>;
@@ -21,7 +29,7 @@ interface OcrDTO {
   poppler: string | null;
 }
 interface Cmp { cer: number; wordRecall: number; wordPrecision: number; numbers: { ref: number; found: number; missing: string[]; extra: string[] }; latin: { ref: number; found: number; missing: string[]; extra: string[] }; missingWords: string[] }
-interface TestRes { kind: 'pdf' | 'image'; page?: number; pages?: number; size: { w: number; h: number } | null; ms: number; format: string; text: string; boxes: number; textLayer: string | null; compare: Cmp | null; raw: unknown }
+interface TestRes { kind: 'pdf' | 'image'; engine?: string; page?: number; pages?: number; size: { w: number; h: number } | null; ms: number; format: string; text: string; boxes: number; textLayer: string | null; compare: Cmp | null; raw: unknown }
 
 const sel: React.CSSProperties = { ...input, appearance: 'auto' };
 const pct = (x: number) => fa(Math.round(x * 100)) + '٪';
@@ -32,6 +40,8 @@ export function OcrSettings() {
   const [d, setD] = useState<OcrDTO | null>(null);
   const [draft, setDraft] = useState<(Omit<OcrDTO, 'extra'> & { extra: string }) | null>(null);
   const [key, setKey] = useState('');
+  const [mkey, setMkey] = useState('');
+  const [testEngine, setTestEngine] = useState<string>('');
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [test, setTest] = useState<TestRes | null>(null);
@@ -66,14 +76,20 @@ export function OcrSettings() {
           throw new ApiError(400, 'فیلدهای اضافه باید JSON معتبر باشن، مثل {"detail": true}');
         }
       }
-      apply(await put<OcrDTO>('/settings/ocr', { engine: draft.engine, endpoint: draft.endpoint.trim(), imageFormat: draft.imageFormat, extra, dpi: draft.dpi, maxPages: draft.maxPages, concurrency: draft.concurrency, figures: draft.figures }));
+      apply(
+        await put<OcrDTO>('/settings/ocr', {
+          engine: draft.engine, textLayer: draft.textLayer, endpoint: draft.endpoint.trim(), imageFormat: draft.imageFormat, extra, dpi: draft.dpi, maxPages: draft.maxPages, concurrency: draft.concurrency, figures: draft.figures,
+          mistralEndpoint: draft.mistralEndpoint.trim(), mistralModel: draft.mistralModel.trim(), tesseractLangs: draft.tesseractLangs.trim(),
+        }),
+      );
       toast('تنظیمات OCR ذخیره شد');
     });
-  const saveKey = () =>
+  const saveKey = (provider: Provider = 'farazin') =>
     run(async () => {
-      const k = key.trim();
+      const k = (provider === 'mistral' ? mkey : key).trim();
       setKey(''); // never keep the key in the page longer than needed
-      apply(await put<OcrDTO>('/settings/ocr/key', { key: k }));
+      setMkey('');
+      apply(await put<OcrDTO>('/settings/ocr/key', { key: k, provider }));
       toast('کلید API ذخیره شد');
     });
   const onTest = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -81,7 +97,7 @@ export function OcrSettings() {
     e.target.value = '';
     if (!f) return;
     setTest(null);
-    await run(async () => setTest(await upload<TestRes>('/settings/ocr/test', f, { page: testPage })));
+    await run(async () => setTest(await upload<TestRes>('/settings/ocr/test', f, { page: testPage, engine: testEngine })));
   };
   const n = (v: string) => Number(v.replace(/[۰-۹]/g, (c) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c)))) || 0;
   const k = d.key;
@@ -103,10 +119,55 @@ export function OcrSettings() {
         </div>
       ) : null}
 
-      <Labeled text="موتور استخراج">
-        <SegFull items={[['none', 'خاموش'], ['sample', 'نمونه (دمو)'], ['farazin', 'OCR فرازین']]} value={draft.engine} onChange={(v) => setDraft({ ...draft, engine: v })} />
-      </Labeled>
+      <div style={box}>
+        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer' }}>
+          <input type="checkbox" checked={draft.textLayer} onChange={(e) => setDraft({ ...draft, textLayer: e.target.checked })} style={{ marginTop: 4 }} />
+          <span>
+            <span style={{ fontSize: 13.5, fontWeight: 700 }}>اول متن داخل خود PDF خونده بشه (پیشنهادی)</span>
+            <span style={{ display: 'block', fontSize: 12, color: '#6E5F6F', lineHeight: 1.8 }}>PDFهایی که از ادیتور خروجی گرفته شدن متن واقعی دارن: متن، گزینه‌ها، شکل‌ها و فرمول‌ها دقیق و بدون هزینه خونده می‌شن و چیزی از سرور بیرون نمی‌ره. OCR فقط برای صفحه‌های اسکن‌شده استفاده می‌شه.</span>
+          </span>
+        </label>
+      </div>
 
+      <Labeled text="موتور OCR (برای صفحه‌های اسکن‌شده)">
+        <SegFull
+          items={[['none', 'خاموش'], ['tesseract', 'سلف‌هاستد'], ['farazin', 'فرازین'], ['mistral', 'خارجی (Mistral)'], ['sample', 'دمو']]}
+          value={draft.engine}
+          onChange={(v) => setDraft({ ...draft, engine: v })}
+        />
+      </Labeled>
+      <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.9, marginTop: -8 }}>
+        {draft.engine === 'tesseract' ? 'Tesseract روی همین سرور اجرا می‌شه: رایگان و بدون ارسال فایل به بیرون؛ دقتش روی چاپ تمیز خوبه ولی فرمول رو کامل نمی‌خونه.'
+          : draft.engine === 'farazin' ? 'سرویس ایرانی فرازین؛ هر صفحه یک درخواست پولیه.'
+          : draft.engine === 'mistral' ? 'Mistral OCR (خارج از ایران): فرمول‌ها رو هم می‌خونه؛ صفحه‌ها به سرور خارجی فرستاده می‌شن. اگه سرور به api.mistral.ai دسترسی نداره، آدرس یه درگاه با همین API رو بذار.'
+          : draft.engine === 'sample' ? 'هر PDF ۸ سؤال نمونه برمی‌گردونه؛ فقط برای دمو.'
+          : 'بدون OCR فقط PDFهای متنی خونده می‌شن.'}
+      </div>
+
+      {draft.engine === 'tesseract' ? (
+        <div style={box}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+            <Icon name={d.tesseract?.langs.includes('fas') ? 'check_circle' : 'warning'} size={18} color={d.tesseract?.langs.includes('fas') ? '#2E8478' : '#9A2E48'} />
+            {d.tesseract ? <span>{d.tesseract.version} · زبان‌ها: <span style={{ direction: 'ltr', display: 'inline-block' }}>{d.tesseract.langs.join(', ')}</span></span> : <span style={{ color: '#9A2E48' }}>روی سرور نصب نیست</span>}
+          </div>
+          {!d.tesseract?.langs.includes('fas') ? <div style={{ fontSize: 12.5, lineHeight: 1.8 }}>روی سرور اجرا کن: <code style={{ direction: 'ltr', display: 'inline-block' }}>apt-get install -y tesseract-ocr tesseract-ocr-fas</code> (deploy.sh هم خودش نصبش می‌کنه)</div> : null}
+          <Labeled text="زبان‌ها"><input value={draft.tesseractLangs} onChange={(e) => setDraft({ ...draft, tesseractLangs: e.target.value })} style={{ ...input, direction: 'ltr', textAlign: 'left' }} /></Labeled>
+        </div>
+      ) : null}
+
+      {draft.engine === 'mistral' ? (
+        <div style={box}>
+          <div style={{ fontSize: 13.5, fontWeight: 700 }}>کلید API سرویس Mistral</div>
+          <KeyRow k={d.keys.mistral} value={mkey} onChange={setMkey} onSave={() => saveKey('mistral')} onDelete={() => run(async () => (apply(await del<OcrDTO>('/settings/ocr/key?provider=mistral')), toast('کلید حذف شد')))} busy={busy} env="MISTRAL_API_KEY" />
+          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 12 }}>
+            <Labeled text="آدرس سرویس (endpoint)"><input value={draft.mistralEndpoint} onChange={(e) => setDraft({ ...draft, mistralEndpoint: e.target.value })} style={{ ...input, direction: 'ltr', textAlign: 'left' }} /></Labeled>
+            <Labeled text="مدل"><input value={draft.mistralModel} onChange={(e) => setDraft({ ...draft, mistralModel: e.target.value })} style={{ ...input, direction: 'ltr', textAlign: 'left' }} /></Labeled>
+          </div>
+          <div style={{ fontSize: 12, color: '#857685', lineHeight: 1.8 }}>کلید فقط در هدر Authorization فرستاده می‌شه و هیچ‌وقت دوباره نمایش داده نمی‌شه.</div>
+        </div>
+      ) : null}
+
+      {draft.engine === 'farazin' ? (<>
       <div style={box}>
         <div style={{ fontSize: 13.5, fontWeight: 700 }}>کلید API فرازین</div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
@@ -118,7 +179,7 @@ export function OcrSettings() {
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <input type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} placeholder={k.set ? 'کلید جدید (جایگزین قبلی می‌شه)' : 'کلید API رو اینجا وارد کن'} style={{ ...input, direction: 'ltr', textAlign: 'left' }} />
-          <button disabled={busy || key.trim().length < 8} onClick={saveKey} style={{ ...btnPrimary, opacity: busy || key.trim().length < 8 ? 0.45 : 1 }}>ذخیره‌ی کلید</button>
+          <button disabled={busy || key.trim().length < 8} onClick={() => saveKey("farazin")} style={{ ...btnPrimary, opacity: busy || key.trim().length < 8 ? 0.45 : 1 }}>ذخیره‌ی کلید</button>
           {k.source === 'panel' ? <button disabled={busy} onClick={() => run(async () => (apply(await del<OcrDTO>('/settings/ocr/key')), toast('کلید حذف شد')))} style={{ ...linkBtn, color: '#9A2E48' }}>حذف</button> : null}
         </div>
         <div style={{ fontSize: 12, color: '#857685', lineHeight: 1.8 }}>کلید رمزگذاری‌شده روی سرور نگه داشته می‌شه و هیچ‌وقت دوباره نمایش داده نمی‌شه؛ فقط در هدر X-API-Key به فرازین فرستاده می‌شه.</div>
@@ -141,6 +202,7 @@ export function OcrSettings() {
         <Labeled text="بریدن خودکار شکل"><select value={draft.figures ? '1' : '0'} onChange={(e) => setDraft({ ...draft, figures: e.target.value === '1' })} style={sel}><option value="1">روشن (اگه مختصات برگرده)</option><option value="0">خاموش</option></select></Labeled>
       </div>
       <Labeled text="فیلدهای اضافه‌ی درخواست (JSON، اختیاری)"><input value={draft.extra} onChange={(e) => setDraft({ ...draft, extra: e.target.value })} placeholder='{"detail": true}' style={{ ...input, direction: 'ltr', textAlign: 'left' }} /></Labeled>
+      </>) : null}
       <div style={{ fontSize: 12, color: '#857685', lineHeight: 1.8 }}>DPI پیشنهادی ۳۰۰ است. هر صفحه یک درخواست جداست و از اعتبار حساب کم می‌کنه. حجم هر عکس حداکثر ۱۰ مگابایته.</div>
       <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
         <button disabled={busy} onClick={save} style={btnPrimary}>ذخیره‌ی تنظیمات</button>
@@ -150,17 +212,25 @@ export function OcrSettings() {
         <div style={{ fontSize: 13.5, fontWeight: 700 }}>تست زنده</div>
         <div style={{ fontSize: 12.5, color: '#6E5F6F', lineHeight: 1.8 }}>یه عکس یا PDF بده. برای PDF، صفحه‌ی انتخابی با DPI تنظیم‌شده به عکس تبدیل و خونده می‌شه و با متن داخل خود PDF مقایسه می‌شه. هر تست یک درخواست مصرف می‌کنه.</div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <select value={testEngine} onChange={(e) => setTestEngine(e.target.value)} style={{ ...sel, width: 'auto' }}>
+            <option value="">موتور ذخیره‌شده</option>
+            <option value="text">فقط متن داخل PDF</option>
+            <option value="tesseract">سلف‌هاستد (Tesseract)</option>
+            <option value="farazin">فرازین</option>
+            <option value="mistral">خارجی (Mistral)</option>
+          </select>
           <span style={{ fontSize: 13 }}>صفحه‌ی PDF</span>
           <input value={testPage} onChange={(e) => setTestPage(e.target.value)} style={{ ...input, width: 80 }} />
-          <label style={{ ...btnGhost, opacity: busy || !k.set ? 0.45 : 1, pointerEvents: busy || !k.set ? 'none' : 'auto' }}>
+          <label style={{ ...btnGhost, opacity: busy ? 0.45 : 1, pointerEvents: busy ? 'none' : 'auto' }}>
             <Icon name="upload_file" size={18} />{busy ? 'در حال خوندن…' : 'انتخاب عکس یا PDF'}
             <input type="file" accept="image/jpeg,image/png,image/webp,application/pdf,.pdf" onChange={onTest} style={{ display: 'none' }} />
           </label>
-          {!k.set ? <span style={{ fontSize: 12, color: '#9A2E48' }}>اول کلید رو ذخیره کن</span> : null}
+
         </div>
         {test ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 12.5, color: '#4E4250' }}>
+              {test.engine ? <span>موتور: {test.engine === 'text' ? 'متن داخل PDF' : test.engine}</span> : null}
               {test.kind === 'pdf' ? <span>صفحه‌ی {fa(test.page!)} از {fa(test.pages!)}</span> : null}
               {test.size ? <span style={{ direction: 'ltr' }}>{test.size.w}×{test.size.h}px</span> : null}
               <span>{fa((test.ms / 1000).toFixed(1))} ثانیه</span>
@@ -175,7 +245,7 @@ export function OcrSettings() {
                 <span>عددها: {fa(test.compare.numbers.found)}/{fa(test.compare.numbers.ref)}</span>
                 <span>لاتین/فرمول: {fa(test.compare.latin.found)}/{fa(test.compare.latin.ref)}</span>
               </div>
-            ) : test.kind === 'pdf' ? <div style={{ fontSize: 12.5, color: '#857685' }}>این صفحه متن داخلی نداره (اسکن‌شده)، پس مقایسه انجام نشد.</div> : null}
+            ) : test.kind === 'pdf' && test.engine !== 'text' ? <div style={{ fontSize: 12.5, color: '#857685' }}>این صفحه متن داخلی نداره (اسکن‌شده)، پس مقایسه انجام نشد.</div> : null}
             {test.compare && (test.compare.numbers.missing.length || test.compare.latin.missing.length) ? (
               <div style={{ fontSize: 12.5, lineHeight: 1.9 }}>
                 {test.compare.numbers.missing.length ? <div>عددهای جاافتاده: <span style={{ direction: 'ltr', display: 'inline-block' }}>{test.compare.numbers.missing.join(' ')}</span></div> : null}
@@ -193,5 +263,22 @@ export function OcrSettings() {
       </div>
       {err ? <div style={{ fontSize: 13, color: '#9A2E48' }}>{err}</div> : null}
     </div>
+  );
+}
+
+function KeyRow({ k, value, onChange, onSave, onDelete, busy, env }: { k: KeyStatus; value: string; onChange: (v: string) => void; onSave: () => void; onDelete: () => void; busy: boolean; env: string }) {
+  return (
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+        <Icon name={k.set ? 'check_circle' : 'key_off'} size={18} color={k.set ? '#2E8478' : '#9A2E48'} />
+        {k.set ? (k.source === 'panel' ? <span>کلید ذخیره شده{k.updatedAt ? ' · ' + fa(new Date(k.updatedAt).toLocaleDateString('fa-IR')) : ''}</span> : <span>از فایل env سرور ({env}) خونده می‌شه</span>) : <span style={{ color: '#9A2E48' }}>کلیدی تنظیم نشده</span>}
+        {k.unreadable ? <span style={{ color: '#8A5A10' }}>· کلید قبلی با JWT_SECRET فعلی باز نمی‌شه؛ دوباره واردش کن</span> : null}
+      </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <input type="password" autoComplete="off" spellCheck={false} value={value} onChange={(e) => onChange(e.target.value)} placeholder={k.set ? 'کلید جدید (جایگزین قبلی می‌شه)' : 'کلید API رو اینجا وارد کن'} style={{ ...input, direction: 'ltr', textAlign: 'left' }} />
+        <button disabled={busy || value.trim().length < 8} onClick={onSave} style={{ ...btnPrimary, opacity: busy || value.trim().length < 8 ? 0.45 : 1 }}>ذخیره‌ی کلید</button>
+        {k.source === 'panel' ? <button disabled={busy} onClick={onDelete} style={{ ...linkBtn, color: '#9A2E48' }}>حذف</button> : null}
+      </div>
+    </>
   );
 }

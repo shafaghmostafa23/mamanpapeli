@@ -1,12 +1,37 @@
 // Question body shared by the exam session and the review screen.
 import React from 'react';
 import { Image, Text, View } from 'react-native';
-import { C, STATEMENT_LABELS, fa, optionColumns, parseOption, stemParts, type DifficultyView, type OptionValue, type QuestionDTO } from '@mp/shared';
+import { C, STATEMENT_LABELS, fa, optionColumns, parseOption, stemParts, textBlocks, type DifficultyView, type ImgRef, type OptionValue, type QuestionDTO } from '@mp/shared';
 import { fileUrl } from '../api';
 import { FAMILY, Icon, T, type Weight } from './base';
 
-/** Stem with auto-emphasised negative words and isolated LTR math runs. */
+/** A formula or small picture cut from the PDF, shown at its own size (never wider than the card). */
+export function InlineImg({ img, scale = 1 }: { img: ImgRef; scale?: number }) {
+  const u = fileUrl('/uploads/' + img.path);
+  if (!u) return null;
+  return (
+    <Image
+      source={{ uri: u }}
+      accessibilityLabel="فرمول"
+      style={{ width: img.w * scale, maxWidth: '100%', aspectRatio: img.w / Math.max(1, img.h), alignSelf: 'flex-start' }}
+      resizeMode="contain"
+    />
+  );
+}
+
+/** Stem with auto-emphasised negative words, isolated LTR math runs and cut-out formulas. */
 export function Stem({ text, s, w }: { text: string; s: number; w: Weight }) {
+  const blocks = textBlocks(text);
+  if (blocks.length > 1 || blocks[0]?.k === 'img')
+    return (
+      <View style={{ gap: 6 }}>
+        {blocks.map((b, i) => (b.k === 'img' ? <InlineImg key={i} img={b} scale={s / 16} /> : <StemText key={i} text={b.t} s={s} w={w} />))}
+      </View>
+    );
+  return <StemText text={text} s={s} w={w} />;
+}
+
+function StemText({ text, s, w }: { text: string; s: number; w: Weight }) {
   return (
     <T s={s} w={w} lh={2}>
       {stemParts(text).map((p, i) =>
@@ -56,6 +81,13 @@ export function OptionText({ o, s, w = 500, lh = 1.7 }: { o: OptionValue; s: num
         <T s={15} w={600} lh={1.25} style={{ paddingHorizontal: 6 }}>{p.num}</T>
         <View style={{ alignSelf: 'stretch', height: 1.5, backgroundColor: C.ink, borderRadius: 1 }} />
         <T s={15} w={600} lh={1.25} style={{ paddingHorizontal: 6 }}>{p.den}</T>
+      </View>
+    );
+  const blocks = textBlocks(p.text);
+  if (blocks.some((b) => b.k === 'img'))
+    return (
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, flexShrink: 1 }}>
+        {blocks.map((b, i) => (b.k === 'img' ? <InlineImg key={i} img={b} scale={s / 16} /> : <T key={i} s={s} w={w} lh={lh} style={{ flexShrink: 1 }}>{b.t}</T>))}
       </View>
     );
   return <T s={s} w={w} lh={lh} style={{ flexShrink: 1 }}>{p.text}</T>;

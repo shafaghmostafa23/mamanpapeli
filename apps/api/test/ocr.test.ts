@@ -297,9 +297,16 @@ test('admin flow: write-only key, settings, background OCR of selected pages, ke
     // clearing the key
     const cl = await req('DELETE', '/settings/ocr/key', undefined, owner);
     assert.equal(cl.body.key.set, false);
+    // a page without a text layer needs OCR: the import fails with the reason, no request is made
     const nokey = await upload('/pdf-imports', pdf, 'y.pdf', 'application/pdf', { pages: '1' });
-    assert.equal(nokey.statusCode, 400);
-    assert.match(nokey.json().message, /کلید/);
+    assert.equal(nokey.statusCode, 200, nokey.body);
+    let nk = nokey.json();
+    for (let i = 0; i < 100 && nk.status === 'processing'; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      nk = (await req('GET', '/pdf-imports/' + nk.id, undefined, owner)).body;
+    }
+    assert.equal(nk.status, 'failed');
+    assert.match(nk.error, /کلید/);
   } finally {
     await app.close();
     fs.rmSync(tmp, { recursive: true, force: true });

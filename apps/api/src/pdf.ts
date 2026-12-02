@@ -31,7 +31,7 @@ export const SAMPLE_PDF_QUESTIONS: ExtractedQuestion[] = [
   { page: 6, grade: 'دهم', lesson: 'ریاضی', text: 'اگر (۴x + ۵y) / (۵y − ۴x) = ۸/۷ باشد، حاصل عبارت x/y کدام است؟', statements: [], options: [['۱', '۱۲'], ['۵', '۱۲'], '−۴', '۲'], cols: 4, figure: null, answer: null, explanation: '' },
 ];
 
-export async function extractPdf(mode: 'none' | 'sample', _pdf: Buffer): Promise<ExtractResult> {
+export async function extractPdf(mode: 'none' | 'sample' | string, _pdf: Buffer): Promise<ExtractResult> {
   if (mode === 'sample') return { ok: true, items: SAMPLE_PDF_QUESTIONS.map((q) => ({ ...q })) };
   return {
     ok: false,

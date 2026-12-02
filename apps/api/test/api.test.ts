@@ -156,12 +156,12 @@ test('excel/csv question import reports row errors', async () => {
   assert.equal(c.body.created, 1);
 });
 
-test('pdf import without OCR explains why; asset upload rules', async () => {
+test('broken pdf is refused; asset upload rules', async () => {
   const owner = await login('09121234567', true);
   const pdf = multipart('file', 'a.pdf', 'application/pdf', '%PDF-1.4\n%%EOF');
   const r = await app.inject({ method: 'POST', url: '/api/v1/admin/pdf-imports', payload: pdf.payload, headers: { ...pdf.headers, authorization: 'Bearer ' + owner } });
   assert.equal(r.statusCode, 400);
-  assert.match(r.json().message, /OCR/);
+  assert.match(r.json().message, /PDF/);
   // non-square logo is rejected
   const png = Buffer.alloc(33);
   png.writeUInt32BE(0x89504e47, 0);

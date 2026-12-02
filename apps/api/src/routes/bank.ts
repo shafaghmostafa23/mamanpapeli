@@ -26,8 +26,9 @@ import { readSheet } from '../sheets.ts';
 import path from 'node:path';
 import { extractPdf, type ExtractedQuestion } from '../pdf.ts';
 import type { Config } from '../core.ts';
-import { engineOf, farazinKey, getOcrSettings } from '../ocr/config.ts';
-import { parsePageList, startOcrJob, type ImportMeta } from '../ocr/jobs.ts';
+import { engineOf, getOcrSettings } from '../ocr/config.ts';
+import { parsePageList, startOcrJob, type ImportItem, type ImportMeta } from '../ocr/jobs.ts';
+import { bankKeys, normKey, suggestChapters } from '../ocr/lessons.ts';
 import { pageCount, PopplerMissing } from '../ocr/poppler.ts';
 
 const optionSchema = z.union([z.string(), z.tuple([z.string(), z.string()])]);
@@ -503,7 +504,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     const engine = engineOf(s, cfg);
     const meta = { grade: field('grade') || 'یازدهم', lesson: field('lesson') || 'زیست‌شناسی', pages: [] as number[] };
 
-    if (engine !== 'farazin') {
+    if (engine === 'sample') {
       const res = await extractPdf(engine, buf);
       const p = writeBuffer(uploadsDir, 'pdf', buf, '.pdf');
       const id = Number(
@@ -514,8 +515,8 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
       if (!res.ok) throw bad(res.error);
       return importDTO(id);
     }
-
-    if (!farazinKey(db, cfg)) throw bad('کلید API فرازین تنظیم نشده. در «تیم و تنظیمات ← هوش مصنوعی و OCR» واردش کن.');
+    // the text layer is read first; the OCR engine (and its key) is only needed for scanned pages
+    if (!s.textLayer && engine === 'none') throw bad('خوندن متن PDF و OCR هر دو خاموشن. در «تیم و تنظیمات ← هوش مصنوعی و OCR» یکی رو روشن کن.');
     const p = writeBuffer(uploadsDir, 'pdf', buf, '.pdf');
     let total: number;
     try {
@@ -545,15 +546,48 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     const r = db.prepare('SELECT * FROM pdf_imports WHERE id = ?').get(id) as { id: number; file: string; status: string; items: string; meta: string; error: string | null } | undefined;
     if (!r) throw notFound();
     const meta = j<ImportMeta>(r.meta, { grade: '', lesson: '', pages: [] });
-    const items = j<(ExtractedQuestion & { srcNum?: number | null; warnings?: string[] })[]>(r.items, []);
+    const items = r.status === 'processing' ? [] : j<ImportItem[]>(r.items, []);
+    // duplicates: against the bank and inside this file
+    const bank = items.length ? bankKeys(db) : new Map<string, number>();
+    const seen = new Map<string, number>();
+    const sugg = items.length ? suggestChapters(db, items) : [];
+    const out = items.map((q, i) => {
+      const k = normKey(q.text, q.options);
+      const dupInFile = seen.has(k) ? seen.get(k)! : null;
+      if (!seen.has(k)) seen.set(k, q.srcNum ?? i + 1);
+      return {
+        ...q,
+        num: q.srcNum ?? i + 1,
+        warnings: q.warnings ?? [],
+        hasImage: q.hasImage ?? !!q.figure,
+        hasFormula: q.hasFormula ?? false,
+        figureUrl: q.figure ? '/uploads/' + q.figure : null,
+        srcImageUrl: q.srcImage ? '/uploads/' + q.srcImage : null,
+        dupOf: k.length > 8 ? (bank.get(k) ?? null) : null,
+        dupInFile,
+        suggestion: sugg[i] ?? null,
+      };
+    });
+    const stats = {
+      total: out.length,
+      withImage: out.filter((q) => q.hasImage).length,
+      withFormula: out.filter((q) => q.hasFormula).length,
+      both: out.filter((q) => q.hasImage && q.hasFormula).length,
+      warnings: out.filter((q) => q.warnings.length).length,
+      duplicates: out.filter((q) => q.dupOf != null || q.dupInFile != null).length,
+      textPages: (meta.pageStates ?? []).filter((x) => x.source === 'text').length,
+      ocrPages: (meta.pageStates ?? []).filter((x) => x.source === 'ocr').length,
+    };
     return {
       id: r.id,
       file: r.file,
       status: r.status,
       error: r.error,
+      engine: meta.engine ?? null,
       progress: meta.progress ?? null,
       pages: (meta.pageStates ?? []).map((x) => ({ ...x, imageUrl: x.image ? '/uploads/' + x.image : null, image: undefined })),
-      items: r.status === 'processing' ? [] : items.map((q, i) => ({ ...q, num: q.srcNum ?? i + 1, warnings: q.warnings ?? [], figureUrl: q.figure ? '/uploads/' + q.figure : null })),
+      stats,
+      items: out,
     };
   }
 
@@ -593,7 +627,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     return { file: f.filename, matched: Object.keys(keys).length, missing: Math.max(0, items.length - Object.keys(keys).length), errors, keys };
   });
 
-  /** Step 3: commit the reviewed questions. */
+  /** Step 3: commit the reviewed questions. Blocked while any is incomplete, unanswered or a duplicate. */
   app.post('/pdf-imports/:id/commit', async (req) => {
     full(req);
     const id = Number((req.params as { id: string }).id);
@@ -602,21 +636,44 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     const b = z
       .object({
         source: z.string().nullish(), year: z.string().nullish(), difficulty: z.string().nullish(),
-        items: z.array(z.object({ grade: z.string(), lesson: z.string(), text: z.string(), statements: z.array(z.string()).default([]), options: z.array(optionSchema), cols: z.number().nullish(), answer: z.number().int().nullable(), explanation: z.string().nullish(), figure: z.string().nullish() })),
+        items: z.array(
+          z.object({
+            num: z.number().int().nullish(),
+            grade: z.string(), lesson: z.string(), chapterId: z.number().int().nullish(), topicId: z.number().int().nullish(), difficulty: z.string().nullish(),
+            text: z.string(), statements: z.array(z.string()).default([]), options: z.array(optionSchema), cols: z.number().nullish(), answer: z.number().int().nullable(), explanation: z.string().nullish(), figure: z.string().nullish(),
+          }),
+        ),
       })
       .parse(req.body);
     if (!b.items.length) throw bad('سؤالی انتخاب نشده');
-    if (b.items.some((x) => x.answer == null)) throw bad('برای همه‌ی سؤال‌های انتخاب‌شده پاسخ صحیح رو مشخص کن');
+    const label = (x: { num?: number | null }, i: number) => 'سؤال ' + fa(x.num ?? i + 1);
+    const missing = b.items.map((x, i) => (x.answer == null || x.answer < 0 || x.answer > 3 ? label(x, i) : null)).filter(Boolean);
+    if (missing.length) throw bad('پاسخ صحیح ' + missing.slice(0, 8).join('، ') + (missing.length > 8 ? ' و …' : '') + ' مشخص نشده.');
     // OCR output is edited by hand before this: make sure nothing half-read reaches the bank
     b.items.forEach((x, i) => {
       if (!x.text.trim() || x.options.length !== 4 || x.options.some((o) => (Array.isArray(o) ? !o[0]?.trim() || !o[1]?.trim() : !o.trim())))
-        throw bad(`سؤال ${fa(i + 1)}ِ انتخاب‌شده متن یا چهار گزینه‌ی کامل نداره.`);
+        throw bad(`${label(x, i)} متن یا چهار گزینه‌ی کامل نداره.`);
     });
+    const bank = bankKeys(db);
+    const seen = new Map<string, string>();
+    const dups: string[] = [];
+    b.items.forEach((x, i) => {
+      const k = normKey(x.text, x.options);
+      if (k.length <= 8) return;
+      if (bank.has(k)) dups.push(`${label(x, i)} (قبلاً در بانک با شناسه‌ی ${fa(bank.get(k)!)})`);
+      else if (seen.has(k)) dups.push(`${label(x, i)} (همون ${seen.get(k)})`);
+      else seen.set(k, label(x, i));
+    });
+    if (dups.length) throw bad('سؤال تکراری: ' + dups.slice(0, 6).join('، ') + (dups.length > 6 ? ' و …' : '') + '. تکراری‌ها رو از انتخاب دربیار.');
     const n = db.transaction(() => {
-      const ids = b.items.map((q) => {
+      const ids = b.items.map((q, i) => {
         const lid = lessonId(db, q.lesson);
-        if (!lid || !(GRADES as readonly string[]).includes(q.grade)) throw bad('درس یا مقطع یکی از سؤال‌ها معتبر نیست.');
-        return insertQuestion(db, { ...q, answer: q.answer!, lessonId: lid, source: b.source, year: b.year, difficulty: b.difficulty, pdfImport: imp.id, createdBy: req.staff!.id });
+        if (!lid || !(GRADES as readonly string[]).includes(q.grade)) throw bad(`درس یا مقطع ${label(q, i)} معتبر نیست.`);
+        if (q.chapterId && !db.prepare('SELECT 1 FROM chapters WHERE id = ? AND grade = ? AND lesson_id = ?').get(q.chapterId, q.grade, lid)) throw bad(`فصل ${label(q, i)} زیر درس و مقطعش نیست.`);
+        if (q.topicId && !(q.chapterId && db.prepare('SELECT 1 FROM topics WHERE id = ? AND chapter_id = ?').get(q.topicId, q.chapterId))) throw bad(`مبحث ${label(q, i)} زیر فصلش نیست.`);
+        const difficulty = q.difficulty || b.difficulty;
+        if (difficulty && !normDifficulty(difficulty)) throw bad('سطح دشواری معتبر نیست.');
+        return insertQuestion(db, { ...q, answer: q.answer!, lessonId: lid, chapterId: q.chapterId ?? null, topicId: q.topicId ?? null, source: b.source, year: b.year, difficulty, pdfImport: imp.id, createdBy: req.staff!.id });
       });
       db.prepare("UPDATE pdf_imports SET status = 'committed' WHERE id = ?").run(imp.id);
       return ids.length;

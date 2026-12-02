@@ -8,11 +8,23 @@ import type { DB } from '../db.ts';
 import { j } from '../db.ts';
 import type { Config } from '../core.ts';
 import { FARAZIN_DEFAULT_ENDPOINT, type ImageFormat } from './farazin.ts';
+import { MISTRAL_DEFAULT_ENDPOINT, MISTRAL_DEFAULT_MODEL } from './mistral.ts';
 
-export type OcrEngine = 'none' | 'sample' | 'farazin';
+/**
+ * none: no OCR (PDFs with a text layer still work) · sample: demo questions ·
+ * farazin: Farazin's Persian OCR (Iran) · tesseract: self-hosted Tesseract · mistral: Mistral OCR (abroad).
+ */
+export type OcrEngine = 'none' | 'sample' | 'farazin' | 'tesseract' | 'mistral';
+export const OCR_ENGINES: OcrEngine[] = ['none', 'sample', 'farazin', 'tesseract', 'mistral'];
+export type OcrProvider = 'farazin' | 'mistral';
 export interface OcrSettings {
-  /** null = follow PDF_EXTRACTOR from the env (default none) */
+  /** null = follow PDF_EXTRACTOR from the env (default none). The OCR used for pages without a text layer. */
   engine: OcrEngine | null;
+  /** read a PDF's own text when it has one (exact and free); OCR only the other pages */
+  textLayer: boolean;
+  mistralEndpoint: string;
+  mistralModel: string;
+  tesseractLangs: string;
   endpoint: string;
   imageFormat: ImageFormat;
   /** extra JSON fields sent with every request (e.g. an option for word boxes) */
@@ -25,6 +37,10 @@ export interface OcrSettings {
 }
 export const OCR_DEFAULTS: OcrSettings = {
   engine: null,
+  textLayer: true,
+  mistralEndpoint: MISTRAL_DEFAULT_ENDPOINT,
+  mistralModel: MISTRAL_DEFAULT_MODEL,
+  tesseractLangs: 'fas+eng',
   endpoint: FARAZIN_DEFAULT_ENDPOINT,
   imageFormat: 'auto',
   extra: {},
@@ -53,19 +69,28 @@ interface Sealed {
 }
 const kek = (cfg: Config) => crypto.createHash('sha256').update('mamanpapeli/ocr-key/' + cfg.jwtSecret).digest();
 
+const KEY_ROW: Record<OcrProvider, string> = { farazin: 'ocrKey', mistral: 'ocrKey:mistral' };
+const envKey = (cfg: Config, p: OcrProvider) => (p === 'farazin' ? cfg.farazinKeyEnv : cfg.mistralKeyEnv);
+
 export function setFarazinKey(db: DB, cfg: Config, key: string) {
+  setProviderKey(db, cfg, 'farazin', key);
+}
+export function setProviderKey(db: DB, cfg: Config, p: OcrProvider, key: string) {
   const iv = crypto.randomBytes(12);
   const c = crypto.createCipheriv('aes-256-gcm', kek(cfg), iv);
   const data = Buffer.concat([c.update(key, 'utf8'), c.final()]);
   const sealed: Sealed = { v: 1, iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: data.toString('base64'), at: new Date().toISOString() };
-  db.prepare("INSERT INTO settings(key, value) VALUES ('ocrKey', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(sealed));
+  db.prepare('INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(KEY_ROW[p], JSON.stringify(sealed));
 }
 export function clearFarazinKey(db: DB) {
-  db.prepare("DELETE FROM settings WHERE key = 'ocrKey'").run();
+  clearProviderKey(db, 'farazin');
+}
+export function clearProviderKey(db: DB, p: OcrProvider) {
+  db.prepare('DELETE FROM settings WHERE key = ?').run(KEY_ROW[p]);
 }
 
-function sealedKey(db: DB): Sealed | null {
-  const r = db.prepare("SELECT value FROM settings WHERE key = 'ocrKey'").get() as { value: string } | undefined;
+function sealedKey(db: DB, p: OcrProvider = 'farazin'): Sealed | null {
+  const r = db.prepare('SELECT value FROM settings WHERE key = ?').get(KEY_ROW[p]) as { value: string } | undefined;
   return r ? j<Sealed | null>(r.value, null) : null;
 }
 function openSealed(s: Sealed, cfg: Config): string | null {
@@ -80,18 +105,21 @@ function openSealed(s: Sealed, cfg: Config): string | null {
 
 /** The key to use: the panel's, else FARAZIN_API_KEY. Server-side only. */
 export function farazinKey(db: DB, cfg: Config): string {
-  const s = sealedKey(db);
+  return providerKey(db, cfg, 'farazin');
+}
+export function providerKey(db: DB, cfg: Config, p: OcrProvider): string {
+  const s = sealedKey(db, p);
   const k = s ? openSealed(s, cfg) : null;
-  return k || cfg.farazinKeyEnv || '';
+  return k || envKey(cfg, p) || '';
 }
 
 /** What the panel may know about the key: never the key itself, nor any part of it. */
-export function keyStatus(db: DB, cfg: Config) {
-  const s = sealedKey(db);
+export function keyStatus(db: DB, cfg: Config, p: OcrProvider = 'farazin') {
+  const s = sealedKey(db, p);
   const ok = s ? openSealed(s, cfg) != null : false;
   return {
-    set: ok || !!cfg.farazinKeyEnv,
-    source: ok ? ('panel' as const) : cfg.farazinKeyEnv ? ('env' as const) : null,
+    set: ok || !!envKey(cfg, p),
+    source: ok ? ('panel' as const) : envKey(cfg, p) ? ('env' as const) : null,
     updatedAt: ok ? s!.at : null,
     unreadable: !!s && !ok,
   };
