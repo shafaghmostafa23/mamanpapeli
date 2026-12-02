@@ -77,18 +77,40 @@ function bands(words: TLWord[], h: number): Band[] {
     if (last && Math.abs(cy(w) - last.reduce((s, x) => s + cy(x), 0) / last.length) <= h * 0.32) last.push(w);
     else rows.push([w]);
   }
-  // merge rows closer than a normal line pitch into one band
+  // rows with Persian words (or long rows) are lines of their own; short Latin / number rows that
+  // sit closer than a line pitch (a fraction's numerator or denominator, an exponent row) attach to
+  // the nearest such line, which is then marked stacked. Two text lines are never merged.
+  const isText = (r: TLWord[]) => r.length >= 5 || r.some((w) => /[\u0600-\u06FF]/.test(w.t.replace(/[۰-۹٫،]/g, '')));
+  const centre = (r: TLWord[]) => r.reduce((s, x) => s + cy(x), 0) / r.length;
   const out: Band[] = [];
-  let prevC = -1e9;
+  const mains = rows.filter(isText);
+  const extra: TLWord[][] = [];
+  const byMain = new Map<TLWord[], Band>(mains.map((r) => [r, { words: [...r], stacked: false }]));
   for (const r of rows) {
-    const c = r.reduce((s, x) => s + cy(x), 0) / r.length;
-    const last = out[out.length - 1];
+    if (byMain.has(r)) continue;
+    const c = centre(r);
+    let best: TLWord[] | null = null;
+    for (const m of mains) if (Math.abs(centre(m) - c) < h * 0.95 && (!best || Math.abs(centre(m) - c) < Math.abs(centre(best) - c))) best = m;
+    if (best) {
+      const b = byMain.get(best)!;
+      b.words.push(...r);
+      b.stacked = true;
+    } else extra.push(r);
+  }
+  // math-only rows with no text line nearby: neighbouring ones form one band
+  let prevC = -1e9;
+  const loose: Band[] = [];
+  for (const r of extra) {
+    const c = centre(r);
+    const last = loose[loose.length - 1];
     if (last && c - prevC < h * 0.82) {
       last.words.push(...r);
       last.stacked = true;
-    } else out.push({ words: [...r], stacked: false });
+    } else loose.push({ words: [...r], stacked: false });
     prevC = c;
   }
+  out.push(...byMain.values(), ...loose);
+  out.sort((a, b) => Math.min(...a.words.map(cy)) - Math.min(...b.words.map(cy)));
   // short math-only lines right above each other (a fraction's numerator and denominator)
   const mathOnly = (b: Band) => b.words.length <= 3 && b.words.every((w) => !/[\u0600-\u06FF]/.test(w.t.replace(/[۰-۹٫،]/g, '')));
   for (let i = out.length - 1; i > 0; i--) {

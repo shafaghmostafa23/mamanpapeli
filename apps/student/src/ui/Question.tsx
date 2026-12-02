@@ -90,7 +90,10 @@ export function OptionText({ o, s, w = 500, lh = 1.7 }: { o: OptionValue; s: num
         {blocks.map((b, i) => (b.k === 'img' ? <InlineImg key={i} img={b} scale={s / 16} /> : <T key={i} s={s} w={w} lh={lh} style={{ flexShrink: 1 }}>{b.t}</T>))}
       </View>
     );
-  return <T s={s} w={w} lh={lh} style={{ flexShrink: 1 }}>{p.text}</T>;
+  // an option with no Persian letters («ΔP = ΔP' > ΔP''») is a left-to-right run: isolate it so
+  // its trailing marks don't jump to the other end
+  const t = /[\u0600-\u06FF]/.test(p.text.replace(/[۰-۹٫،]/g, '')) ? p.text : '⁦' + p.text + '⁩';
+  return <T s={s} w={w} lh={lh} style={{ flexShrink: 1 }}>{t}</T>;
 }
 
 /** Source chip, topic chip, question-source chip and the difficulty dots. */

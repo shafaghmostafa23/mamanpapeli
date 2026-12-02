@@ -46,7 +46,7 @@ export function RichText({ text, scale = 0.8 }: { text: string; scale?: number }
         b.k === 'img' ? (
           <img key={i} src={fileUrl('/uploads/' + b.path) ?? ''} alt="فرمول" style={{ width: b.w * scale, maxWidth: '100%', height: 'auto', display: 'block', margin: '2px 0' }} />
         ) : (
-          <span key={i} style={{ whiteSpace: 'pre-line' }}>{b.t}</span>
+          <span key={i} style={{ whiteSpace: 'pre-line', unicodeBidi: 'isolate', direction: /[\u0600-\u06FF]/.test(b.t.replace(/[۰-۹٫،]/g, '')) ? 'rtl' : 'ltr' }}>{b.t}</span>
         ),
       )}
     </>
