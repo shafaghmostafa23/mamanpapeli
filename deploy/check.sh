@@ -17,11 +17,16 @@ h "env file ($ENVF) — names only"
 if [ -f "$ENVF" ]; then
   stat -c 'perm=%a owner=%U' "$ENVF"
   grep -oE '^[A-Z_]+=' "$ENVF" | tr -d = | tr '\n' ' '; echo
-  for k in NODE_ENV HOST PORT DB_FILE UPLOADS_DIR CORS_ORIGINS PUBLIC_URL SEED SQLITE_DRIVER; do
+  for k in NODE_ENV HOST PORT DB_FILE UPLOADS_DIR CORS_ORIGINS PUBLIC_URL SEED SQLITE_DRIVER PDF_EXTRACTOR; do
     v=$(grep -E "^$k=" "$ENVF" | tail -1 | cut -d= -f2-); echo "  $k=${v:-<unset>}"; done
   n=$(grep -E '^JWT_SECRET=' "$ENVF" | tail -1 | cut -d= -f2- | tr -d '"' | wc -c)
   [ "$n" -gt 32 ] && echo "  JWT_SECRET: set ($((n-1)) chars)" || echo "  JWT_SECRET: MISSING or too short"
+  grep -qE '^FARAZIN_API_KEY=.+' "$ENVF" && echo "  FARAZIN_API_KEY: set (value not shown)" || echo "  FARAZIN_API_KEY: <unset> (fine when the key is set in the admin panel)"
 else echo "missing"; fi
+
+h "OCR (poppler-utils, Farazin reachability)"
+command -v pdftoppm >/dev/null && echo "poppler: $(pdftoppm -v 2>&1 | head -1)" || echo "poppler: MISSING  ->  apt-get install -y poppler-utils"
+echo "farazinapi.ir -> HTTP $(curl -s -o /dev/null -m 10 -w '%{http_code}' https://farazinapi.ir/)  (any code = reachable; 000 = blocked/unreachable)"
 
 h "DNS"
 for d in "$DOMAIN" "www.$DOMAIN"; do

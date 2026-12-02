@@ -1,14 +1,20 @@
 // «ورود سؤال از PDF» — 3 steps: upload PDF → answer key & explanations (Excel/CSV) → final review.
-// Extraction runs on the server's pluggable extractor; OCR isn't enabled yet, so in the default
-// configuration the server explains that and nothing is imported.
-import React, { useState } from 'react';
+// Extraction runs on the server's extractor (engine set in «تیم و تنظیمات ← هوش مصنوعی و OCR»).
+// With OCR the server works in the background: the modal polls the import and shows progress per page.
+// In review every question's text, statements, options and figure can be corrected before commit.
+import React, { useEffect, useRef, useState } from 'react';
 import { DIFFICULTIES, GRADES, OPTION_LABELS, QUESTION_SOURCES, fa, sourceChip, type ImportRowError, type OptionValue } from '@mp/shared';
 import { useAdmin } from '../app';
-import { ApiError, fileUrl, post, upload } from '../api';
-import { Dialog, Icon, Labeled, btnGhost, btnPrimary, input } from '../ui';
+import { ApiError, fileUrl, get, post, upload } from '../api';
+import { Dialog, Icon, Labeled, btnGhost, btnPrimary, input, linkBtn } from '../ui';
 import { GuideTable, QPreview, download } from './bank';
 
-interface Item { num: number; page: number; grade: string; lesson: string; text: string; statements: string[]; options: OptionValue[]; cols: number | null; figure: string | null; figureUrl: string | null; answer: number | null; explanation: string; inc: boolean }
+interface Item { num: number; page: number; grade: string; lesson: string; text: string; statements: string[]; options: OptionValue[]; cols: number | null; figure: string | null; figureUrl: string | null; answer: number | null; explanation: string; warnings: string[]; inc: boolean }
+interface PageState { page: number; status: 'waiting' | 'done' | 'failed'; ms?: number; chars?: number; error?: string; imageUrl: string | null }
+interface ImportDTO { id: number; file: string; status: 'processing' | 'extracted' | 'failed' | 'committed'; error: string | null; progress: { total: number; done: number; failed: number } | null; pages: PageState[]; items: Omit<Item, 'inc'>[] }
+const optText = (o: OptionValue) => (Array.isArray(o) ? o[0] + '/' + o[1] : o);
+const complete = (q: Item) => !!q.text.trim() && q.options.length === 4 && q.options.every((o) => optText(o).trim() && optText(o) !== '/');
+const area: React.CSSProperties = { ...input, height: 'auto', minHeight: 64, padding: '8px 10px', lineHeight: 1.9, resize: 'vertical', fontFamily: 'inherit' };
 const YEARS = Array.from({ length: 22 }, (_, i) => String(1405 - i));
 const sel: React.CSSProperties = { ...input, appearance: 'auto' };
 const KEY_SAMPLE = 'شماره سؤال,پاسخ,پاسخ تشریحی\n1,الف,تستوسترون در افزایش توده‌ی استخوانی نقش داره.\n2,الف,تار سفید میوگلوبین کمتر و کانال کلسیمی بیشتری داره.\n3,ب,\n4,د,طبق قضیه‌ی تالس x = ۲۴.\n5,ب,\n6,ج,\n7,الف,\n8,ب,\n';
@@ -22,6 +28,43 @@ export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onCl
   const [items, setItems] = useState<Item[]>([]);
   const [kr, setKr] = useState<{ file: string; matched: number; missing: number; errors: ImportRowError[] } | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [pages, setPages] = useState('');
+  const [job, setJob] = useState<ImportDTO | null>(null);
+  const [edit, setEdit] = useState<number | null>(null);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true; // StrictMode mounts twice
+    return () => void (alive.current = false);
+  }, []);
+  const loaded = (r: ImportDTO) => {
+    setJob(r);
+    setId(r.id);
+    setItems(r.items.map((q) => ({ ...q, grade: q.grade || meta.grade, lesson: q.lesson || meta.lesson, inc: complete({ ...q, inc: true } as Item) })));
+    setStep('key');
+  };
+  const poll = async (r: ImportDTO) => {
+    let cur = r;
+    while (alive.current && cur.status === 'processing') {
+      await new Promise((ok) => setTimeout(ok, 1500));
+      try {
+        cur = await get<ImportDTO>('/pdf-imports/' + cur.id);
+      } catch {
+        continue; // keep polling through a network blip
+      }
+      if (alive.current) setJob(cur);
+    }
+    if (!alive.current) return;
+    if (cur.status === 'extracted') {
+      if (!cur.items.length) {
+        setStep('up');
+        return setErr('سؤالی در این صفحه‌ها پیدا نشد. صفحه‌ها رو چک کن یا خروجی OCR رو در تست زنده‌ی تنظیمات ببین.');
+      }
+      loaded(cur);
+    } else {
+      setStep('up');
+      setErr(cur.error ?? 'خوندن PDF انجام نشد.');
+    }
+  };
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     e.target.value = '';
@@ -32,10 +75,10 @@ export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onCl
     setFile(f.name);
     setStep('work');
     try {
-      const r = await upload<{ id: number; items: Omit<Item, 'inc'>[] }>('/pdf-imports', f);
-      setId(r.id);
-      setItems(r.items.map((q) => ({ ...q, grade: q.grade || meta.grade, lesson: q.lesson || meta.lesson, inc: true })));
-      setStep('key');
+      const r = await upload<ImportDTO>('/pdf-imports', f, { pages, grade: meta.grade, lesson: meta.lesson });
+      setJob(r);
+      if (r.status === 'processing') await poll(r);
+      else loaded(r);
     } catch (x) {
       setStep('up');
       setErr(x instanceof ApiError ? x.message : 'فایل خونده نشد.');
@@ -56,15 +99,29 @@ export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onCl
   };
   const inc = items.filter((x) => x.inc);
   const noKey = inc.filter((x) => x.answer == null).length;
+  const broken = inc.filter((x) => !complete(x)).length;
+  const pageImg = (p: number) => fileUrl(job?.pages.find((x) => x.page === p)?.imageUrl);
+  const onFigure = async (i: number, e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const r = await upload<{ path: string; url: string }>('/figures', f);
+      upd(i, { figure: r.path, figureUrl: r.url });
+    } catch (x) {
+      setErr(x instanceof ApiError ? x.message : 'شکل بارگذاری نشد.');
+    }
+  };
   const commit = async () => {
     if (!inc.length || id == null) return;
+    if (broken) return toast(fa(broken) + ' سؤال انتخاب‌شده متن یا چهار گزینه‌ی کامل نداره؛ ویرایشش کن یا از انتخاب درش بیار');
     if (noKey) return toast('برای همه‌ی سؤال‌های انتخاب‌شده پاسخ صحیح رو مشخص کن');
     try {
       const r = await post<{ created: number }>(`/pdf-imports/${id}/commit`, {
         source: meta.src || null,
         year: meta.year || null,
         difficulty: meta.diff || null,
-        items: inc.map(({ grade, lesson, text, statements, options, cols, answer, explanation, figure }) => ({ grade, lesson, text, statements, options, cols, answer, explanation, figure })),
+        items: inc.map(({ grade, lesson, text, statements, options, cols, answer, explanation, figure }) => ({ grade, lesson, text, statements: statements.map((x) => x.trim()).filter(Boolean), options, cols, answer, explanation, figure })),
       });
       toast(fa(r.created) + ' سؤال از PDF به بانک اضافه شد');
       onDone();
@@ -114,6 +171,9 @@ export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onCl
             <Labeled text="مقطع پیش‌فرض (اگه برچسب سؤال پیدا نشد)"><select value={meta.grade} onChange={(e) => setMeta({ ...meta, grade: e.target.value })} style={sel}>{GRADES.map((g) => <option key={g}>{g}</option>)}</select></Labeled>
             <Labeled text="درس پیش‌فرض"><select value={meta.lesson} onChange={(e) => setMeta({ ...meta, lesson: e.target.value })} style={sel}>{lessons.map((l) => <option key={l}>{l}</option>)}</select></Labeled>
           </div>
+          <Labeled text="صفحه‌ها (اختیاری؛ مثل ۲۱، ۳۱ یا ۴۰-۴۵ · خالی = همه‌ی صفحه‌ها)">
+            <input value={pages} onChange={(e) => setPages(e.target.value)} placeholder="۲۱، ۳۱" style={input} />
+          </Labeled>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px', borderRadius: 14, background: '#FAF6F9' }}>
             <div style={{ fontSize: 13, fontWeight: 700 }}>مشخصات تکمیلی</div>
             <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8 }}>روی همه‌ی سؤال‌های این فایل ثبت می‌شه و بعداً برای هر سؤال قابل تغییره. اگه خالی بمونه، سؤال «نامشخص» ثبت می‌شه.</div>
@@ -138,9 +198,21 @@ export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onCl
           <Icon name="picture_as_pdf" size={40} color="#C23174" />
           <div style={{ fontSize: 14.5, fontWeight: 700 }}>{file}</div>
           <div style={{ width: 280, height: 6, borderRadius: 3, background: 'rgba(42,31,45,.06)', overflow: 'hidden' }}>
-            <div style={{ height: '100%', width: '60%', background: '#C23174', borderRadius: 3, animation: 'adFade 1s ease infinite alternate' }} />
+            {job?.progress ? (
+              <div style={{ height: '100%', width: Math.max(4, (job.progress.done / Math.max(1, job.progress.total)) * 100) + '%', background: '#C23174', borderRadius: 3, transition: 'width .4s ease' }} />
+            ) : (
+              <div style={{ height: '100%', width: '60%', background: '#C23174', borderRadius: 3, animation: 'adFade 1s ease infinite alternate' }} />
+            )}
           </div>
-          <div style={{ fontSize: 12.5, color: '#6E5F6F' }}>تشخیص سؤال‌ها و گزینه‌ها…</div>
+          <div style={{ fontSize: 12.5, color: '#6E5F6F' }}>
+            {job?.progress ? `خوندن صفحه‌ها با OCR: ${fa(job.progress.done)} از ${fa(job.progress.total)}${job.progress.failed ? ' · ' + fa(job.progress.failed) + ' خطا' : ''}` : 'تشخیص سؤال‌ها و گزینه‌ها…'}
+          </div>
+          {job?.pages.some((p) => p.error) ? (
+            <div style={{ fontSize: 12, color: '#9A2E48', maxWidth: 520, lineHeight: 1.8, textAlign: 'center' }}>
+              {job.pages.filter((p) => p.error).slice(0, 3).map((p) => <div key={p.page}>صفحه‌ی {fa(p.page)}: {p.error}</div>)}
+            </div>
+          ) : null}
+          {job?.progress ? <div style={{ fontSize: 12, color: '#857685' }}>می‌تونی این پنجره رو باز بذاری؛ هر صفحه چند ثانیه طول می‌کشه.</div> : null}
         </div>
       ) : null}
 
@@ -151,6 +223,7 @@ export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onCl
             <span style={{ fontSize: 13.5, fontWeight: 700, color: '#1F6157', flex: 1 }}>{fa(items.length)} سؤال از PDF استخراج شد</span>
             <span style={{ fontSize: 12, color: '#226A60', direction: 'ltr' }}>{file}</span>
           </div>
+          {job?.error ? <div style={{ fontSize: 12.5, color: '#8A5A10', padding: '8px 12px', borderRadius: 10, background: 'rgba(255,159,10,.1)' }}>{job.error}</div> : null}
           <div style={{ fontSize: 13, color: '#6E5F6F', lineHeight: 1.9 }}>کلید و پاسخ تشریحی این مجموعه رو با یه فایل اکسل بفرست. سیستم هر ردیف رو با شماره‌ی سؤال در PDF تطبیق می‌ده.</div>
           <GuideTable rows={[['شماره سؤال', 'اجباری', '۱', 'همون شماره‌ی سؤال در PDF'], ['پاسخ', 'اجباری', 'ب', 'الف، ب، ج یا د (۱ تا ۴ هم قبول می‌شه)'], ['پاسخ تشریحی', 'اختیاری', '…', 'بعد از آزمون در مرور پاسخ‌ها نمایش داده می‌شه']]} />
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -185,7 +258,7 @@ export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onCl
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '10px 14px', borderRadius: 14, background: '#FAF6F9' }}>
             <span style={{ fontSize: 13.5, fontWeight: 700, flex: 1 }}>{fa(items.length)} سؤال پیدا شد · {fa(inc.length)} انتخاب‌شده</span>
-            <span style={{ fontSize: 12.5, color: noKey ? '#8A5A10' : '#1F6157' }}>{noKey ? fa(noKey) + ' سؤال پاسخ صحیح نداره' : 'همه آماده‌ی ورود'}</span>
+            <span style={{ fontSize: 12.5, color: broken || noKey ? '#8A5A10' : '#1F6157' }}>{broken ? fa(broken) + ' سؤال ناقص · ' : ''}{noKey ? fa(noKey) + ' سؤال پاسخ صحیح نداره' : broken ? '' : 'همه آماده‌ی ورود'}</span>
           </div>
           {items.map((q, i) => {
             const flags = [
@@ -194,6 +267,7 @@ export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onCl
               ...(q.statements.length ? [['گزاره‌ای', 'rgba(218,191,234,.4)', '#5B3D8A']] : []),
               ...(q.options.some(Array.isArray) ? [['گزینه‌ی کسری', 'rgba(218,191,234,.4)', '#5B3D8A']] : []),
               ...(q.answer == null ? [['پاسخ صحیح در فایل نبود', 'rgba(255,159,10,.14)', '#8A5A10']] : []),
+              ...q.warnings.map((w) => [w, 'rgba(154,46,72,.1)', '#9A2E48']),
             ];
             return (
               <div key={q.num} style={{ display: 'flex', gap: 16, alignItems: 'flex-start', padding: 14, borderRadius: 16, boxShadow: `inset 0 0 0 1px ${q.inc ? (q.answer == null ? 'rgba(255,159,10,.45)' : 'rgba(42,31,45,.08)') : 'rgba(42,31,45,.06)'}`, opacity: q.inc ? 1 : 0.5, flexWrap: 'wrap' }}>
@@ -201,13 +275,35 @@ export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onCl
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <button onClick={() => upd(i, { inc: !q.inc })} style={{ flex: 'none', width: 22, height: 22, borderRadius: 6, border: 0, background: q.inc ? '#C23174' : '#fff', boxShadow: `inset 0 0 0 1.5px ${q.inc ? '#C23174' : 'rgba(42,31,45,.25)'}`, color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}><Icon name="check" size={15} /></button>
                     <span style={{ fontSize: 13, fontWeight: 700 }}>سؤال {fa(q.num)}</span>
-                    <span style={{ fontSize: 12, color: '#857685' }}>صفحه‌ی {fa(q.page)}</span>
+                    {pageImg(q.page) ? (
+                      <a href={pageImg(q.page)!} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: '#C23174' }}>صفحه‌ی {fa(q.page)}</a>
+                    ) : (
+                      <span style={{ fontSize: 12, color: '#857685' }}>صفحه‌ی {fa(q.page)}</span>
+                    )}
+                    <button onClick={() => setEdit(edit === i ? null : i)} style={{ ...linkBtn, height: 24, fontSize: 12.5 }}><Icon name="edit" size={15} />{edit === i ? 'بستن ویرایش' : 'ویرایش'}</button>
                     {flags.map(([t, bg, fg]) => <span key={t} style={{ fontSize: 11, padding: '2px 8px', borderRadius: 7, background: bg, color: fg }}>{t}</span>)}
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                     <select value={q.grade} onChange={(e) => upd(i, { grade: e.target.value })} style={{ ...sel, height: 34, fontSize: 13 }}>{GRADES.map((g) => <option key={g}>{g}</option>)}</select>
                     <select value={q.lesson} onChange={(e) => upd(i, { lesson: e.target.value })} style={{ ...sel, height: 34, fontSize: 13 }}>{lessons.map((l) => <option key={l}>{l}</option>)}</select>
                   </div>
+                  {edit === i ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      <Labeled text="متن سؤال"><textarea value={q.text} onChange={(e) => upd(i, { text: e.target.value })} style={area} /></Labeled>
+                      <Labeled text="گزاره‌ها (هر خط یکی؛ خالی = ندارد)"><textarea value={q.statements.join('\n')} onChange={(e) => upd(i, { statements: e.target.value.split('\n') })} style={{ ...area, minHeight: 44 }} /></Labeled>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                        {[0, 1, 2, 3].map((j) => (
+                          <input key={j} value={q.options[j] != null ? optText(q.options[j]!) : ''} placeholder={'گزینه‌ی ' + OPTION_LABELS[j]} onChange={(e) => upd(i, { options: [0, 1, 2, 3].map((k) => (k === j ? e.target.value : q.options[k] != null ? optText(q.options[k]!) : '')) })} style={{ ...input, height: 34, fontSize: 13 }} />
+                        ))}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12.5 }}>
+                        <span style={{ color: '#6E5F6F' }}>شکل:</span>
+                        <label style={{ ...linkBtn, height: 26 }}><Icon name="add_photo_alternate" size={16} />{q.figure ? 'جایگزینی' : 'افزودن'}<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={(e) => onFigure(i, e)} style={{ display: 'none' }} /></label>
+                        {q.figure ? <button onClick={() => upd(i, { figure: null, figureUrl: null })} style={{ ...linkBtn, height: 26, color: '#9A2E48' }}>حذف شکل</button> : null}
+                        <span style={{ color: '#857685' }}>کسر رو مثل ۲/۲۰ بنویس.</span>
+                      </div>
+                    </div>
+                  ) : null}
                   {q.explanation ? (
                     <div style={{ display: 'flex', gap: 8, padding: '9px 11px', borderRadius: 12, background: 'rgba(218,191,234,.25)', fontSize: 12.5, lineHeight: 1.85 }}>
                       <Icon name="lightbulb" size={17} color="#7B52B0" style={{ flex: 'none' }} />
@@ -224,7 +320,7 @@ export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onCl
                   </div>
                 </div>
                 <div style={{ flex: 'none', transform: 'scale(.86)', transformOrigin: 'top left', marginBottom: -40 }}>
-                  <QPreview mark q={{ ...q, figureUrl: fileUrl(q.figureUrl) }} />
+                  <QPreview mark q={{ ...q, statements: q.statements.filter((x) => x.trim()), figureUrl: fileUrl(q.figureUrl) }} />
                 </div>
               </div>
             );
@@ -232,7 +328,7 @@ export function PdfModal({ lessons, onClose, onDone }: { lessons: string[]; onCl
           {err ? <div style={{ fontSize: 13, color: '#9A2E48' }}>{err}</div> : null}
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
             <button onClick={onClose} style={btnGhost}>انصراف</button>
-            <button onClick={commit} style={{ ...btnPrimary, opacity: inc.length && !noKey ? 1 : 0.45 }}>{inc.length ? 'افزودن ' + fa(inc.length) + ' سؤال به بانک' : 'سؤالی انتخاب نشده'}</button>
+            <button onClick={commit} style={{ ...btnPrimary, opacity: inc.length && !noKey && !broken ? 1 : 0.45 }}>{inc.length ? 'افزودن ' + fa(inc.length) + ' سؤال به بانک' : 'سؤالی انتخاب نشده'}</button>
           </div>
         </div>
       ) : null}

@@ -1,9 +1,9 @@
-// PDF question extraction. Real extraction needs the OCR engine (PRD §5), which is out of
-// scope for this phase. The adapter shape is kept so an OCR-backed extractor can be added later.
+// PDF question extraction engines (picked in the admin, «هوش مصنوعی و OCR»; default PDF_EXTRACTOR):
 //
-//   none   — returns a clear error; admins add questions by hand or via Excel.
-//   sample — demo mode: any PDF returns the 8 sample questions from the provided konkur PDF
-//            (the behaviour of the design prototype).
+//   none    — returns a clear error; admins add questions by hand or via Excel.
+//   sample  — demo mode: any PDF returns the 8 sample questions from the provided konkur PDF
+//             (the behaviour of the design prototype).
+//   farazin — real OCR through Farazin's Persian OCR API, run in the background (src/ocr/).
 import type { OptionValue } from '@mp/shared';
 
 export interface ExtractedQuestion {
@@ -35,6 +35,6 @@ export async function extractPdf(mode: 'none' | 'sample', _pdf: Buffer): Promise
   if (mode === 'sample') return { ok: true, items: SAMPLE_PDF_QUESTIONS.map((q) => ({ ...q })) };
   return {
     ok: false,
-    error: 'استخراج خودکار سؤال از PDF به موتور OCR نیاز داره که هنوز فعال نشده. فعلاً سؤال‌ها رو دستی یا از اکسل وارد کن.',
+    error: 'استخراج خودکار سؤال از PDF به موتور OCR نیاز داره که هنوز فعال نشده. در «تیم و تنظیمات ← هوش مصنوعی و OCR» فعالش کن، یا فعلاً سؤال‌ها رو دستی یا از اکسل وارد کن.',
   };
 }

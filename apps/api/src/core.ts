@@ -8,8 +8,10 @@ export interface Config {
   uploadsDir: string;
   jwtSecret: string;
   corsOrigins: string[] | true;
-  /** PDF extraction engine. OCR is out of scope for now: `none` (default) or `sample` (demo). */
-  pdfExtractor: 'none' | 'sample';
+  /** Default PDF extraction engine when the admin hasn't picked one: `none`, `sample` (demo) or `farazin` (OCR). */
+  pdfExtractor: 'none' | 'sample' | 'farazin';
+  /** Farazin API key from the env file; the key set in the admin panel takes precedence. */
+  farazinKeyEnv: string;
   publicUrl: string;
 }
 
@@ -22,7 +24,8 @@ export function loadConfig(env = process.env): Config {
     uploadsDir: env.UPLOADS_DIR ?? 'uploads',
     jwtSecret: secret,
     corsOrigins: env.CORS_ORIGINS ? env.CORS_ORIGINS.split(',').map((s) => s.trim()) : true,
-    pdfExtractor: env.PDF_EXTRACTOR === 'sample' ? 'sample' : 'none',
+    pdfExtractor: env.PDF_EXTRACTOR === 'sample' || env.PDF_EXTRACTOR === 'farazin' ? env.PDF_EXTRACTOR : 'none',
+    farazinKeyEnv: (env.FARAZIN_API_KEY ?? '').trim(),
     publicUrl: (env.PUBLIC_URL ?? '').replace(/\/$/, ''),
   };
 }
