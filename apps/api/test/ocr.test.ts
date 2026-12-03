@@ -11,6 +11,7 @@ import type { AddressInfo } from 'node:net';
 import type { FastifyInstance } from 'fastify';
 import { openDb } from '../src/db.ts';
 import { loadConfig } from '../src/core.ts';
+import { tesseractInfo } from '../src/ocr/tesseract.ts';
 import { buildApp } from '../src/app.ts';
 import { seed, DEMO_PASSWORD } from '../src/seed.ts';
 import { farazinOcr, normalizeOcrResponse, toBox, OcrError } from '../src/ocr/farazin.ts';
@@ -281,8 +282,10 @@ test('admin flow: write-only key, settings, background OCR of selected pages, ke
       b = (await req('GET', '/pdf-imports/' + b.id, undefined, owner)).body;
     }
     mode = 'ok';
-    assert.equal(b.status, 'failed');
+    // with Tesseract installed the job falls back to it and says why; without it, the job fails
+    assert.equal(b.status, (await tesseractInfo()) ? 'extracted' : 'failed');
     assert.match(b.error, /کلید/);
+    if (b.status === 'extracted') assert.match(b.error, /سلف‌هاستد/);
     assert.ok(!b.error.includes(KEY));
     assert.equal(seen.length - before, 1);
 
@@ -305,7 +308,7 @@ test('admin flow: write-only key, settings, background OCR of selected pages, ke
       await new Promise((r) => setTimeout(r, 50));
       nk = (await req('GET', '/pdf-imports/' + nk.id, undefined, owner)).body;
     }
-    assert.equal(nk.status, 'failed');
+    assert.equal(nk.status, (await tesseractInfo()) ? 'extracted' : 'failed');
     assert.match(nk.error, /کلید/);
   } finally {
     await app.close();

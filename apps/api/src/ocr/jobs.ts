@@ -24,6 +24,7 @@ import { renderPage } from './poppler.ts';
 import { cleanLayerText, documentSource, hasTextLayer, questionSource, readPageLayout, type Box, type PageLayout } from './textlayer.ts';
 import { parseBookletPage, type BookletQuestion, type OptPiece } from './booklet.ts';
 import { lessonFromHeading } from './lessons.ts';
+import { tesseractInfo } from './tesseract.ts';
 
 export interface PageState {
   page: number;
@@ -128,8 +129,13 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
   if (!row) return;
   const meta = j<ImportMeta>(row.meta, { grade: '', lesson: '', pages: [] });
   const s = getOcrSettings(db);
-  const engine = engineOf(s, cfg);
+  let engine = engineOf(s, cfg);
   const keys = ocrKeys(db, cfg);
+  // an external engine (Farazin / Mistral) that fails falls back to the self-hosted one when it is installed
+  const canFallback = engine === 'farazin' || engine === 'mistral';
+  let fallbackNote: string | null = null;
+  let fallbackChecked: Promise<boolean> | null = null;
+  const tesseractOk = () => (fallbackChecked ??= tesseractInfo().then((x) => !!x).catch(() => false));
   const pdfFile = path.resolve(uploadsDir, row.path);
   const states: PageState[] = meta.pages.map((page) => ({ page, status: 'waiting' }));
   const save = () => {
@@ -160,9 +166,20 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
           }
         }
         // 2. OCR
-        const problem = fatal ?? engineProblem(engine, keys);
-        if (problem) throw new OcrError(problem, null, false);
-        const { image, size, res } = await ocrPdfPage(pdfFile, st.page, s, engine, keys, fetchImpl);
+        let out: Awaited<ReturnType<typeof ocrPdfPage>>;
+        try {
+          const problem = fatal ?? engineProblem(engine, keys);
+          if (problem) throw new OcrError(problem, null, false);
+          out = await ocrPdfPage(pdfFile, st.page, s, engine, keys, fetchImpl);
+        } catch (e) {
+          if (!canFallback || engine === 'tesseract' || !(await tesseractOk())) throw e;
+          const why = e instanceof OcrError ? e.message : String((e as Error).message).slice(0, 200);
+          fallbackNote ??= `موتور OCR ${engine === 'farazin' ? 'فرازین' : 'Mistral'} خطا داد و صفحه‌ها با موتور سلف‌هاستد خونده شدن (${why.slice(0, 160)})`;
+          engine = 'tesseract';
+          fatal = null;
+          out = await ocrPdfPage(pdfFile, st.page, s, 'tesseract', keys, fetchImpl);
+        }
+        const { image, size, res } = out;
         st.image = writeBuffer(uploadsDir, `pdf-pages/${id}`, image, '.jpg');
         Object.assign(st, { status: 'done', source: 'ocr', ms: res.ms, chars: res.text.length, boxes: res.words.length });
         meta.format = res.format;
@@ -265,7 +282,7 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
     else if (docSource) it.source = docSource;
   }
   const failedPages = states.filter((x) => x.status === 'failed');
-  const err = failedPages.length ? `${failedPages.length} صفحه خونده نشد: ` + failedPages.map((x) => `${x.page} (${x.error ?? ''})`).join('، ').slice(0, 400) : null;
+  const err = [fallbackNote, failedPages.length ? `${failedPages.length} صفحه خونده نشد: ` + failedPages.map((x) => `${x.page} (${x.error ?? ''})`).join('، ').slice(0, 400) : null].filter(Boolean).join(' · ') || null;
   db.prepare("UPDATE pdf_imports SET status = 'extracted', items = ?, error = ? WHERE id = ?").run(JSON.stringify(items.map(({ _order, ...x }) => x)), err, id);
 }
 
