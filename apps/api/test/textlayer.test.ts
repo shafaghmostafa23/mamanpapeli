@@ -85,7 +85,7 @@ test('booklet page: questions, heading, options, statements, figure, formula', a
   assert.match((qs[0]!.stem[0] as { t: string }).t, /^جسمی به جرم ۲ کیلوگرم/);
   // 2: statements and a figure beside them
   assert.equal(qs[1]!.statements.length, 3);
-  assert.match(qs[1]!.statements[0]!, /^نیروی وزن همیشه/);
+  assert.match((qs[1]!.statements[0]![0] as { t: string }).t, /^نیروی وزن همیشه/);
   assert.ok(qs[1]!.figure && qs[1]!.hasImage);
   assert.deepEqual(qs[1]!.options.map((o) => o.text), ['یک', 'دو', 'سه', 'صفر']);
   // 3: a typeset unit becomes a crop between two text runs; stacked options become fractions

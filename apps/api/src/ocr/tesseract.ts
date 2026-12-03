@@ -40,7 +40,7 @@ export function parseTesseractTsv(tsv: string): { text: string; words: OcrWord[]
   return { text: [...lines.values()].map((l) => l.join(' ')).join('\n'), words };
 }
 
-export async function tesseractOcr(image: Buffer, o: { langs?: string; timeoutMs?: number } = {}): Promise<OcrResult> {
+export async function tesseractOcr(image: Buffer, o: { langs?: string; timeoutMs?: number; psm?: number } = {}): Promise<OcrResult> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-tess-'));
   const t0 = Date.now();
   try {
@@ -49,7 +49,7 @@ export async function tesseractOcr(image: Buffer, o: { langs?: string; timeoutMs
     const tsv = await new Promise<string>((resolve, reject) => {
       execFile(
         'tesseract',
-        [file, 'stdout', '-l', o.langs || 'fas+eng', '--psm', '3', '--oem', '1', 'tsv'],
+        [file, 'stdout', '-l', o.langs || 'fas+eng', '--psm', String(o.psm ?? 3), '--oem', '1', 'tsv'],
         { encoding: 'utf8', maxBuffer: 32 * 1048576, timeout: o.timeoutMs ?? 180_000, env: { ...process.env, OMP_THREAD_LIMIT: '1' } },
         (err, stdout, stderr) => {
           if (err) {

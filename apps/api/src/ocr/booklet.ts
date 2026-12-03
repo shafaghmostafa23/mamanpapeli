@@ -7,9 +7,15 @@ import { cleanLayerText, isRtlWord, lineText } from './textlayer.ts';
 import { hasLatex, latexToText } from './latex.ts';
 import { normalizeFa } from './parse.ts';
 
-export type StemPiece = { k: 'text'; t: string } | { k: 'crop'; box: Box };
+export type StemPiece =
+  | { k: 'text'; t: string }
+  | { k: 'crop'; box: Box }
+  /** a ready picture (transparent PNG) with its display size at the base text size */
+  | { k: 'png'; buf: Buffer; w: number; h: number };
 export interface OptPiece {
   text: string;
+  /** text with formulas cut out in place (reading order); wins over text/crop when set */
+  pieces?: StemPiece[];
   frac?: [string, string];
   /** formula that can't be written as text: cropped as an image */
   crop?: Box;
@@ -22,9 +28,11 @@ export interface BookletQuestion {
   /** lesson heading («زیست شناسی ۳») in force for this question */
   heading: string | null;
   stem: StemPiece[];
-  statements: string[];
+  statements: StemPiece[][];
   options: OptPiece[];
   figure: Box | null;
+  /** display pixels per PDF point for crops, so a cut-out line is as tall as the app's text */
+  unit?: number;
   hasImage: boolean;
   hasFormula: boolean;
   warnings: string[];
@@ -287,43 +295,36 @@ function parseRegion(num: number, page: number, heading: string | null, words: T
   let mode: 'stem' | 'stmt' = 'stem';
   // «آ) ب) پ) ت)» items are referred to by those letters in the options: keep them in the text
   const altStyle = bands(stemWords, H).some((b) => /^(آ|پ|ت|ث)\s*\)/.test(textOf(b.words)));
-  const pushText = (t: string) => {
-    const last = pieces[pieces.length - 1];
-    if (last && last.k === 'text') last.t += (/^[آبپتثج]\)/.test(t) || /\n$/.test(last.t) ? '\n' : ' ') + t;
-    else pieces.push({ k: 'text', t });
+  const stmts: StemPiece[][] = [];
+  const addTo = (arr: StemPiece[], ps: StemPiece[], nl = false) => {
+    for (const pc of ps) {
+      const last = arr[arr.length - 1];
+      if (pc.k === 'text' && last?.k === 'text') last.t += (nl && pc === ps[0] ? '\n' : ' ') + pc.t;
+      else arr.push(pc.k === 'text' ? { ...pc } : pc);
+    }
   };
   for (const b of bands(stemWords, H)) {
-    const t = textOf(b.words);
-    if (!t) continue;
-    if (b.stacked) {
-      q.hasFormula = true;
-      if (mode === 'stmt' && q.statements.length) {
-        // a formula inside a statement can't be cropped into it: keep the readable text
-        q.statements[q.statements.length - 1] += ' ' + latexToText(t);
-        q.warnings.push('یکی از گزاره‌ها فرمول داره؛ متنش رو چک کن');
-        continue;
-      }
-      for (const pc of splitFormulaBand(b.words, H)) {
-        if (pc.k === 'crop') pieces.push(pc);
-        else pushText(latexToText(pc.t));
-      }
-      stemLines.push(t);
-      continue;
-    }
-    if (hasLatex(t) || MATH.test(t)) q.hasFormula = true;
-    const tt = latexToText(t);
-    if ((!altStyle && STMT_FA.test(tt)) || (BULLET.test(tt) && /^\S\s/.test(tt) && tt.length > 6)) {
-      q.statements.push(tt.replace(STMT_FA, '').replace(BULLET, ''));
+    const ps = inlineLine(b.words, H);
+    if (!ps.length) continue;
+    if (ps.some((x) => x.k === 'crop')) q.hasFormula = true;
+    const head = ps[0]!.k === 'text' ? ps[0]!.t : '';
+    if ((!altStyle && STMT_FA.test(head)) || (BULLET.test(head) && /^\S\s/.test(head) && head.length > 6)) {
+      const first = { k: 'text' as const, t: head.replace(STMT_FA, '').replace(BULLET, '') };
+      stmts.push([...(first.t ? [first] : []), ...ps.slice(1)]);
       mode = 'stmt';
       continue;
     }
-    if (mode === 'stmt' && q.statements.length && !STMT_ALT.test(tt)) {
-      q.statements[q.statements.length - 1] += ' ' + tt;
+    if (mode === 'stmt' && stmts.length && !STMT_ALT.test(head)) {
+      addTo(stmts[stmts.length - 1]!, ps);
       continue;
     }
-    pushText(tt);
-    stemLines.push(tt);
+    const nl = /^[آبپتثج]\)/.test(head);
+    const last = pieces[pieces.length - 1];
+    if (nl && last?.k === 'text') last.t += '\n';
+    addTo(pieces, ps);
+    stemLines.push(ps.map((x) => (x.k === 'text' ? x.t : '□')).join(' '));
   }
+  q.statements = stmts;
   q.stem = pieces.map((p) => (p.k === 'text' ? { k: 'text', t: p.t.trim() } : p));
 
   // ---- options
@@ -340,6 +341,16 @@ function parseRegion(num: number, page: number, heading: string | null, words: T
       const o: OptPiece = { text: '' };
       const img = optImages.get(m);
       if (img?.length) o.image = pad(union(img), 2);
+      if (!ws.length && !img?.length) {
+        // nothing but a drawing (vector lines, no text): crop the option's cell
+        const col = cols.find((c) => c.includes(m))!;
+        const left = cols.filter((c) => c[0]!.x2 < m.x - 4).sort((a, b) => b[0]!.x2 - a[0]!.x2)[0];
+        const minX = Math.min(...words.map((w) => w.x), ...images.map((b) => b.x));
+        const band = bandOf(m, col, yEnd);
+        o.crop = { x: left ? left[0]!.x2 + 2 : Math.max(0, minX - 2), y: band.y, x2: m.x - 1, y2: band.y2 };
+        q.hasImage = true;
+        return o;
+      }
       if (!ws.length) return o;
       const bs = bands(ws, H);
       if (bs.length === 1 && bs[0]!.stacked) {
@@ -354,18 +365,29 @@ function parseRegion(num: number, page: number, heading: string | null, words: T
         else o.crop = pad(union(ws), 2);
         return o;
       }
-      const t = bs.map((b) => textOf(b.words)).join(' ');
-      if (hasLatex(t) || MATH.test(t)) q.hasFormula = true;
       if (bs.some((b) => b.stacked)) {
+        q.hasFormula = true;
         o.crop = pad(union(ws), 2);
         return o;
       }
-      o.text = latexToText(t);
+      const ps: StemPiece[] = [];
+      for (const b of bs) for (const pc of inlineLine(b.words, H)) {
+        const last = ps[ps.length - 1];
+        if (pc.k === 'text' && last?.k === 'text') last.t += ' ' + pc.t;
+        else ps.push(pc);
+      }
+      if (ps.some((x) => x.k === 'crop')) {
+        q.hasFormula = true;
+        // all formula: one crop, exactly as printed
+        if (ps.every((x) => x.k === 'crop')) o.crop = pad(union(ws), 2);
+        else o.pieces = ps;
+      } else o.text = ps.map((x) => (x.k === 'text' ? x.t : '')).join(' ').trim();
       return o;
     });
   } else q.warnings.push('گزینه‌های ۱) تا ۴) پیدا نشد');
 
-  q.hasImage = !!q.figure || q.options.some((o) => o.image);
+  q.hasImage = q.hasImage || !!q.figure || q.options.some((o) => o.image);
+  q.unit = 19 / H;
   if (!stemLines.length && !q.stem.length) q.warnings.push('متن سؤال پیدا نشد');
   return q;
 }
@@ -430,5 +452,71 @@ export function splitFormulaBand(words: TLWord[], H: number): StemPiece[] {
     if (last && last.k === 'ws') last.ws.push(...sg.words!);
     else out.push({ k: 'ws', ws: [...sg.words!] });
   }
-  return out.map((p): StemPiece => (p.k === 'ws' ? { k: 'text', t: textOf(p.ws) } : p)).filter((p) => p.k === 'crop' || p.t);
+  return out.map((p): StemPiece => (p.k === 'ws' ? { k: 'text', t: textOf(p.ws) } : p)).filter((p) => p.k !== 'text' || p.t);
+}
+
+const MATHY = /[A-Za-z\u0370-\u03FF→←↔⃗√∑∫∆×÷±≤≥∞=<>^_|°′″‘’'\u2032]/;
+
+/**
+ * One visual line → its Persian text as text and every formula run (Latin letters, units, symbols,
+ * arrows, powers, stacked parts) cut out from the page in place, in reading order (right to left).
+ * The crops keep the file's exact look and the sentence keeps flowing around them.
+ */
+export function inlineLine(words: TLWord[], H: number): StemPiece[] {
+  if (!words.length) return [];
+  const rows: TLWord[][] = [];
+  for (const w of [...words].sort((a, b) => cy(a) - cy(b))) {
+    const r = rows.find((r) => Math.abs(cy(r[0]!) - cy(w)) <= H * 0.32);
+    if (r) r.push(w);
+    else rows.push([w]);
+  }
+  const main = new Set(rows.reduce((a, b) => (b.length > a.length ? b : a), rows[0]!));
+  const isMath = (w: TLWord) => !main.has(w) || hgt(w) < H * 0.75 || !!w.script || (!isRtlWord(w.t) && MATHY.test(w.t));
+  const seeds = words.filter(isMath);
+  const regions: TLWord[][] = [];
+  for (const w of seeds.sort((a, b) => a.x - b.x)) {
+    const last = regions[regions.length - 1];
+    if (last && w.x - Math.max(...last.map((x) => x.x2)) < H * 0.9) last.push(w);
+    else regions.push([w]);
+  }
+  // grow over the numbers, brackets and operators next to a formula («t = ۰», «(۴/۰m/s²)»)
+  for (const r of regions)
+    for (let grew = true; grew; ) {
+      grew = false;
+      const u = union(r);
+      for (const w of words) {
+        if (r.includes(w)) continue;
+        const overlaps = w.x < u.x2 - 0.5 && w.x2 > u.x + 0.5;
+        const gap = w.x2 <= u.x ? u.x - w.x2 : w.x - u.x2;
+        if ((overlaps && (!main.has(w) || !isRtlWord(w.t))) || (gap < H * 0.7 && !isRtlWord(w.t))) {
+          r.push(w);
+          grew = true;
+        }
+      }
+    }
+  const merged: TLWord[][] = [];
+  for (const r of regions.sort((a, b) => union(a).x - union(b).x)) {
+    const last = merged[merged.length - 1];
+    if (last && union(r).x <= union(last).x2 + 1) last.push(...r.filter((w) => !last.includes(w)));
+    else merged.push([...r]);
+  }
+  const used = new Set(merged.flat());
+  type Seg = { x2: number; crop?: Box; words?: TLWord[] };
+  // a crop never reaches into the lines above and below
+  const mc = [...main].reduce((a, w) => a + cy(w), 0) / main.size;
+  const clipY = (b: Box): Box => ({ ...b, y: Math.max(b.y, mc - H * 1.2), y2: Math.min(b.y2, mc + H * 1.2) });
+  const segs: Seg[] = merged.map((r) => ({ x2: union(r).x2, crop: clipY(pad(union(r), 1.5)) }));
+  for (const w of words.filter((w) => !used.has(w))) segs.push({ x2: w.x2, words: [w] });
+  segs.sort((a, b) => b.x2 - a.x2);
+  const out: (StemPiece | { k: 'ws'; ws: TLWord[] })[] = [];
+  for (const sg of segs) {
+    if (sg.crop) {
+      out.push({ k: 'crop', box: sg.crop });
+      continue;
+    }
+    const last = out[out.length - 1];
+    if (last && last.k === 'ws') last.ws.push(...sg.words!);
+    else out.push({ k: 'ws', ws: [...sg.words!] });
+  }
+  return out.map((p): StemPiece => (p.k === 'ws' ? { k: 'text', t: textOf(p.ws) } : p)).filter((p) => p.k !== 'text' || p.t);
 }

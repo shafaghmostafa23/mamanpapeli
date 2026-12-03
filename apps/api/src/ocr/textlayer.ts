@@ -190,7 +190,12 @@ export const fixZwnj = (s: string) =>
     .replace(/‌\s+/g, ' ')
     .replace(/‌(?=[.،؛؟!:)»]|$)/g, '');
 
-export const cleanLayerText = (s: string) => fixZwnj(fixLamAlef(s)).replace(/ ([،؛])/g, '$1');
+export const cleanLayerText = (s: string) =>
+  fixZwnj(fixLamAlef(s))
+    .replace(/ ([،؛])/g, '$1')
+    // quotes read in visual order: »۱« → «۱», ۱«» → «۱»
+    .replace(/»([^«»\n]{1,40})«/g, '«$1»')
+    .replace(/([^\s«»]{1,20})«»/g, '«$1»');
 
 // ---------- where the questions come from ----------
 

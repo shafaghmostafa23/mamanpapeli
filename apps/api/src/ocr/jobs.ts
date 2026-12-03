@@ -22,9 +22,10 @@ import { OcrError, type OcrResult, type OcrWord } from './farazin.ts';
 import { figureGaps, pageLines, parsePages, type Line } from './parse.ts';
 import { renderPage } from './poppler.ts';
 import { cleanLayerText, documentSource, hasTextLayer, questionSource, readPageLayout, type Box, type PageLayout } from './textlayer.ts';
-import { parseBookletPage, type BookletQuestion, type OptPiece } from './booklet.ts';
+import { parseBookletPage, type BookletQuestion, type OptPiece, type StemPiece } from './booklet.ts';
 import { lessonFromHeading } from './lessons.ts';
 import { tesseractInfo } from './tesseract.ts';
+import { parseImageBookletPage, tesseractReaders, type ImageBookletPage } from './imagebooklet.ts';
 
 export interface PageState {
   page: number;
@@ -146,6 +147,7 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
   save();
 
   const layouts = new Map<number, PageLayout>();
+  const picBooklets = new Map<number, ImageBookletPage>();
   const results = new Map<number, PageOcr>();
   let fatal: string | null = null;
   let next = 0;
@@ -165,7 +167,19 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
             continue;
           }
         }
-        // 2. OCR
+        // 2. a booklet table drawn as a picture: read from its layout (text lines by Tesseract when installed)
+        if (s.textLayer) {
+          const readers = (await tesseractOk()) ? tesseractReaders(pdfFile, st.page, s.tesseractLangs) : {};
+          const ib = await parseImageBookletPage(pdfFile, st.page, readers).catch(() => null);
+          if (ib && ib.questions.length) {
+            picBooklets.set(st.page, ib);
+            st.image = writeBuffer(uploadsDir, `pdf-pages/${id}`, await renderPage(pdfFile, st.page, { dpi: 110, format: 'jpeg' }), '.jpg');
+            Object.assign(st, { status: 'done', source: 'ocr', ms: Date.now() - t0, chars: 0, boxes: ib.questions.length });
+            save();
+            continue;
+          }
+        }
+        // 3. OCR
         let out: Awaited<ReturnType<typeof ocrPdfPage>>;
         try {
           const problem = fatal ?? engineProblem(engine, keys);
@@ -197,7 +211,7 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
 
   const ocrPages = meta.pages.map((p) => results.get(p)).filter((x): x is PageOcr => !!x);
   db.prepare('UPDATE pdf_imports SET ocr = ? WHERE id = ?').run(JSON.stringify(ocrPages.map((p) => ({ page: p.page, text: p.text, w: p.w, h: p.h, words: p.words.length }))), id);
-  if (!ocrPages.length && !layouts.size) {
+  if (!ocrPages.length && !layouts.size && !picBooklets.size) {
     db.prepare("UPDATE pdf_imports SET status = 'failed', error = ? WHERE id = ?").run(fatal ?? states.find((x) => x.error)?.error ?? 'هیچ صفحه‌ای خونده نشد.', id);
     return;
   }
@@ -208,14 +222,34 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
     const buf = await renderPage(pdfFile, page, { dpi, format, crop: { x: Math.max(0, b.x * k), y: Math.max(0, b.y * k), w: (b.x2 - b.x) * k, h: (b.y2 - b.y) * k } });
     return writeBuffer(uploadsDir, 'figures', buf, format === 'png' ? '.png' : '.jpg');
   };
-  const token = async (page: number, b: Box) => imgToken(await crop(page, b), (b.x2 - b.x) * PX_PER_PT, (b.y2 - b.y) * PX_PER_PT);
+  const token = async (page: number, b: Box, unit = PX_PER_PT) => imgToken(await crop(page, b), (b.x2 - b.x) * unit, (b.y2 - b.y) * unit);
 
   // ---- booklet pages (text layer, «ردیف | سوال» table) and the rest
   const items: (ImportItem & { _order: number })[] = [];
   const genericPages: { page: number; lines: Line[]; scale: number; ocr: boolean }[] = [];
   let heading: string | null = null;
   let order = 0;
+  let lastNum = 0;
   for (const p of meta.pages) {
+    const ib = picBooklets.get(p);
+    if (ib) {
+      if (ib.carry && items.length && items[items.length - 1]!.page === p - 1) {
+        const prev = items[items.length - 1]!;
+        prev.text += '\n' + (await token(p, ib.carry));
+        prev.warnings.push('ادامه‌ی این سؤال در صفحه‌ی بعد بود؛ چکش کن');
+      }
+      for (const q of ib.questions) {
+        // numbers run on from the previous question; the printed one wins when it was read and fits
+        const n = q.numRead && q.numRead > lastNum && q.numRead <= lastNum + 3 ? q.numRead : lastNum + 1;
+        lastNum = n;
+        try {
+          items.push({ ...(await bookletItem({ ...q, srcNum: n }, heading, meta, lessonNames, crop, token, (buf) => writeBuffer(uploadsDir, 'figures', buf, '.png'))), _order: order++ });
+        } catch (e) {
+          items.push({ page: p, grade: meta.grade, lesson: meta.lesson, text: '', statements: [], options: [], cols: null, figure: null, answer: null, explanation: '', srcNum: n, warnings: ['خوندن این سؤال انجام نشد: ' + String((e as Error).message).slice(0, 120)], _order: order++ });
+        }
+      }
+      continue;
+    }
     const l = layouts.get(p);
     const bp = l ? parseBookletPage(l, lessonNames) : null;
     if (l && bp) {
@@ -292,18 +326,29 @@ async function bookletItem(
   meta: ImportMeta,
   lessonNames: string[],
   crop: (page: number, b: Box, dpi?: number, format?: 'png' | 'jpeg') => Promise<string>,
-  token: (page: number, b: Box) => Promise<string>,
+  token: (page: number, b: Box, unit?: number) => Promise<string>,
+  savePng?: (buf: Buffer) => string,
 ): Promise<ImportItem> {
-  const parts: string[] = [];
-  for (const pc of q.stem) {
-    if (pc.k === 'text') parts.push(pc.t);
-    else parts.push('\n' + (await token(q.page, pc.box)) + '\n');
-  }
-  const text = parts.join(' ').replace(/ ?\n ?/g, '\n').replace(/\n{2,}/g, '\n').trim();
+  // formulas sit inside the sentence, scaled to the text; whole figures keep their own size
+  const line = async (ps: StemPiece[]) => {
+    const parts: string[] = [];
+    for (const pc of ps) {
+      if (pc.k === 'text') parts.push(pc.t);
+      else if (pc.k === 'png') parts.push(savePng ? (pc.h > 90 ? '\n' : '') + imgToken(savePng(pc.buf), pc.w, pc.h) + (pc.h > 90 ? '\n' : '') : '');
+      else {
+        const tall = (pc.box.y2 - pc.box.y) * (q.unit ?? PX_PER_PT) > 90;
+        parts.push(tall ? '\n' + (await token(q.page, pc.box)) + '\n' : await token(q.page, pc.box, q.unit));
+      }
+    }
+    return parts.join(' ').replace(/ ?\n ?/g, '\n').replace(/\n{2,}/g, '\n').replace(/ {2,}/g, ' ').trim();
+  };
+  const text = await line(q.stem);
+  const statements: string[] = [];
+  for (const st of q.statements) statements.push(await line(st));
   const option = async (o: OptPiece): Promise<OptionValue> => {
     if (o.frac) return o.frac;
-    let t = o.text;
-    if (o.crop) t = (t ? t + ' ' : '') + (await token(q.page, o.crop));
+    let t = o.pieces ? await line(o.pieces) : o.text;
+    if (o.crop) t = (t ? t + ' ' : '') + (await token(q.page, o.crop, q.unit));
     if (o.image) t = (t ? t + ' ' : '') + (await token(q.page, o.image));
     return t;
   };
@@ -324,7 +369,7 @@ async function bookletItem(
     grade: lg?.grade ?? meta.grade,
     lesson: lg?.lesson ?? meta.lesson,
     text,
-    statements: q.statements,
+    statements,
     options,
     cols: null,
     figure,

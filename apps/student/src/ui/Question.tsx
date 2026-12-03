@@ -1,6 +1,6 @@
 // Question body shared by the exam session and the review screen.
 import React from 'react';
-import { Image, Text, View } from 'react-native';
+import { Image, Platform, Text, View } from 'react-native';
 import { C, STATEMENT_LABELS, fa, fitFontSize, optionColumns, parseOption, stemParts, textBlocks, type DifficultyView, type ImgRef, type OptionValue, type QuestionDTO } from '@mp/shared';
 import { fileUrl } from '../api';
 import { FAMILY, Icon, T, type Weight } from './base';
@@ -13,21 +13,65 @@ export function InlineImg({ img, scale = 1 }: { img: ImgRef; scale?: number }) {
     <Image
       source={{ uri: u }}
       accessibilityLabel="فرمول"
-      style={{ width: img.w * scale, maxWidth: '100%', aspectRatio: img.w / Math.max(1, img.h), alignSelf: 'flex-start' }}
+      style={{ width: img.w * scale, maxWidth: '100%', aspectRatio: img.w / Math.max(1, img.h), alignSelf: 'flex-start', ...(Platform.OS === 'web' ? ({ mixBlendMode: 'multiply' } as object) : null) }}
       resizeMode="contain"
     />
   );
 }
 
-/** Stem with auto-emphasised negative words, isolated LTR math runs and cut-out formulas. */
-export function Stem({ text, s, w }: { text: string; s: number; w: Weight }) {
+/** A formula cut from the PDF, sitting inside a line of text like a word (scaled with the text). */
+function ImgInText({ img, scale }: { img: ImgRef; scale: number }) {
+  const u = fileUrl('/uploads/' + img.path);
+  if (!u) return null;
+  const w = img.w * scale, h = img.h * scale;
+  const pic = <Image source={{ uri: u }} accessibilityLabel="فرمول" style={{ width: w, height: h, maxWidth: '100%' }} resizeMode="contain" />;
+  if (Platform.OS !== 'web') return pic;
+  // web: an inline box in the text flow, centred on the line
+  // multiply: the crop's white paper disappears on tinted cards
+  return <View style={{ display: 'inline-flex' as never, verticalAlign: 'middle', width: w, maxWidth: '100%', height: h, marginHorizontal: 2, mixBlendMode: 'multiply' } as never}>{pic}</View>;
+}
+
+/** pictures taller than this (at the base size) are figures on their own line, not inline formulas */
+const INLINE_MAX_H = 90;
+
+/** Text with inline formula pictures; big pictures break out onto their own line. */
+function Flow({ text, s, w, lh, emph }: { text: string; s: number; w: Weight; lh: number; emph?: boolean }) {
   const blocks = textBlocks(text);
-  if (blocks.length > 1 || blocks[0]?.k === 'img')
+  const groups: (typeof blocks)[] = [[]];
+  for (const b of blocks) {
+    if (b.k === 'img' && b.h > INLINE_MAX_H) groups.push([b], []);
+    else groups[groups.length - 1]!.push(b);
+  }
+  const out = groups.filter((g) => g.length);
+  const para = (g: typeof blocks, key: number) => {
+    if (g.length === 1 && g[0]!.k === 'img' && g[0]!.h > INLINE_MAX_H) return <InlineImg key={key} img={g[0]!} scale={s / 16} />;
     return (
-      <View style={{ gap: 6 }}>
-        {blocks.map((b, i) => (b.k === 'img' ? <InlineImg key={i} img={b} scale={s / 16} /> : <StemText key={i} text={b.t} s={s} w={w} />))}
-      </View>
+      <T key={key} s={s} w={w} lh={lh} style={{ flexShrink: 1 }}>
+        {g.map((b, i) =>
+          b.k === 'img' ? (
+            <ImgInText key={i} img={b} scale={s / 16} />
+          ) : (
+            stemParts(b.t).map((p, j) =>
+              p.em && emph ? (
+                <Text key={i + '.' + j} style={{ fontFamily: FAMILY[800], textDecorationLine: 'underline' }}>{p.t}</Text>
+              ) : p.ltr ? (
+                <Text key={i + '.' + j}>{'⁦' + p.t.replace(/ /g, ' ') + '⁩'}</Text>
+              ) : (
+                <Text key={i + '.' + j}>{(i && j === 0 && !/^\s/.test(p.t) ? ' ' : '') + p.t}</Text>
+              ),
+            )
+          ),
+        )}
+      </T>
     );
+  };
+  if (out.length === 1) return para(out[0]!, 0);
+  return <View style={{ gap: 6 }}>{out.map(para)}</View>;
+}
+
+/** Stem with auto-emphasised negative words, isolated LTR math runs and formulas inside the sentence. */
+export function Stem({ text, s, w }: { text: string; s: number; w: Weight }) {
+  if (textBlocks(text).some((b) => b.k === 'img')) return <Flow text={text} s={s} w={w} lh={2} emph />;
   return <StemText text={text} s={s} w={w} />;
 }
 
@@ -55,7 +99,7 @@ export function Statements({ list, s }: { list: string[]; s: number }) {
       {list.map((t, i) => (
         <View key={i} style={{ flexDirection: 'row', gap: 8 }}>
           <T s={s} w={700} c={C.lilacDeep} lh={1.9}>{STATEMENT_LABELS[i]})</T>
-          <T s={s} lh={1.9} style={{ flex: 1 }}>{t}</T>
+          <View style={{ flex: 1 }}><Flow text={t} s={s} w={400} lh={1.9} /></View>
         </View>
       ))}
     </View>
@@ -101,8 +145,8 @@ export function OptionText({ o, s: base, w = 500, lh = 1.7 }: { o: OptionValue; 
     );
   if (blocks.some((b) => b.k === 'img'))
     return (
-      <View onLayout={onLayout} style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, flexShrink: 1, flexGrow: 1 }}>
-        {blocks.map((b, i) => (b.k === 'img' ? <InlineImg key={i} img={b} scale={s / 16} /> : <IsolatedText key={i} text={b.t} s={s} w={w} lh={lh} />))}
+      <View onLayout={onLayout} style={{ flexShrink: 1, flexGrow: 1 }}>
+        <Flow text={p.text} s={s} w={w} lh={lh} />
       </View>
     );
   // an option with no Persian letters («ΔP = ΔP' > ΔP''») is a left-to-right run: isolate it so

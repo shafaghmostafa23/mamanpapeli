@@ -45,7 +45,7 @@ export function RichText({ text, scale = 0.8 }: { text: string; scale?: number }
     <>
       {textBlocks(text).map((b, i) =>
         b.k === 'img' ? (
-          <img key={i} src={fileUrl('/uploads/' + b.path) ?? ''} alt="فرمول" style={{ width: b.w * scale, maxWidth: '100%', height: 'auto', display: 'block', margin: '2px 0' }} />
+          <img key={i} src={fileUrl('/uploads/' + b.path) ?? ''} alt="فرمول" style={b.h > 90 ? { width: b.w * scale, maxWidth: '100%', height: 'auto', display: 'block', margin: '2px 0' } : { width: b.w * scale, maxWidth: '100%', height: 'auto', display: 'inline-block', verticalAlign: 'middle', margin: '0 2px', mixBlendMode: 'multiply' }} />
         ) : (
           <span key={i} style={{ whiteSpace: 'pre-line', unicodeBidi: 'isolate', direction: /[\u0600-\u06FF]/.test(b.t.replace(/[۰-۹٫،]/g, '')) ? 'rtl' : 'ltr' }}>
             {stemParts(b.t).map((p, j) => (p.ltr ? <span key={j} style={{ direction: 'ltr', unicodeBidi: 'isolate' }}>{p.t}</span> : p.t))}
@@ -60,13 +60,13 @@ export function RichStem({ text }: { text: string }) {
     <>
       {textBlocks(text).map((b, i) =>
         b.k === 'img' ? (
-          <img key={i} src={fileUrl('/uploads/' + b.path) ?? ''} alt="فرمول" style={{ width: b.w * 0.85, maxWidth: '100%', height: 'auto', display: 'block', margin: '4px 0' }} />
+          <img key={i} src={fileUrl('/uploads/' + b.path) ?? ''} alt="فرمول" style={b.h > 90 ? { width: b.w * 0.85, maxWidth: '100%', height: 'auto', display: 'block', margin: '4px 0' } : { width: b.w * 0.85, maxWidth: '100%', height: 'auto', display: 'inline-block', verticalAlign: 'middle', margin: '0 2px', mixBlendMode: 'multiply' }} />
         ) : (
-          <div key={i} style={{ whiteSpace: 'pre-line' }}>
+          <span key={i} style={{ whiteSpace: 'pre-line' }}>
             {stemParts(b.t).map((p, j) => (
               <span key={j} style={p.em ? { textDecoration: 'underline', textUnderlineOffset: 5, fontWeight: 800 } : p.ltr ? { direction: 'ltr', unicodeBidi: 'isolate', whiteSpace: 'nowrap', display: 'inline-block' } : undefined}>{p.t}</span>
             ))}
-          </div>
+          </span>
         ),
       )}
     </>
