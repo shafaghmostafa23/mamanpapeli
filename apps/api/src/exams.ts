@@ -1,6 +1,8 @@
 // Exam engine: availability, building (random by grade weight), scoring and summaries.
 import {
   isCombinedName,
+  lessonLabel,
+  splitLessonKey,
   splitTopicKey,
   COMBO_GRADE,
   GRADES,
@@ -73,7 +75,12 @@ function poolWhere(q: AvailabilityQuery, opts: { skipFacet?: 'src' | 'year' | 'd
   if (picks.length) {
     const ors = picks.map((p) => {
       const c: string[] = ['l.name = ?'];
-      args.push(p.lesson);
+      const lk = splitLessonKey(p.lesson);
+      args.push(lk.lesson);
+      if (lk.grade) {
+        c.push('q.grade = ?');
+        args.push(lk.grade);
+      }
       if (p.chapters?.length) {
         // each chapter on its own: the topics picked in it, or the whole chapter (its «ترکیبی»,
         // including questions tagged with the chapter only). Older clients send bare topic names,
@@ -147,10 +154,21 @@ export function availability(db: DB, q: AvailabilityQuery): AvailabilityResponse
   const diffByLesson: Record<string, Record<string, number>> = {};
   const chaptersByLesson: Record<string, ChapterInfo[]> = {};
   for (const p of picks) {
+    const lk = splitLessonKey(p.lesson);
     byLesson[p.lesson] = count(poolWhere(q, { only: p.lesson }));
     diffByLesson[p.lesson] = facet('q.difficulty', 'diff', p.lesson);
-    chaptersByLesson[p.lesson] = chaptersOf(db, p.lesson, grades);
+    chaptersByLesson[p.lesson] = chaptersOf(db, lk.lesson, lk.grade ? [lk.grade] : grades);
   }
+  // where each lesson exists: a grade with chapters or questions of this kind
+  const lessonGrades: Record<string, string[]> = {};
+  const lg = db
+    .prepare(
+      `SELECT l.name n, c.grade g FROM chapters c JOIN lessons l ON l.id = c.lesson_id
+       UNION SELECT l.name n, q.grade g FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE q.status = 'approved' AND q.kind = ?`,
+    )
+    .all(q.kind === 'desc' ? 'desc' : 'mcq') as { n: string; g: string }[];
+  for (const r of lg) (lessonGrades[r.n] ??= []).push(r.g);
+  for (const k of Object.keys(lessonGrades)) lessonGrades[k] = GRADES.filter((g) => lessonGrades[k]!.includes(g));
   return {
     total,
     byGrade,
@@ -161,6 +179,7 @@ export function availability(db: DB, q: AvailabilityQuery): AvailabilityResponse
     chapters: picks.length === 1 ? chaptersByLesson[picks[0]!.lesson]! : [],
     chaptersByLesson,
     diffByLesson,
+    lessonGrades,
   };
 }
 
@@ -193,15 +212,20 @@ export function pickQuestions(db: DB, studentId: number, b: BuildExamBody): numb
     .all(studentId, ...w.args) as { id: number; grade: string; lesson: string; seen: number }[];
   const ordered = (xs: typeof rows) => shuffle(xs).sort((a, c) => a.seen - c.seen);
   const picked = new Set<number>();
-  const ls = picksOf(b).map((p) => p.lesson);
-  grades.forEach((g, gi) => {
-    const lq = apportion(gq[gi]!, ls.map(() => 1));
-    ls.forEach((l, li) => {
-      ordered(rows.filter((r) => r.grade === g && r.lesson === l))
+  const ls = picksOf(b).map((p) => splitLessonKey(p.lesson));
+  // a grade gets its share only if some chosen lesson is in it («ریاضی دوازدهم» is only in دوازدهم)
+  const used = grades.filter((g) => ls.some((p) => !p.grade || p.grade === g));
+  const uq = apportion(b.count, used.map((g) => gw[g] ?? 1));
+  used.forEach((g, gi) => {
+    const mine = ls.filter((p) => !p.grade || p.grade === g);
+    const lq = apportion(uq[gi]!, mine.map(() => 1));
+    mine.forEach((p, li) => {
+      ordered(rows.filter((r) => r.grade === g && r.lesson === p.lesson))
         .slice(0, lq[li])
         .forEach((r) => picked.add(r.id));
     });
   });
+  void gq;
   if (picked.size < b.count) {
     for (const r of ordered(rows.filter((r) => !picked.has(r.id)))) {
       if (picked.size >= b.count) break;
@@ -255,7 +279,7 @@ export function buildExam(db: DB, studentId: number, b: BuildExamBody): number {
         b.goal.trim(),
         gradeLabel(grades),
         JSON.stringify(grades),
-        JSON.stringify(per.map((p) => p.lesson)),
+        JSON.stringify(per.map((p) => lessonLabel(p.lesson))),
         one?.chapters?.length ? one.chapters.join('، ') : null,
         one?.topics?.length ? one.topics.map((k) => splitTopicKey(k).topic).join('، ') : null,
         b.filters ? JSON.stringify(b.filters) : null,

@@ -14,6 +14,8 @@ import {
   fa,
   normDifficulty,
   isCombinedName,
+  lessonKey,
+  splitLessonKey,
   type ImportRowError,
   type OptionValue,
   type QuestionInput,
@@ -599,6 +601,88 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     return { created: ids.length };
   });
 
+  /**
+   * Renames a lesson, chapter, topic or field everywhere it's used: the structure, students' and
+   * staff's fields, and saved exam settings (so «آزمون دوباره» keeps working).
+   */
+  app.post('/structure/rename', async (req) => {
+    full(req);
+    const b = z.object({ kind: z.enum(['lesson', 'chapter', 'topic', 'field']), id: z.number().int().optional(), name: z.string().optional(), to: z.string() }).parse(req.body);
+    const to = b.to.replace(/\s+/g, ' ').trim();
+    if (!to) throw bad('اسم جدید رو بنویس.');
+    if (to.length > (b.kind === 'field' ? 30 : b.kind === 'lesson' ? 40 : 80)) throw bad('اسم طولانیه.');
+    if (b.kind !== 'field' && b.kind !== 'lesson' && isCombinedName(to)) throw bad('«ترکیبی» رو اپ خودش می‌سازه؛ اسم دیگه‌ای بذار.');
+    if (/[@›]/.test(to)) throw bad('اسم نباید @ یا › داشته باشه.');
+    // saved exam settings carry names: rewrite them with the new one
+    const rewritePer = (fn: (p: { lesson: string; chapters?: string[]; topics?: string[]; chapter?: string | null; topic?: string | null }) => void, labels?: (l: string) => string) => {
+      for (const e of db.prepare('SELECT id, per, lessons FROM exams').all() as { id: number; per: string | null; lessons: string }[]) {
+        const per = e.per ? j<{ lesson: string; chapters?: string[]; topics?: string[] }[]>(e.per, []) : null;
+        if (per) per.forEach(fn);
+        const lessons = labels ? j<string[]>(e.lessons, []).map(labels) : null;
+        db.prepare('UPDATE exams SET per = COALESCE(?, per), lessons = COALESCE(?, lessons) WHERE id = ?').run(per ? JSON.stringify(per) : null, lessons ? JSON.stringify(lessons) : null, e.id);
+      }
+    };
+    return db.transaction(() => {
+      if (b.kind === 'field') {
+        const from = (b.name ?? '').trim();
+        const tax = getSetting(db, 'taxonomy');
+        if (!tax.fields.includes(from)) throw notFound('رشته پیدا نشد.');
+        if (from === to) return { ok: true };
+        if (tax.fields.includes(to)) throw bad('این رشته وجود داره.');
+        setSetting(db, 'taxonomy', { ...tax, fields: tax.fields.map((f) => (f === from ? to : f)) });
+        for (const l of lessons(db)) {
+          const f = lessonFields(l);
+          if (f.includes(from)) db.prepare('UPDATE lessons SET fields = ? WHERE id = ?').run(JSON.stringify(f.map((x) => (x === from ? to : x))), l.id);
+        }
+        db.prepare('UPDATE students SET field = ? WHERE field = ?').run(to, from);
+        for (const st of db.prepare('SELECT id, fields FROM staff').all() as { id: number; fields: string }[]) {
+          const f = j<string[]>(st.fields, []);
+          if (f.includes(from)) db.prepare('UPDATE staff SET fields = ? WHERE id = ?').run(JSON.stringify(f.map((x) => (x === from ? to : x))), st.id);
+        }
+        return { ok: true };
+      }
+      if (b.kind === 'lesson') {
+        const lid = b.id ?? (b.name ? lessonId(db, b.name) : null);
+        const old = lid ? (db.prepare('SELECT name FROM lessons WHERE id = ?').get(lid) as { name: string } | undefined)?.name : undefined;
+        if (!lid || !old) throw notFound('درس پیدا نشد.');
+        if (old === to) return { ok: true };
+        if (lessonId(db, to)) throw bad('درسی با این اسم وجود داره.');
+        db.prepare('UPDATE lessons SET name = ? WHERE id = ?').run(to, lid);
+        rewritePer(
+          (p) => {
+            const k = splitLessonKey(p.lesson);
+            if (k.lesson === old) p.lesson = k.grade ? lessonKey(to, k.grade) : to;
+          },
+          (l) => (l === old ? to : l.startsWith(old + ' ') ? to + l.slice(old.length) : l),
+        );
+        return { ok: true };
+      }
+      if (b.kind === 'chapter') {
+        const c = db.prepare('SELECT id, grade, lesson_id, name FROM chapters WHERE id = ?').get(b.id) as { id: number; grade: string; lesson_id: number; name: string } | undefined;
+        if (!c) throw notFound('فصل پیدا نشد.');
+        if (c.name === to) return { ok: true };
+        if (db.prepare('SELECT 1 FROM chapters WHERE grade = ? AND lesson_id = ? AND name = ?').get(c.grade, c.lesson_id, to)) throw bad('فصلی با این اسم در همین درس و پایه وجود داره.');
+        db.prepare('UPDATE chapters SET name = ? WHERE id = ?').run(to, c.id);
+        rewritePer((p) => {
+          p.chapters = p.chapters?.map((x) => (x === c.name ? to : x));
+          p.topics = p.topics?.map((k) => (k.startsWith(c.name + '›') ? to + k.slice(c.name.length) : k));
+          if (p.chapter === c.name) p.chapter = to;
+        });
+        return { ok: true };
+      }
+      const t = db.prepare('SELECT t.id, t.name, t.chapter_id, c.name cn FROM topics t JOIN chapters c ON c.id = t.chapter_id WHERE t.id = ?').get(b.id) as { id: number; name: string; chapter_id: number; cn: string } | undefined;
+      if (!t) throw notFound('موضوع پیدا نشد.');
+      if (t.name === to) return { ok: true };
+      if (db.prepare('SELECT 1 FROM topics WHERE chapter_id = ? AND name = ?').get(t.chapter_id, to)) throw bad('موضوعی با این اسم در همین فصل وجود داره.');
+      db.prepare('UPDATE topics SET name = ? WHERE id = ?').run(to, t.id);
+      rewritePer((p) => {
+        p.topics = p.topics?.map((k) => (k === t.cn + '›' + t.name ? t.cn + '›' + to : k === t.name ? to : k));
+        if (p.topic === t.name) p.topic = to;
+      });
+      return { ok: true };
+    })();
+  });
+
   /** Moves a lesson, chapter or topic one place up / down among its siblings. */
   app.post('/structure/move', async (req) => {
     full(req);
@@ -640,7 +724,17 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
    */
   app.post('/structure/delete', async (req) => {
     full(req);
-    const b = z.object({ kind: z.enum(['lesson', 'chapter', 'topic']), id: z.number().int().optional(), name: z.string().optional() }).parse(req.body);
+    const b = z.object({ kind: z.enum(['lesson', 'chapter', 'topic']), id: z.number().int().optional(), name: z.string().optional(), grade: z.string().optional() }).parse(req.body);
+    if (b.kind === 'lesson' && b.grade) {
+      // only this grade: its chapters, topics and questions; the lesson stays for the other grades
+      const lid = b.id ?? (b.name ? lessonId(db, b.name) : null);
+      if (!lid) throw notFound('درس پیدا نشد.');
+      if (!(GRADES as readonly string[]).includes(b.grade)) throw bad('مقطع معتبر نیست.');
+      const qids = (db.prepare('SELECT id FROM questions WHERE lesson_id = ? AND grade = ?').all(lid, b.grade) as { id: number }[]).map((r) => r.id);
+      const r = qids.length ? deleteQuestions(db, uploadsDir, qids) : { deleted: 0, examsRemoved: 0 };
+      const ch = db.prepare('DELETE FROM chapters WHERE lesson_id = ? AND grade = ?').run(lid, b.grade).changes;
+      return { ok: true, ...r, chapters: ch };
+    }
     if (b.kind === 'lesson') {
       const lid = b.id ?? (b.name ? lessonId(db, b.name) : null);
       if (!lid) throw notFound('درس پیدا نشد.');

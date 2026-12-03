@@ -723,10 +723,11 @@ export function ExcelModal({ kind, mode = 'all', fields = [], onClose, onDone }:
 }
 
 /** ▲ ▼ and delete, shown next to a lesson / chapter / topic. */
-function ItemTools({ first, last, onMove, onDelete, label }: { first: boolean; last: boolean; onMove: (d: -1 | 1) => void; onDelete: () => void; label: string }) {
+function ItemTools({ first, last, onMove, onDelete, onRename, label }: { first: boolean; last: boolean; onMove: (d: -1 | 1) => void; onDelete: () => void; onRename?: () => void; label: string }) {
   const b: React.CSSProperties = { width: 26, height: 26, border: 0, borderRadius: 8, background: 'rgba(42,31,45,.05)', color: '#6E5F6F', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 };
   return (
     <span style={{ display: 'inline-flex', gap: 4, flex: 'none' }} onClick={(e) => e.stopPropagation()}>
+      {onRename ? <button aria-label={'ویرایش اسم ' + label} onClick={onRename} style={b}><Icon name="edit" size={15} /></button> : null}
       <button aria-label={'بالا بردن ' + label} disabled={first} onClick={() => onMove(-1)} style={{ ...b, opacity: first ? 0.3 : 1 }}><Icon name="arrow_upward" size={15} /></button>
       <button aria-label={'پایین بردن ' + label} disabled={last} onClick={() => onMove(1)} style={{ ...b, opacity: last ? 0.3 : 1 }}><Icon name="arrow_downward" size={15} /></button>
       <button aria-label={'حذف ' + label} onClick={onDelete} style={{ ...b, color: '#9A2E48', background: 'rgba(154,46,72,.07)' }}><Icon name="delete" size={15} /></button>
@@ -734,11 +735,26 @@ function ItemTools({ first, last, onMove, onDelete, label }: { first: boolean; l
   );
 }
 
-type StructDel = { kind: 'lesson' | 'chapter' | 'topic'; id?: number; name: string; questions: number };
+type StructDel = { kind: 'lesson' | 'chapter' | 'topic'; id?: number; name: string; questions: number; grade?: string };
+type StructRen = { kind: 'lesson' | 'chapter' | 'topic' | 'field'; id?: number; name: string };
 /** Shared by the field panel and the chapter / topic columns. */
 function useStructureOps(onChanged: () => void) {
   const { toast, fail } = useAdmin();
   const [del, setDel] = useState<StructDel | null>(null);
+  const [ren, setRen] = useState<StructRen | null>(null);
+  const [to, setTo] = useState('');
+  const askRename = (r: StructRen) => (setRen(r), setTo(r.name));
+  const doRename = async () => {
+    if (!ren) return;
+    try {
+      await post('/structure/rename', { kind: ren.kind, id: ren.id, name: ren.kind === 'lesson' || ren.kind === 'field' ? ren.name : undefined, to });
+      toast('اسم «' + ren.name + '» شد «' + to.trim() + '»');
+      setRen(null);
+      onChanged();
+    } catch (e) {
+      fail(e);
+    }
+  };
   const move = async (kind: StructDel['kind'], dir: -1 | 1, id?: number, name?: string) => {
     try {
       await post('/structure/move', { kind, dir, id, name });
@@ -747,14 +763,26 @@ function useStructureOps(onChanged: () => void) {
       fail(e);
     }
   };
+  const renameDialog = ren ? (
+    <Dialog title={'ویرایش اسم ' + ({ lesson: 'درس', chapter: 'فصل', topic: 'موضوع', field: 'رشته' } as const)[ren.kind]} onClose={() => setRen(null)}>
+      <Labeled text="اسم جدید">
+        <input autoFocus value={to} onChange={(e) => setTo(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && to.trim() && doRename()} maxLength={ren.kind === 'field' ? 30 : ren.kind === 'lesson' ? 40 : 80} style={input} />
+      </Labeled>
+      <div style={{ fontSize: 12, color: '#857685', lineHeight: 1.8 }}>{ren.kind === 'field' ? 'رشته‌ی دانش‌آموزها و همکارها و درس‌های این رشته هم به‌روز می‌شه.' : 'سؤال‌ها و آزمون‌های ساخته‌شده با همین مورد می‌مونن و اسم جدید رو نشون می‌دن.'}</div>
+      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+        <button onClick={() => setRen(null)} style={btnGhost}>انصراف</button>
+        <button onClick={doRename} disabled={!to.trim() || to.trim() === ren.name} style={{ ...btnPrimary, opacity: !to.trim() || to.trim() === ren.name ? 0.45 : 1 }}>ذخیره</button>
+      </div>
+    </Dialog>
+  ) : null;
   const dialog = del ? (
     <ConfirmBox
-      title={(del.kind === 'lesson' ? 'حذف درس' : del.kind === 'chapter' ? 'حذف فصل' : 'حذف موضوع') + ' «' + del.name + '»'}
+      title={(del.kind === 'lesson' ? 'حذف درس' : del.kind === 'chapter' ? 'حذف فصل' : 'حذف موضوع') + ' «' + del.name + '»' + (del.grade ? ' از پایه‌ی ' + del.grade : '')}
       strict={del.kind === 'lesson' && del.questions > 0}
       onCancel={() => setDel(null)}
       onConfirm={async () => {
         try {
-          const r = await post<{ deleted?: number; unassigned?: number }>('/structure/delete', { kind: del.kind, id: del.id, name: del.kind === 'lesson' ? del.name : undefined });
+          const r = await post<{ deleted?: number; unassigned?: number }>('/structure/delete', { kind: del.kind, id: del.id, name: del.kind === 'lesson' ? del.name : undefined, grade: del.grade });
           toast('«' + del.name + '» حذف شد' + (r.deleted ? ' · ' + fa(r.deleted) + ' سؤال هم حذف شد' : r.unassigned ? ' · ' + fa(r.unassigned) + ' سؤال بدون ' + (del.kind === 'chapter' ? 'فصل' : 'موضوع') + ' موند' : ''));
           setDel(null);
           onChanged();
@@ -763,8 +791,10 @@ function useStructureOps(onChanged: () => void) {
         }
       }}
       body={
-        del.kind === 'lesson' ? (
-          <>این درس با همه‌ی فصل‌ها و موضوع‌هاش در همه‌ی مقطع‌ها حذف می‌شه{del.questions ? <>، و <b>{fa(del.questions)} سؤالش برای همیشه از بانک پاک می‌شه</b></> : ''}.</>
+        del.kind === 'lesson' && del.grade ? (
+          <>فقط فصل‌ها و موضوع‌های این درس در پایه‌ی <b>{del.grade}</b> حذف می‌شن{del.questions ? <>، و <b>{fa(del.questions)} سؤالش در این پایه برای همیشه از بانک پاک می‌شه</b></> : ''}. این درس در پایه‌های دیگه دست نمی‌خوره و در اپ هم برای پایه‌ی {del.grade} دیگه نشون داده نمی‌شه.</>
+        ) : del.kind === 'lesson' ? (
+          <>این درس با همه‌ی فصل‌ها و موضوع‌هاش در همه‌ی مقطع‌ها حذف می‌شه{del.questions ? <>، و <b>{fa(del.questions)} سؤالش برای همیشه از بانک پاک می‌شه</b></> : ''}. برای حذف فقط از یک پایه، از ستون «درس» پایین همین صفحه استفاده کن.</>
         ) : del.kind === 'chapter' ? (
           <>این فصل با موضوع‌هاش حذف می‌شه.{del.questions ? <> {fa(del.questions)} سؤالش در بانک می‌مونن ولی دیگه فصل ندارن.</> : null}</>
         ) : (
@@ -773,7 +803,7 @@ function useStructureOps(onChanged: () => void) {
       }
     />
   ) : null;
-  return { move, ask: setDel, dialog };
+  return { move, ask: setDel, rename: askRename, dialog: <>{dialog}{renameDialog}</> };
 }
 
 /** Fields (رشته), active grades and which lessons belong to which field: drives sign-up and the app's builder. */
@@ -850,6 +880,7 @@ function TaxonomyPanel({ struct, canBank, onChanged }: { struct: StructData; can
             <span key={f} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
               {canBank && i > 0 ? <button aria-label={'جابه‌جایی ' + f + ' به راست'} onClick={() => moveField(f, -1)} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: '#857685', display: 'flex', padding: 0 }}><Icon name="chevron_right" size={16} /></button> : null}
               {chip(f, true, undefined, t.fields.length > 1 ? () => setT({ ...t, fields: t.fields.filter((x) => x !== f) }) : undefined)}
+              {canBank && struct.taxonomy.fields.includes(f) ? <button aria-label={'ویرایش اسم ' + f} onClick={() => ops.rename({ kind: 'field', name: f })} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: '#857685', display: 'flex', padding: 0 }}><Icon name="edit" size={15} /></button> : null}
               {canBank && i < t.fields.length - 1 ? <button aria-label={'جابه‌جایی ' + f + ' به چپ'} onClick={() => moveField(f, 1)} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: '#857685', display: 'flex', padding: 0 }}><Icon name="chevron_left" size={16} /></button> : null}
             </span>
           ))}
@@ -883,7 +914,7 @@ function TaxonomyPanel({ struct, canBank, onChanged }: { struct: StructData; can
           const lf = struct.lessonFields[l] ?? [];
           return (
             <div key={l} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderBottom: '1px solid rgba(42,31,45,.06)', flexWrap: 'wrap' }}>
-              {canBank ? <ItemTools label={l} first={li === 0} last={li === struct.lessons.length - 1} onMove={(d) => ops.move('lesson', d, undefined, l)} onDelete={() => ops.ask({ kind: 'lesson', name: l, questions: lessonQuestions(l) })} /> : null}
+              {canBank ? <ItemTools label={l} first={li === 0} last={li === struct.lessons.length - 1} onMove={(d) => ops.move('lesson', d, undefined, l)} onRename={() => ops.rename({ kind: 'lesson', name: l })} onDelete={() => ops.ask({ kind: 'lesson', name: l, questions: lessonQuestions(l) })} /> : null}
               <div style={{ width: 140, fontSize: 14, fontWeight: 700 }}>{l}</div>
               <div style={{ flex: 1, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                 {struct.taxonomy.fields.map((f) => chip(f, lf.includes(f), () => setLessonFields(l, lf.includes(f) ? lf.filter((x) => x !== f) : [...lf, f])))}
@@ -976,12 +1007,12 @@ function Structure({ struct, canBank, onChanged }: { struct: StructData; canBank
           const n = struct.tree.find((t) => t.grade === g && t.lesson === x);
           const all = struct.tree.filter((t) => t.lesson === x).reduce((a, t) => a + t.questions, 0);
           return item(x, x, fa(n?.chapters.length ?? 0) + ' فصل · ' + fa(n?.questions ?? 0) + ' سؤال', l === x, () => (setL(x), setC(null), setAdding(null)),
-            <ItemTools label={x} first={i === 0} last={i === struct.lessons.length - 1} onMove={(d) => ops.move('lesson', d, undefined, x)} onDelete={() => ops.ask({ kind: 'lesson', name: x, questions: all })} />);
+            <ItemTools label={x + ' ' + g} first={i === 0} last={i === struct.lessons.length - 1} onMove={(d) => ops.move('lesson', d, undefined, x)} onRename={() => ops.rename({ kind: 'lesson', name: x })} onDelete={() => ops.ask({ kind: 'lesson', name: x, grade: g, questions: n?.questions ?? 0 })} />);
         }), '', 'l')}
         {col('فصل', l, (node?.chapters ?? []).map((x, i, arr) => item(x.id, x.name, fa(x.topics.length) + ' موضوع · ' + fa(x.questions) + ' سؤال', c === x.id, () => (setC(x.id), setAdding(null)),
-          <ItemTools label={x.name} first={i === 0} last={i === arr.length - 1} onMove={(d) => ops.move('chapter', d, x.id)} onDelete={() => ops.ask({ kind: 'chapter', id: x.id, name: x.name, questions: x.questions })} />)), 'فصلی تعریف نشده', 'c')}
+          <ItemTools label={x.name} first={i === 0} last={i === arr.length - 1} onMove={(d) => ops.move('chapter', d, x.id)} onRename={() => ops.rename({ kind: 'chapter', id: x.id, name: x.name })} onDelete={() => ops.ask({ kind: 'chapter', id: x.id, name: x.name, questions: x.questions })} />)), 'فصلی تعریف نشده', 'c')}
         {col('موضوع', cur?.name ?? '', (cur?.topics ?? []).map((t, i, arr) => item(t.id, t.name, fa(t.questions) + ' سؤال', false, undefined,
-          <ItemTools label={t.name} first={i === 0} last={i === arr.length - 1} onMove={(d) => ops.move('topic', d, t.id)} onDelete={() => ops.ask({ kind: 'topic', id: t.id, name: t.name, questions: t.questions })} />)), cur ? 'موضوعی تعریف نشده' : 'یه فصل انتخاب کن', 't')}
+          <ItemTools label={t.name} first={i === 0} last={i === arr.length - 1} onMove={(d) => ops.move('topic', d, t.id)} onRename={() => ops.rename({ kind: 'topic', id: t.id, name: t.name })} onDelete={() => ops.ask({ kind: 'topic', id: t.id, name: t.name, questions: t.questions })} />)), cur ? 'موضوعی تعریف نشده' : 'یه فصل انتخاب کن', 't')}
       </div>
       {xl ? <ExcelModal kind="structure" mode={xl} fields={struct.taxonomy.fields} onClose={() => setXl(null)} onDone={() => (setXl(null), onChanged())} /> : null}
       {ops.dialog}

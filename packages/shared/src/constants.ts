@@ -19,8 +19,8 @@ export const LESSON_SHORT: Record<string, string> = {
 export const GRADE_NUM: Record<string, string> = { 'دهم': '۱', 'یازدهم': '۲', 'دوازدهم': '۳' };
 
 /** «زیست ۲ · یازدهم» */
-export const sourceChip = (lesson: string, grade: string): string =>
-  (LESSON_SHORT[lesson] ?? lesson) + ' ' + (GRADE_NUM[grade] ?? '') + ' · ' + grade;
+/** A question's lesson as the student sees it: lesson + grade, e.g. «ریاضی دوازدهم». */
+export const sourceChip = (lesson: string, grade: string): string => (grade ? lesson + ' ' + grade : lesson);
 
 /** Question source options (منبع سؤال). */
 export const QUESTION_SOURCES = [
@@ -168,3 +168,19 @@ export const splitTopicKey = (k: string): { chapter: string | null; topic: strin
   const i = k.indexOf('›');
   return i < 0 ? { chapter: null, topic: k } : { chapter: k.slice(0, i), topic: k.slice(i + 1) };
 };
+
+/**
+ * A lesson of one grade, as the student picks it in the builder: «ریاضی@دوازدهم», shown as
+ * «ریاضی دوازدهم». A bare lesson name (older clients) means that lesson in every chosen grade.
+ */
+export const lessonKey = (lesson: string, grade: string) => lesson + '@' + grade;
+export const splitLessonKey = (k: string): { lesson: string; grade: string | null } => {
+  const i = k.lastIndexOf('@');
+  return i < 0 ? { lesson: k, grade: null } : { lesson: k.slice(0, i), grade: k.slice(i + 1) || null };
+};
+export const lessonLabel = (k: string) => {
+  const { lesson, grade } = splitLessonKey(k);
+  return grade ? lesson + ' ' + grade : lesson;
+};
+/** «ریاضی دوازدهم» / «ریاضی@دوازدهم» / «ریاضی» → «ریاضی» (for colours, icons and times). */
+export const baseLesson = (s: string) => splitLessonKey(s).lesson.replace(/\s+(دهم|یازدهم|دوازدهم)$/, '');

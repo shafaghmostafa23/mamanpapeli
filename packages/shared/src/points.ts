@@ -34,7 +34,7 @@ export interface ScoredItem {
 }
 
 export const lessonCfg = (cfg: PointsConfig, lesson: string): LessonSettings =>
-  cfg.lessons[lesson] ?? FALLBACK_LESSON_SETTINGS;
+  cfg.lessons[lesson] ?? cfg.lessons[lesson.replace(/@.*$/, '').replace(/\s+(دهم|یازدهم|دوازدهم)$/, '')] ?? FALLBACK_LESSON_SETTINGS;
 
 export const difficultyWeight = (cfg: PointsConfig, d: string | null | undefined): number => {
   const n = normDifficulty(d);

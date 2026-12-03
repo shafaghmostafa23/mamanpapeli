@@ -126,6 +126,7 @@ export interface BuilderFilters {
 }
 /** Per-lesson settings of the builder, in the order the student picked the lessons. */
 export interface LessonPick {
+  /** lesson name, or «lesson@grade» for that lesson in one grade */
   lesson: string;
   /** several chapters / topics of this lesson ([] = all) */
   chapters?: string[];
@@ -172,6 +173,8 @@ export interface AvailabilityResponse {
   chaptersByLesson: Record<string, ChapterInfo[]>;
   /** difficulty counts per lesson (with that lesson's chapter/topic applied) */
   diffByLesson: Record<string, Record<string, number>>;
+  /** grades in which each lesson has chapters or questions (the builder offers «lesson + grade» only there) */
+  lessonGrades?: Record<string, string[]>;
 }
 
 export interface ExamSessionDTO {

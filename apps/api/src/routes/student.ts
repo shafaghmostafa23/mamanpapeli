@@ -244,7 +244,8 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
         kind: e.kind === 'desc' ? 'desc' : 'mcq',
         mode: e.mode === 'practice' ? 'practice' : 'timed',
         grades: JSON.parse(e.grades),
-        lessons: JSON.parse(e.lessons),
+        // per keeps the lessons as picked («ریاضی@دوازدهم»); lessons holds their labels
+        lessons: e.per ? (JSON.parse(e.per) as { lesson: string }[]).map((p) => p.lesson) : JSON.parse(e.lessons),
         per: e.per ? JSON.parse(e.per) : undefined,
         chapter: e.chapter,
         topic: e.topic,

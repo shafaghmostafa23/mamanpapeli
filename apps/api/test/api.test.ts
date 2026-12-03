@@ -544,3 +544,49 @@ test('descriptive questions: Excel «شماره، سؤال، جواب» or typed
   const empty = await call('POST', '/admin/questions/desc-batch', { grade: 'یازدهم', lesson: 'زیست‌شناسی', items: [{ text: 'سؤال بی‌جواب تازه', answer: ' ' }] }, owner);
   assert.equal(empty.status, 400);
 });
+
+test('lesson + grade: builder picks one grade, renames keep exams working, delete one grade only', async () => {
+  const owner = await login('09121234567', true);
+  const st = await login('09123456789');
+  // a lesson that still has questions in یازدهم and also exists in دهم (earlier tests delete some)
+  const L = (DBX.prepare("SELECT l.name n FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE q.grade = 'یازدهم' AND q.kind = 'mcq' GROUP BY l.name HAVING COUNT(*) >= 4 ORDER BY COUNT(*) DESC LIMIT 1").get() as { n: string }).n;
+  const av = (await call('POST', '/builder/availability', { grades: ['دهم', 'یازدهم'], lessons: [L + '@یازدهم'], per: [{ lesson: L + '@یازدهم' }] }, st)).body;
+  assert.ok(av.lessonGrades[L].includes('یازدهم'));
+  const onlyEleventh = av.byLesson[L + '@یازدهم'];
+  const eleventh = (DBX.prepare("SELECT COUNT(*) n FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE l.name = ? AND q.grade = 'یازدهم' AND q.kind = 'mcq'").get(L) as { n: number }).n;
+  assert.equal(onlyEleventh, eleventh);
+  // an exam of «زیست‌شناسی یازدهم» has only that grade's questions and shows the label
+  const exR = await call('POST', '/exams', { name: 'پایه', goal: 'تست', grades: ['دهم', 'یازدهم'], lessons: [L + '@یازدهم'], per: [{ lesson: L + '@یازدهم' }], count: 4 }, st);
+  assert.equal(exR.status, 200, JSON.stringify(exR.body));
+  const ex = exR.body;
+  assert.ok(ex.questions.every((q: { grade: string }) => q.grade === 'یازدهم'));
+  assert.deepEqual(ex.lessons, [L + ' یازدهم']);
+
+  // rename the lesson: exams keep their settings and a retake still works
+  const r = await call('POST', '/admin/structure/rename', { kind: 'lesson', name: L, to: 'زیست' }, owner);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const per = JSON.parse((DBX.prepare('SELECT per, lessons FROM exams WHERE id = ?').get(ex.id) as { per: string }).per);
+  assert.equal(per[0].lesson, 'زیست@یازدهم');
+  await call('POST', `/exams/${ex.id}/submit`, { answers: [0, 0, 0, 0], elapsed: 30 }, st);
+  const again = await call('POST', `/exams/${ex.id}/retake`, undefined, st);
+  assert.equal(again.status, 200, JSON.stringify(again.body));
+  assert.deepEqual(again.body.lessons, ['زیست یازدهم']);
+  // chapter / topic / field renames
+  const ch = DBX.prepare("SELECT c.id, c.name FROM chapters c JOIN lessons l ON l.id = c.lesson_id WHERE l.name = 'زیست' LIMIT 1").get() as { id: number; name: string };
+  assert.equal((await call('POST', '/admin/structure/rename', { kind: 'chapter', id: ch.id, to: 'فصل تازه' }, owner)).status, 200);
+  assert.equal((DBX.prepare('SELECT name FROM chapters WHERE id = ?').get(ch.id) as { name: string }).name, 'فصل تازه');
+  assert.equal((await call('POST', '/admin/structure/rename', { kind: 'chapter', id: ch.id, to: 'ترکیبی' }, owner)).status, 400);
+  const fr = await call('POST', '/admin/structure/rename', { kind: 'field', name: 'تجربی', to: 'علوم تجربی' }, owner);
+  assert.equal(fr.status, 200);
+  assert.equal((DBX.prepare("SELECT COUNT(*) n FROM students WHERE field = 'تجربی'").get() as { n: number }).n, 0);
+
+  // delete «زیست» from دهم only
+  const before11 = (DBX.prepare("SELECT COUNT(*) n FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE l.name = 'زیست' AND q.grade = 'یازدهم'").get() as { n: number }).n;
+  const d = await call('POST', '/admin/structure/delete', { kind: 'lesson', name: 'زیست', grade: 'دهم' }, owner);
+  assert.equal(d.status, 200, JSON.stringify(d.body));
+  assert.equal((DBX.prepare("SELECT COUNT(*) n FROM chapters c JOIN lessons l ON l.id = c.lesson_id WHERE l.name = 'زیست' AND c.grade = 'دهم'").get() as { n: number }).n, 0);
+  assert.equal((DBX.prepare("SELECT COUNT(*) n FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE l.name = 'زیست' AND q.grade = 'دهم'").get() as { n: number }).n, 0);
+  assert.equal((DBX.prepare("SELECT COUNT(*) n FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE l.name = 'زیست' AND q.grade = 'یازدهم'").get() as { n: number }).n, before11);
+  const av2 = (await call('POST', '/builder/availability', { grades: ['دهم', 'یازدهم'], lessons: [] }, st)).body;
+  assert.ok(!av2.lessonGrades['زیست']?.includes('دهم') && av2.lessonGrades['زیست'].includes('یازدهم'));
+});

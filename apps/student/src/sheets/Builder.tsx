@@ -20,6 +20,10 @@ import {
   type LessonPick,
   splitTopicKey,
   topicKey,
+  lessonKey,
+  lessonLabel,
+  splitLessonKey,
+  baseLesson,
 } from '@mp/shared';
 import { useApp } from '../store';
 import { api, ApiError } from '../api';
@@ -80,9 +84,11 @@ export function Builder() {
   const total = b.lessons.length ? (av?.total ?? 0) : 0;
   const short = b.lessons.length > 0 && av != null && b.count > total;
   const lessonsAll = s.config?.lessons.map((l) => l.name) ?? [];
+  // every lesson of the student's field, once per chosen grade in which it has chapters or questions
+  const lessonOpts = lessonsAll.flatMap((l) => b.grades.filter((g) => !av?.lessonGrades || av.lessonGrades[l]?.includes(g)).map((g) => lessonKey(l, g)));
   const combo = b.grades.length === GRADES.length;
   const desc = b.kind === 'desc';
-  const std = !b.lessons.length ? 0 : desc ? DESC_DEFAULT_SECONDS * b.count : Math.round((standardTime(pointsCfg, b.lessons) / b.lessons.length) * b.count);
+  const std = !b.lessons.length ? 0 : desc ? DESC_DEFAULT_SECONDS * b.count : Math.round((standardTime(pointsCfg, b.lessons.map(baseLesson)) / b.lessons.length) * b.count);
 
   const next = async () => {
     const e: Record<string, string> = {};
@@ -280,7 +286,8 @@ export function Builder() {
                     () => {
                       const ng = on ? b.grades.filter((x) => x !== g) : [...b.grades, g];
                       if (!ng.length) return toast(tr('حداقل یه مقطع لازمه'));
-                      upd({ grades: GRADES.filter((x) => ng.includes(x)) });
+                      // lessons are per grade («ریاضی دوازدهم»): drop the ones of a grade that was unticked
+                      upd({ grades: GRADES.filter((x) => ng.includes(x)), lessons: b.lessons.filter((k) => ng.includes(splitLessonKey(k).grade ?? '')) });
                     },
                     chk(on, false),
                     i === activeGrades.length - 1,
@@ -290,16 +297,16 @@ export function Builder() {
             </View>
             <View style={{ gap: 8 }}>
               {label('درس', 'چندتایی · به ترتیب انتخاب')}
-              {lessonsAll.length ? (
+              {lessonOpts.length ? (
                 card(
-                  lessonsAll.map((l, i) => {
+                  lessonOpts.map((l, i) => {
                     const on = b.lessons.includes(l);
                     const lc = lessonColor(l);
                     const order = b.lessons.indexOf(l);
                     return (
-                      <Press key={l} scale={0.99} onPress={() => toggleLesson(l)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingHorizontal: 14, borderBottomWidth: i === lessonsAll.length - 1 ? 0 : 1, borderBottomColor: 'rgba(42,31,45,.06)', backgroundColor: on ? 'rgba(194,49,116,.05)' : 'transparent' }}>
+                      <Press key={l} scale={0.99} onPress={() => toggleLesson(l)} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingHorizontal: 14, borderBottomWidth: i === lessonOpts.length - 1 ? 0 : 1, borderBottomColor: 'rgba(42,31,45,.06)', backgroundColor: on ? 'rgba(194,49,116,.05)' : 'transparent' }}>
                         <Tile3D size={34} radius={11} icon={lc.icon} iconSize={19} bg={lc.bg} fg={lc.fg} />
-                        <T s={15} w={on ? 700 : 500} style={{ flex: 1 }}>{l}</T>
+                        <T s={15} w={on ? 700 : 500} style={{ flex: 1 }}>{lessonLabel(l)}</T>
                         {on && av ? <T s={12} c={C.pinkDark}>{fa(av.byLesson[l] ?? 0)} {tr(' سؤال')}</T> : null}
                         {on ? (
                           <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: C.pink, alignItems: 'center', justifyContent: 'center' }}>
@@ -319,7 +326,7 @@ export function Builder() {
             </View>
             {b.lessons.length ? (
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 10, paddingHorizontal: 14, borderRadius: 14, backgroundColor: 'rgba(194,49,116,.06)' }}>
-                <T s={12.5} c={C.text2} style={{ flex: 1 }}>{b.lessons.length > 1 ? tr('سؤال‌ها به نسبت مساوی از هر درس میان') : tr('همه‌ی سؤال‌ها از ') + b.lessons[0]}</T>
+                <T s={12.5} c={C.text2} style={{ flex: 1 }}>{b.lessons.length > 1 ? tr('سؤال‌ها به نسبت مساوی از هر درس میان') : tr('همه‌ی سؤال‌ها از ') + lessonLabel(b.lessons[0]!)}</T>
                 <T s={12.5} w={800} c={C.pinkDark}>{av ? fa(total) : '—'} {tr(' سؤال')}</T>
               </View>
             ) : null}
@@ -356,7 +363,7 @@ export function Builder() {
                     </View>
                     <Tile3D size={34} radius={11} icon={lc.icon} iconSize={19} bg={lc.bg} fg={lc.fg} />
                     <View style={{ flex: 1, minWidth: 0 }}>
-                      <T s={15} w={800}>{l}</T>
+                      <T s={15} w={800}>{lessonLabel(l)}</T>
                       <T s={12} c={C.text2} numberOfLines={1}>{perSummary(l)}</T>
                     </View>
                     <T s={12.5} w={700} c={n === 0 ? C.errText : C.pinkDark}>{n == null ? '—' : fa(n)} {tr(' سؤال')}</T>
@@ -400,7 +407,7 @@ export function Builder() {
                           })}
                         </View>
                       </View>
-                      {n === 0 ? <T s={12.5} c={C.errText}>{tr('با این انتخاب سؤالی از ')}{l} {tr(' نیست؛ فصل یا سطح رو بازتر کن.')}</T> : null}
+                      {n === 0 ? <T s={12.5} c={C.errText}>{tr('با این انتخاب سؤالی از ')}{lessonLabel(l)} {tr(' نیست؛ فصل یا سطح رو بازتر کن.')}</T> : null}
                       {li < b.lessons.length - 1 ? (
                         <Press onPress={() => setOpen(b.lessons[li + 1]!)} style={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, height: 36, paddingHorizontal: 14, borderRadius: 18, backgroundColor: 'rgba(194,49,116,.08)' }}>
                           <T s={13} w={700} c={C.pinkDark}>{tr('درس بعدی: ')}{b.lessons[li + 1]}</T>

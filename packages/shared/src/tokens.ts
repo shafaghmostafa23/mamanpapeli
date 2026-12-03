@@ -63,8 +63,11 @@ export const LESSON_COLORS: Record<string, LessonColor> = {
   'فیزیک': { bg: '#FFD98C', fg: '#965F08', bar: '#F0C77A', col: '#FEECC8', icon: 'bolt' },
   'ریاضی': { bg: '#FFB5D7', fg: '#B5226A', bar: '#F59BC4', col: '#FEC4E0', icon: 'function' },
 };
-export const lessonColor = (l: string | null | undefined): LessonColor =>
-  LESSON_COLORS[l ?? ''] ?? LESSON_COLORS['ریاضی']!;
+export const lessonColor = (l: string | null | undefined): LessonColor => {
+  // «ریاضی دوازدهم» / «ریاضی@دوازدهم» use the lesson's own colour
+  const base = String(l ?? '').replace(/@.*$/, '').replace(/\s+(دهم|یازدهم|دوازدهم)$/, '');
+  return LESSON_COLORS[base] ?? LESSON_COLORS['ریاضی']!;
+};
 
 /** Difficulty chip colours: [background, foreground]. */
 export const DIFFICULTY_COLORS: Record<string, [string, string]> = {
