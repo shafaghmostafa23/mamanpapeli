@@ -45,7 +45,7 @@ export const OCR_DEFAULTS: OcrSettings = {
   imageFormat: 'auto',
   extra: {},
   dpi: 300,
-  maxPages: 60,
+  maxPages: 150,
   concurrency: 2,
   figures: true,
 };

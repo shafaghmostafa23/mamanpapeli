@@ -169,10 +169,12 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
   const [f, setF] = useState({ d: 'all' as DateVal, k: 'all' as 'all' | 'mcq' | 'desc', g: [] as string[], l: [] as string[], c: [] as string[], s: [] as string[], y: [] as string[], df: [] as string[] });
   const [q, setQ] = useState('');
   const [limit, setLimit] = useState(15);
-  const [data, setData] = useState<{ total: number; items: AdminQuestionDTO[]; chapters: string[] } | null>(null);
+  const [data, setData] = useState<{ total: number; items: AdminQuestionDTO[]; chapters: string[]; sources?: string[] } | null>(null);
   const [open, setOpen] = useState<number | null>(null);
   const [modal, setModal] = useState<null | 'add' | 'xl' | 'pdf'>(null);
-  const load = useCallback(() => {
+  const [sel, setSel] = useState<Set<number>>(new Set());
+  const [confirm, setConfirm] = useState<null | { all: boolean; n: number; ids: number[] }>(null);
+  const filterParams = useCallback(() => {
     const p = new URLSearchParams();
     const add = (k: string, v: string[]) => v.length && p.set(k, v.join(','));
     add('grade', f.g);
@@ -188,9 +190,30 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
       p.set('to', new Date(j2g(f.d.to.y, f.d.to.m, f.d.to.d).getTime() + 864e5).toISOString());
     }
     if (q) p.set('q', q);
+    return p;
+  }, [f, q]);
+  const load = useCallback(() => {
+    const p = filterParams();
     p.set('limit', String(limit));
-    get<{ total: number; items: AdminQuestionDTO[]; chapters: string[] }>('/questions?' + p.toString()).then(setData).catch(fail);
-  }, [f, q, limit, fail]);
+    get<{ total: number; items: AdminQuestionDTO[]; chapters: string[]; sources?: string[] }>('/questions?' + p.toString()).then(setData).catch(fail);
+  }, [filterParams, limit, fail]);
+  useEffect(() => setSel(new Set()), [f, q]);
+  const doDelete = async () => {
+    if (!confirm) return;
+    try {
+      const r = confirm.all
+        ? await post<{ deleted: number; examsRemoved: number }>('/questions/delete', { all: true, expect: confirm.n, filter: Object.fromEntries(filterParams()) })
+        : await post<{ deleted: number; examsRemoved: number }>('/questions/delete', { ids: confirm.ids });
+      toast(fa(r.deleted) + ' سؤال از بانک حذف شد' + (r.examsRemoved ? ' · ' + fa(r.examsRemoved) + ' آزمون نیمه‌کاره هم حذف شد' : ''));
+      setConfirm(null);
+      setSel(new Set());
+      setOpen(null);
+      load();
+      onChanged();
+    } catch (x) {
+      fail(x);
+    }
+  };
   useEffect(() => {
     const t = setTimeout(load, q ? 250 : 0);
     return () => clearTimeout(t);
@@ -209,7 +232,7 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
           <MultiFilter label="مقطع" options={[...GRADES]} value={f.g} onChange={(g) => setF({ ...f, g })} />
           <MultiFilter label="درس" options={struct.lessons} value={f.l} onChange={(l) => setF({ ...f, l })} />
           <MultiFilter label="فصل" options={data?.chapters ?? []} value={f.c} onChange={(c) => setF({ ...f, c })} />
-          <MultiFilter label="منبع" options={[...QUESTION_SOURCES]} value={f.s} onChange={(s) => setF({ ...f, s })} />
+          <MultiFilter label="منبع" options={[...new Set([...QUESTION_SOURCES, ...(data?.sources ?? [])])]} value={f.s} onChange={(s) => setF({ ...f, s })} />
           <MultiFilter label="سال" options={YEARS} value={f.y} onChange={(y) => setF({ ...f, y })} labelOf={fa} />
           <MultiFilter label="دشواری" options={[...DIFFICULTIES, UNKNOWN_DIFFICULTY]} value={f.df} onChange={(df) => setF({ ...f, df })} />
         </FilterRow>
@@ -222,14 +245,43 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
           </div>
         ) : null}
       </div>
-      <div style={{ fontSize: 13, color: '#6E5F6F' }}>{fa(data?.total ?? 0)} سؤال</div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 13, color: '#6E5F6F' }}>
+        {canBank && items.length ? (
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+            <input type="checkbox" checked={items.every((x) => sel.has(x.id))} onChange={(e) => setSel(e.target.checked ? new Set([...sel, ...items.map((x) => x.id)]) : new Set([...sel].filter((id) => !items.some((x) => x.id === id))))} />
+            انتخاب همه‌ی سؤال‌های نمایش‌داده‌شده
+          </label>
+        ) : null}
+        <span>{fa(data?.total ?? 0)} سؤال</span>
+        <div style={{ flex: 1 }} />
+        {canBank && sel.size ? (
+          <button onClick={() => setConfirm({ all: false, n: sel.size, ids: [...sel] })} style={{ ...btnGhost, height: 32, color: '#9A2E48' }}><Icon name="delete" size={17} />حذف {fa(sel.size)} سؤال انتخاب‌شده</button>
+        ) : null}
+        {canBank && data?.total ? (
+          <button onClick={() => setConfirm({ all: true, n: data.total, ids: [] })} style={{ ...linkBtn, color: '#9A2E48' }}>حذف همه‌ی {fa(data.total)} سؤالِ این فیلتر</button>
+        ) : null}
+      </div>
       <div style={{ ...card, overflow: 'hidden' }}>
         {items.map((x) => {
           const isOpen = open === x.id;
           const fig = fileUrl(x.figureUrl);
           return (
-            <div key={x.id} style={{ borderBottom: '1px solid rgba(42,31,45,.07)' }}>
-              <button className="hov" onClick={() => setOpen(isOpen ? null : x.id)} style={{ width: '100%', display: 'flex', gap: 14, alignItems: 'center', padding: '13px 20px', border: 0, background: 'transparent', cursor: 'pointer', textAlign: 'right', color: '#2A1F2D' }}>
+            <div key={x.id} style={{ borderBottom: '1px solid rgba(42,31,45,.07)', position: 'relative' }}>
+              {canBank ? (
+                <input
+                  type="checkbox"
+                  aria-label={'انتخاب سؤال ' + x.id}
+                  checked={sel.has(x.id)}
+                  onChange={(e) => {
+                    const n = new Set(sel);
+                    if (e.target.checked) n.add(x.id);
+                    else n.delete(x.id);
+                    setSel(n);
+                  }}
+                  style={{ position: 'absolute', right: 14, top: 18, zIndex: 1, cursor: 'pointer' }}
+                />
+              ) : null}
+              <button className="hov" onClick={() => setOpen(isOpen ? null : x.id)} style={{ width: '100%', display: 'flex', gap: 14, alignItems: 'center', padding: canBank ? '13px 42px 13px 20px' : '13px 20px', border: 0, background: 'transparent', cursor: 'pointer', textAlign: 'right', color: '#2A1F2D' }}>
                 {fig ? <div style={{ flex: 'none', width: 52, height: 40, borderRadius: 9, background: `#fff center / contain no-repeat url(${fig})`, boxShadow: 'inset 0 0 0 1px rgba(42,31,45,.08)' }} /> : null}
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 3 }}>
@@ -249,8 +301,9 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
                 <span style={{ flex: 'none', transition: 'transform .2s', transform: `rotate(${isOpen ? 180 : 0}deg)`, color: '#A598A6', display: 'flex' }}><Icon name="expand_more" size={20} /></span>
               </button>
               {isOpen ? (
-                <div style={{ padding: '0 20px 18px', display: 'flex', justifyContent: 'center', animation: 'adIn .2s ease' }}>
+                <div style={{ padding: '0 20px 18px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, animation: 'adIn .2s ease' }}>
                   <QPreview q={{ ...x, figureUrl: fig }} mark />
+                  {canBank ? <button onClick={() => setConfirm({ all: false, n: 1, ids: [x.id] })} style={{ ...btnGhost, height: 32, color: '#9A2E48' }}><Icon name="delete" size={17} />حذف این سؤال</button> : null}
                 </div>
               ) : null}
             </div>
@@ -263,10 +316,54 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
           </div>
         ) : null}
       </div>
+      {confirm ? <ConfirmDelete n={confirm.n} all={confirm.all} onCancel={() => setConfirm(null)} onConfirm={doDelete} /> : null}
       {modal === 'add' ? <AddQuestion struct={struct} initGrade={f.g[0]} initLesson={f.l[0]} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
       {modal === 'xl' ? <ExcelModal kind="questions" onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
       {modal === 'pdf' ? <PdfModal lessons={struct.lessons} tree={struct.tree} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
     </div>
+  );
+}
+
+/** Deleting questions is permanent: say what goes, and ask for «حذف» when it's more than a few. */
+function ConfirmDelete({ n, all, onCancel, onConfirm }: { n: number; all: boolean; onCancel: () => void; onConfirm: () => Promise<void> }) {
+  return (
+    <ConfirmBox
+      title={all ? `حذف همه‌ی ${fa(n)} سؤالِ این فیلتر` : n === 1 ? 'حذف سؤال' : `حذف ${fa(n)} سؤال`}
+      strict={all || n > 5}
+      onCancel={onCancel}
+      onConfirm={onConfirm}
+      body={<>{n === 1 ? 'این سؤال' : fa(n) + ' سؤال'} برای همیشه از دیتابیس پاک می‌شه و برنمی‌گرده.<br />کارنامه‌ی آزمون‌های تموم‌شده می‌مونه (فقط این سؤال‌ها از مرور پاسخ‌هاشون حذف می‌شن). آزمون‌های نیمه‌کاره‌ای که این سؤال‌ها رو دارن هم حذف می‌شن.</>}
+    />
+  );
+}
+
+export function ConfirmBox({ title, body, strict, onCancel, onConfirm }: { title: string; body: React.ReactNode; strict: boolean; onCancel: () => void; onConfirm: () => Promise<void> }) {
+  const [word, setWord] = useState('');
+  const [busy, setBusy] = useState(false);
+  const ok = !strict || word.trim() === 'حذف';
+  return (
+    <Dialog title={title} onClose={onCancel}>
+      <div style={{ fontSize: 13.5, lineHeight: 1.95, color: '#4E4250' }}>{body}</div>
+      {strict ? (
+        <Labeled text="برای تأیید، کلمه‌ی «حذف» رو بنویس">
+          <input value={word} onChange={(e) => setWord(e.target.value)} autoFocus style={input} />
+        </Labeled>
+      ) : null}
+      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+        <button onClick={onCancel} style={btnGhost}>انصراف</button>
+        <button
+          disabled={!ok || busy}
+          onClick={async () => {
+            setBusy(true);
+            await onConfirm();
+            setBusy(false);
+          }}
+          style={{ ...btnPrimary, background: '#9A2E48', opacity: ok && !busy ? 1 : 0.45 }}
+        >
+          {busy ? 'در حال حذف…' : 'حذف برای همیشه'}
+        </button>
+      </div>
+    </Dialog>
   );
 }
 
@@ -397,7 +494,9 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
 const GUIDE_Q = [['مقطع', 'اجباری', 'یازدهم', 'دهم، یازدهم یا دوازدهم'], ['درس', 'اجباری', 'زیست‌شناسی', 'همون اسمی که در ساختار تحصیلی هست'], ['فصل', 'اختیاری', 'تنظیم عصبی', 'اگه پر بشه باید زیر همون درس باشه'], ['موضوع', 'اختیاری', 'پتانسیل عمل', 'فقط وقتی فصل پر شده'], ['متن سؤال', 'اجباری', '…', ''], ['گزینه ۱ تا ۴', 'اجباری', 'چهار ستون جدا', ''], ['پاسخ صحیح', 'اجباری', 'ب', 'الف، ب، ج یا د (عدد ۱ تا ۴ هم قبول می‌شه)'], ['پاسخ تشریحی', 'اختیاری', '…', 'بعد از آزمون به دانش‌آموز نمایش داده می‌شه']];
 const GUIDE_S = [['مقطع', 'اجباری', 'یازدهم', 'دهم، یازدهم یا دوازدهم'], ['درس', 'اجباری', 'زیست‌شناسی', 'اگه نباشه، ساخته می‌شه'], ['فصل', 'اجباری', 'تنظیم عصبی', ''], ['موضوع', 'اختیاری', 'پتانسیل عمل', 'هر موضوع در یک ردیف جدا']];
 const SAMPLE_Q = 'مقطع,درس,فصل,موضوع,متن سؤال,گزینه ۱,گزینه ۲,گزینه ۳,گزینه ۴,پاسخ صحیح,پاسخ تشریحی\nیازدهم,زیست‌شناسی,تنظیم عصبی,پتانسیل عمل,پتانسیل آرامش نورون حدوداً چند میلی‌ولت است؟,+۳۰,−۳۰,−۷۰,صفر,ج,\nیازدهم,زیست‌شناسی,حواس,,کدام گیرنده به نور حساس است؟,مکانیکی,شیمیایی,نوری,دمایی,ج,\nدهم,فیزیک,,,یکای SI نیرو کدام است؟,ژول,نیوتون,وات,پاسکال,ب,\n';
-const SAMPLE_S = 'مقطع,درس,فصل,موضوع\nیازدهم,زیست‌شناسی,ایمنی,دفاع غیراختصاصی\nیازدهم,زیست‌شناسی,ایمنی,دفاع اختصاصی\n';
+const SAMPLE_S = 'مقطع,درس,فصل,موضوع\nیازدهم,زیست‌شناسی,ایمنی,دفاع غیراختصاصی\nیازدهم,زیست‌شناسی,ایمنی,دفاع اختصاصی\nیازدهم,زیست‌شناسی,تنظیم عصبی,یاخته‌های بافت عصبی\n';
+const GUIDE_S_ALL = [['رشته', 'اختیاری', 'تجربی، ریاضی', 'خالی = همه‌ی رشته‌ها'], ...GUIDE_S];
+const SAMPLE_S_ALL = 'رشته,مقطع,درس,فصل,موضوع\nتجربی,یازدهم,زیست‌شناسی,ایمنی,دفاع غیراختصاصی\nتجربی,یازدهم,زیست‌شناسی,ایمنی,دفاع اختصاصی\n"تجربی، ریاضی",یازدهم,فیزیک,الکتریسیته ساکن,بار الکتریکی\nریاضی,یازدهم,هندسه,دایره,زاویه‌های محاطی\n,یازدهم,فارسی,ستایش,\n';
 export function download(name: string, txt: string) {
   const b = new Blob(['﻿' + txt], { type: 'text/csv;charset=utf-8' });
   const u = URL.createObjectURL(b);
@@ -454,8 +553,10 @@ export function RowErrors({ ok, errors, note }: { ok: number; errors: ImportRowE
   );
 }
 
-export function ExcelModal({ kind, onClose, onDone }: { kind: 'questions' | 'structure'; onClose: () => void; onDone: () => void }) {
+export function ExcelModal({ kind, mode = 'all', fields = [], onClose, onDone }: { kind: 'questions' | 'structure'; mode?: 'field' | 'all'; fields?: string[]; onClose: () => void; onDone: () => void }) {
   const { toast } = useAdmin();
+  const [field, setField] = useState(fields[0] ?? '');
+  const one = kind === 'structure' && mode === 'field';
   const [res, setRes] = useState<{ file: string; ok: number; errors: ImportRowError[]; rows: string[][] } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const isQ = kind === 'questions';
@@ -473,8 +574,8 @@ export function ExcelModal({ kind, onClose, onDone }: { kind: 'questions' | 'str
   const commit = async () => {
     if (!res) return;
     try {
-      const r = await post<{ created: number }>(`/import/${kind}/commit`, { rows: res.rows });
-      toast(isQ ? fa(r.created) + ' سؤال به بانک اضافه شد' : fa(r.created) + ' ردیف به ساختار تحصیلی اضافه شد');
+      const r = await post<{ created: number; lessons?: number; chapters?: number; topics?: number }>(`/import/${kind}/commit`, { rows: res.rows, field: one ? field : null });
+      toast(isQ ? fa(r.created) + ' سؤال به بانک اضافه شد' : `ساختار به‌روز شد: ${fa(r.lessons ?? 0)} درس، ${fa(r.chapters ?? 0)} فصل، ${fa(r.topics ?? 0)} موضوع${one ? ' برای رشته‌ی ' + field : ''}`);
       onDone();
     } catch (x) {
       setErr(x instanceof ApiError ? x.message : 'یه مشکلی پیش اومد.');
@@ -482,22 +583,88 @@ export function ExcelModal({ kind, onClose, onDone }: { kind: 'questions' | 'str
   };
   return (
     <Dialog
-      title={isQ ? 'ورود سؤال از اکسل' : 'ورود ساختار تحصیلی از اکسل'}
+      title={isQ ? 'ورود سؤال از اکسل' : one ? 'ساختار یک رشته از اکسل' : 'کل ساختار تحصیلی از اکسل'}
       width={680}
       onClose={onClose}
       err={err}
       footer={<><button onClick={onClose} style={btnGhost}>انصراف</button>{res && res.ok ? <button onClick={commit} style={btnPrimary}>افزودن {fa(res.ok)} ردیف</button> : null}</>}
     >
-      <div style={{ fontSize: 13, color: '#6E5F6F', lineHeight: 1.9 }}>{isQ ? 'هر ردیف یک سؤال. ردیف اول عنوان ستون‌هاست. ترتیب ستون‌ها باید همین باشه.' : 'هر ردیف یک فصل یا موضوع. ردیف اول عنوان ستون‌هاست.'} فایل xlsx یا CSV (UTF-8) قبول می‌شه.</div>
-      <GuideTable rows={isQ ? GUIDE_Q : GUIDE_S} />
+      <div style={{ fontSize: 13, color: '#6E5F6F', lineHeight: 1.9 }}>
+        {isQ
+          ? 'هر ردیف یک سؤال. ردیف اول عنوان ستون‌هاست. ترتیب ستون‌ها باید همین باشه.'
+          : one
+            ? 'درس‌ها، فصل‌ها و موضوع‌های یک رشته. درس‌های فایل به این رشته اضافه می‌شن (درسی که برای همه‌ی رشته‌هاست همون‌طور می‌مونه) و فصل‌ها و موضوع‌ها به ترتیب فایل مرتب می‌شن.'
+            : 'کل ساختار: درس‌ها، فصل‌ها و موضوع‌های همه‌ی رشته‌ها در یک فایل. ستون «رشته» مشخص می‌کنه هر درس مال کدوم رشته‌هاست (چند رشته با «،» جدا؛ خالی = همه‌ی رشته‌ها) و ترتیب درس‌ها، فصل‌ها و موضوع‌ها همون ترتیب فایل می‌شه.'}{' '}
+        ردیف اول عنوان ستون‌هاست. فایل xlsx یا CSV (UTF-8) قبول می‌شه. چیزی حذف نمی‌شه؛ برای حذف از دکمه‌های کنار هر مورد استفاده کن.
+      </div>
+      {one ? (
+        <Labeled text="رشته">
+          <select value={field} onChange={(e) => setField(e.target.value)} style={{ ...input, appearance: 'auto' }}>{fields.map((f) => <option key={f}>{f}</option>)}</select>
+        </Labeled>
+      ) : null}
+      <GuideTable rows={isQ ? GUIDE_Q : one ? GUIDE_S : GUIDE_S_ALL} />
       <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-        <button onClick={() => download(isQ ? 'mamanpapli-questions-sample.csv' : 'mamanpapli-structure-sample.csv', isQ ? SAMPLE_Q : SAMPLE_S)} style={btnGhost}><Icon name="download" size={18} />دانلود فایل نمونه</button>
+        <button onClick={() => download(isQ ? 'mamanpapli-questions-sample.csv' : one ? `mamanpapli-structure-${field || 'field'}.csv` : 'mamanpapli-structure-all.csv', isQ ? SAMPLE_Q : one ? SAMPLE_S : SAMPLE_S_ALL)} style={btnGhost}><Icon name="download" size={18} />دانلود فایل نمونه</button>
         <label style={btnPrimary}><Icon name="upload_file" size={18} />انتخاب فایل<input type="file" accept=".csv,.xlsx" onChange={onFile} style={{ display: 'none' }} /></label>
         <span style={{ fontSize: 12.5, color: '#6E5F6F', direction: 'ltr' }}>{res?.file}</span>
       </div>
       {res ? <RowErrors ok={res.ok} errors={res.errors} /> : null}
     </Dialog>
   );
+}
+
+/** ▲ ▼ and delete, shown next to a lesson / chapter / topic. */
+function ItemTools({ first, last, onMove, onDelete, label }: { first: boolean; last: boolean; onMove: (d: -1 | 1) => void; onDelete: () => void; label: string }) {
+  const b: React.CSSProperties = { width: 26, height: 26, border: 0, borderRadius: 8, background: 'rgba(42,31,45,.05)', color: '#6E5F6F', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 };
+  return (
+    <span style={{ display: 'inline-flex', gap: 4, flex: 'none' }} onClick={(e) => e.stopPropagation()}>
+      <button aria-label={'بالا بردن ' + label} disabled={first} onClick={() => onMove(-1)} style={{ ...b, opacity: first ? 0.3 : 1 }}><Icon name="arrow_upward" size={15} /></button>
+      <button aria-label={'پایین بردن ' + label} disabled={last} onClick={() => onMove(1)} style={{ ...b, opacity: last ? 0.3 : 1 }}><Icon name="arrow_downward" size={15} /></button>
+      <button aria-label={'حذف ' + label} onClick={onDelete} style={{ ...b, color: '#9A2E48', background: 'rgba(154,46,72,.07)' }}><Icon name="delete" size={15} /></button>
+    </span>
+  );
+}
+
+type StructDel = { kind: 'lesson' | 'chapter' | 'topic'; id?: number; name: string; questions: number };
+/** Shared by the field panel and the chapter / topic columns. */
+function useStructureOps(onChanged: () => void) {
+  const { toast, fail } = useAdmin();
+  const [del, setDel] = useState<StructDel | null>(null);
+  const move = async (kind: StructDel['kind'], dir: -1 | 1, id?: number, name?: string) => {
+    try {
+      await post('/structure/move', { kind, dir, id, name });
+      onChanged();
+    } catch (e) {
+      fail(e);
+    }
+  };
+  const dialog = del ? (
+    <ConfirmBox
+      title={(del.kind === 'lesson' ? 'حذف درس' : del.kind === 'chapter' ? 'حذف فصل' : 'حذف موضوع') + ' «' + del.name + '»'}
+      strict={del.kind === 'lesson' && del.questions > 0}
+      onCancel={() => setDel(null)}
+      onConfirm={async () => {
+        try {
+          const r = await post<{ deleted?: number; unassigned?: number }>('/structure/delete', { kind: del.kind, id: del.id, name: del.kind === 'lesson' ? del.name : undefined });
+          toast('«' + del.name + '» حذف شد' + (r.deleted ? ' · ' + fa(r.deleted) + ' سؤال هم حذف شد' : r.unassigned ? ' · ' + fa(r.unassigned) + ' سؤال بدون ' + (del.kind === 'chapter' ? 'فصل' : 'موضوع') + ' موند' : ''));
+          setDel(null);
+          onChanged();
+        } catch (e) {
+          fail(e);
+        }
+      }}
+      body={
+        del.kind === 'lesson' ? (
+          <>این درس با همه‌ی فصل‌ها و موضوع‌هاش در همه‌ی مقطع‌ها حذف می‌شه{del.questions ? <>، و <b>{fa(del.questions)} سؤالش برای همیشه از بانک پاک می‌شه</b></> : ''}.</>
+        ) : del.kind === 'chapter' ? (
+          <>این فصل با موضوع‌هاش حذف می‌شه.{del.questions ? <> {fa(del.questions)} سؤالش در بانک می‌مونن ولی دیگه فصل ندارن.</> : null}</>
+        ) : (
+          <>این موضوع حذف می‌شه.{del.questions ? <> {fa(del.questions)} سؤالش در بانک می‌مونن ولی دیگه موضوع ندارن.</> : null}</>
+        )
+      }
+    />
+  ) : null;
+  return { move, ask: setDel, dialog };
 }
 
 /** Fields (رشته), active grades and which lessons belong to which field: drives sign-up and the app's builder. */
@@ -544,6 +711,16 @@ function TaxonomyPanel({ struct, canBank, onChanged }: { struct: StructData; can
       fail(e);
     }
   };
+  const ops = useStructureOps(onChanged);
+  const moveField = (f: string, d: -1 | 1) => {
+    const i = t.fields.indexOf(f);
+    const k = i + d;
+    if (k < 0 || k >= t.fields.length) return;
+    const fs = [...t.fields];
+    [fs[i], fs[k]] = [fs[k]!, fs[i]!];
+    setT({ ...t, fields: fs });
+  };
+  const lessonQuestions = (l: string) => struct.tree.filter((n) => n.lesson === l).reduce((a, n) => a + n.questions, 0);
   const chip = (label: string, on: boolean, onClick?: () => void, onRemove?: () => void) => (
     <span key={label} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, height: 30, padding: '0 12px', borderRadius: 15, fontSize: 13, fontWeight: 600, background: on ? 'rgba(194,49,116,.1)' : 'rgba(42,31,45,.05)', color: on ? '#A52862' : '#6E5F6F', cursor: onClick && canBank ? 'pointer' : 'default' }} onClick={canBank ? onClick : undefined}>
       {on ? <Icon name="check" size={15} /> : null}
@@ -560,7 +737,13 @@ function TaxonomyPanel({ struct, canBank, onChanged }: { struct: StructData; can
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div style={{ fontSize: 13, fontWeight: 700 }}>رشته‌ها</div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-          {t.fields.map((f) => chip(f, true, undefined, t.fields.length > 1 ? () => setT({ ...t, fields: t.fields.filter((x) => x !== f) }) : undefined))}
+          {t.fields.map((f, i) => (
+            <span key={f} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+              {canBank && i > 0 ? <button aria-label={'جابه‌جایی ' + f + ' به راست'} onClick={() => moveField(f, -1)} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: '#857685', display: 'flex', padding: 0 }}><Icon name="chevron_right" size={16} /></button> : null}
+              {chip(f, true, undefined, t.fields.length > 1 ? () => setT({ ...t, fields: t.fields.filter((x) => x !== f) }) : undefined)}
+              {canBank && i < t.fields.length - 1 ? <button aria-label={'جابه‌جایی ' + f + ' به چپ'} onClick={() => moveField(f, 1)} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: '#857685', display: 'flex', padding: 0 }}><Icon name="chevron_left" size={16} /></button> : null}
+            </span>
+          ))}
           {canBank ? (
             <span style={{ display: 'inline-flex', gap: 6 }}>
               <input value={nf} onChange={(e) => setNf(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addField()} placeholder="رشته‌ی جدید" maxLength={30} style={{ ...input, height: 30, width: 130, fontSize: 13 }} />
@@ -587,10 +770,11 @@ function TaxonomyPanel({ struct, canBank, onChanged }: { struct: StructData; can
         </div>
       ) : null}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 0, borderRadius: 14, boxShadow: 'inset 0 0 0 1px rgba(42,31,45,.08)', overflow: 'hidden' }}>
-        {struct.lessons.map((l) => {
+        {struct.lessons.map((l, li) => {
           const lf = struct.lessonFields[l] ?? [];
           return (
             <div key={l} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderBottom: '1px solid rgba(42,31,45,.06)', flexWrap: 'wrap' }}>
+              {canBank ? <ItemTools label={l} first={li === 0} last={li === struct.lessons.length - 1} onMove={(d) => ops.move('lesson', d, undefined, l)} onDelete={() => ops.ask({ kind: 'lesson', name: l, questions: lessonQuestions(l) })} /> : null}
               <div style={{ width: 140, fontSize: 14, fontWeight: 700 }}>{l}</div>
               <div style={{ flex: 1, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                 {struct.taxonomy.fields.map((f) => chip(f, lf.includes(f), () => setLessonFields(l, lf.includes(f) ? lf.filter((x) => x !== f) : [...lf, f])))}
@@ -606,6 +790,7 @@ function TaxonomyPanel({ struct, canBank, onChanged }: { struct: StructData; can
           </div>
         ) : null}
       </div>
+      {ops.dialog}
     </div>
   );
 }
@@ -617,7 +802,8 @@ function Structure({ struct, canBank, onChanged }: { struct: StructData; canBank
   const [c, setC] = useState<number | null>(null);
   const [adding, setAdding] = useState<null | 'c' | 't'>(null);
   const [val, setVal] = useState('');
-  const [xl, setXl] = useState(false);
+  const [xl, setXl] = useState<null | 'field' | 'all'>(null);
+  const ops = useStructureOps(onChanged);
   const node = struct.tree.find((n) => n.grade === g && n.lesson === l);
   const cur = node?.chapters.find((x) => x.id === c);
   const save = async (k: 'c' | 't') => {
@@ -635,11 +821,14 @@ function Structure({ struct, canBank, onChanged }: { struct: StructData; canBank
       fail(e);
     }
   };
-  const item = (key: string | number, label: string, sub: string, on: boolean, onClick?: () => void) => (
-    <button key={key} className="hov" onClick={onClick} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 1, padding: '9px 10px', border: 0, borderRadius: 10, background: on ? 'rgba(194,49,116,.08)' : 'transparent', color: on ? '#A52862' : '#2A1F2D', cursor: onClick ? 'pointer' : 'default', textAlign: 'right' }}>
-      <span style={{ fontSize: 14, fontWeight: 600 }}>{label}</span>
-      <span style={{ fontSize: 11.5, color: '#857685' }}>{sub}</span>
-    </button>
+  const item = (key: string | number, label: string, sub: string, on: boolean, onClick?: () => void, tools?: React.ReactNode) => (
+    <div key={key} className="hov" onClick={onClick} role={onClick ? 'button' : undefined} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '9px 10px', borderRadius: 10, background: on ? 'rgba(194,49,116,.08)' : 'transparent', color: on ? '#A52862' : '#2A1F2D', cursor: onClick ? 'pointer' : 'default', textAlign: 'right' }}>
+      <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+        <span style={{ fontSize: 14, fontWeight: 600 }}>{label}</span>
+        <span style={{ fontSize: 11.5, color: '#857685' }}>{sub}</span>
+      </span>
+      {canBank ? tools : null}
+    </div>
   );
   const col = (title: string, sub: string, items: React.ReactNode[], empty: string, k: 'l' | 'c' | 't') => (
     <div style={{ ...card, padding: 8, display: 'flex', flexDirection: 'column', gap: 2, minHeight: 360 }}>
@@ -666,17 +855,27 @@ function Structure({ struct, canBank, onChanged }: { struct: StructData; canBank
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <Seg items={GRADES.map((x) => [x, x] as [string, string])} value={g} onChange={(x) => (setG(x), setC(null), setAdding(null))} />
         <div style={{ flex: 1 }} />
-        {canBank ? <button onClick={() => setXl(true)} style={btnGhost}><Icon name="upload_file" size={18} />ورود از اکسل</button> : null}
+        {canBank ? (
+          <>
+            <button onClick={() => setXl('field')} style={btnGhost}><Icon name="upload_file" size={18} />اکسل یک رشته</button>
+            <button onClick={() => setXl('all')} style={btnGhost}><Icon name="upload_file" size={18} />اکسل کل ساختار</button>
+          </>
+        ) : null}
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 14 }}>
-        {col('درس', g, struct.lessons.map((x) => {
+        {col('درس', g, struct.lessons.map((x, i) => {
           const n = struct.tree.find((t) => t.grade === g && t.lesson === x);
-          return item(x, x, fa(n?.chapters.length ?? 0) + ' فصل · ' + fa(n?.questions ?? 0) + ' سؤال', l === x, () => (setL(x), setC(null), setAdding(null)));
+          const all = struct.tree.filter((t) => t.lesson === x).reduce((a, t) => a + t.questions, 0);
+          return item(x, x, fa(n?.chapters.length ?? 0) + ' فصل · ' + fa(n?.questions ?? 0) + ' سؤال', l === x, () => (setL(x), setC(null), setAdding(null)),
+            <ItemTools label={x} first={i === 0} last={i === struct.lessons.length - 1} onMove={(d) => ops.move('lesson', d, undefined, x)} onDelete={() => ops.ask({ kind: 'lesson', name: x, questions: all })} />);
         }), '', 'l')}
-        {col('فصل', l, (node?.chapters ?? []).map((x) => item(x.id, x.name, fa(x.topics.length) + ' موضوع · ' + fa(x.questions) + ' سؤال', c === x.id, () => (setC(x.id), setAdding(null)))), 'فصلی تعریف نشده', 'c')}
-        {col('موضوع', cur?.name ?? '', (cur?.topics ?? []).map((t) => item(t.id, t.name, fa(t.questions) + ' سؤال', false)), cur ? 'موضوعی تعریف نشده' : 'یه فصل انتخاب کن', 't')}
+        {col('فصل', l, (node?.chapters ?? []).map((x, i, arr) => item(x.id, x.name, fa(x.topics.length) + ' موضوع · ' + fa(x.questions) + ' سؤال', c === x.id, () => (setC(x.id), setAdding(null)),
+          <ItemTools label={x.name} first={i === 0} last={i === arr.length - 1} onMove={(d) => ops.move('chapter', d, x.id)} onDelete={() => ops.ask({ kind: 'chapter', id: x.id, name: x.name, questions: x.questions })} />)), 'فصلی تعریف نشده', 'c')}
+        {col('موضوع', cur?.name ?? '', (cur?.topics ?? []).map((t, i, arr) => item(t.id, t.name, fa(t.questions) + ' سؤال', false, undefined,
+          <ItemTools label={t.name} first={i === 0} last={i === arr.length - 1} onMove={(d) => ops.move('topic', d, t.id)} onDelete={() => ops.ask({ kind: 'topic', id: t.id, name: t.name, questions: t.questions })} />)), cur ? 'موضوعی تعریف نشده' : 'یه فصل انتخاب کن', 't')}
       </div>
-      {xl ? <ExcelModal kind="structure" onClose={() => setXl(false)} onDone={() => (setXl(false), onChanged())} /> : null}
+      {xl ? <ExcelModal kind="structure" mode={xl} fields={struct.taxonomy.fields} onClose={() => setXl(null)} onDone={() => (setXl(null), onChanged())} /> : null}
+      {ops.dialog}
     </div>
   );
 }

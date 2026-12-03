@@ -190,21 +190,135 @@ export function validateQuestionRows(db: DB, rows: string[][]) {
   return { ok, errors };
 }
 
+export interface StructureRow {
+  fields: string[];
+  grade: string;
+  lesson: string;
+  chapter: string;
+  topic: string | null;
+}
+const STRUCT_COLS: Record<string, keyof StructureRow> = { رشته: 'fields', 'رشته‌ها': 'fields', مقطع: 'grade', پایه: 'grade', درس: 'lesson', فصل: 'chapter', موضوع: 'topic', مبحث: 'topic', 'زیرموضوع': 'topic' };
+
+/**
+ * Structure sheet: [رشته,] مقطع, درس, فصل, [موضوع]. Columns are found by their header, so «رشته»
+ * is optional and can be anywhere; without a header the order is مقطع, درس, فصل, موضوع.
+ * «رشته» may list several fields separated by «،» or «,»; empty = every field.
+ */
 export function validateStructureRows(db: DB, rows: string[][]) {
-  const head = rows[0]?.[0] === 'مقطع';
-  const body = head ? rows.slice(1) : rows;
-  const off = head ? 2 : 1;
-  const ok: { grade: string; lesson: string; chapter: string; topic: string | null }[] = [];
+  const norm = (h: string) => h.replace(/[\s‌]+/g, ' ').trim().replace('رشته ها', 'رشته‌ها');
+  const header = (rows[0] ?? []).map((h) => STRUCT_COLS[norm(String(h ?? ''))] ?? null);
+  const hasHead = header.filter(Boolean).length >= 2;
+  const idx: Partial<Record<keyof StructureRow, number>> = {};
+  if (hasHead) header.forEach((k, i) => k && idx[k] == null && (idx[k] = i));
+  else Object.assign(idx, { grade: 0, lesson: 1, chapter: 2, topic: 3 });
+  const body = hasHead ? rows.slice(1) : rows;
+  const off = hasHead ? 2 : 1;
+  const ok: StructureRow[] = [];
   const errors: ImportRowError[] = [];
+  const cell = (c: string[], k: keyof StructureRow) => (idx[k] != null ? String(c[idx[k]!] ?? '').trim() : '');
   body.forEach((c, i) => {
     const row = i + off;
-    const [g, l, ch, tp] = c;
-    if (!g || !(GRADES as readonly string[]).includes(g)) return void errors.push({ row, field: 'مقطع', message: 'مقطع «' + (g || 'خالی') + '» معتبر نیست' });
+    if (!c.some((x) => String(x ?? '').trim())) return; // empty line
+    const g = cell(c, 'grade');
+    const l = cell(c, 'lesson');
+    const ch = cell(c, 'chapter');
+    if (!g || !(GRADES as readonly string[]).includes(g)) return void errors.push({ row, field: 'مقطع', message: 'مقطع «' + (g || 'خالی') + '» معتبر نیست (دهم، یازدهم یا دوازدهم)' });
     if (!l) return void errors.push({ row, field: 'درس', message: 'درس خالیه' });
+    if (l.length > 40) return void errors.push({ row, field: 'درس', message: 'اسم درس طولانیه' });
     if (!ch) return void errors.push({ row, field: 'فصل', message: 'فصل اجباریه' });
-    ok.push({ grade: g, lesson: l, chapter: ch, topic: tp || null });
+    const fields = cell(c, 'fields').split(/[،,]/).map((x) => x.trim()).filter(Boolean);
+    if (fields.some((f) => f.length > 30)) return void errors.push({ row, field: 'رشته', message: 'اسم رشته طولانیه' });
+    ok.push({ fields, grade: g, lesson: l, chapter: ch, topic: cell(c, 'topic') || null });
   });
-  return { ok, errors, newLessons: [...new Set(ok.map((x) => x.lesson))].filter((l) => !lessonId(db, l)) };
+  return { ok, errors, hasFields: idx.fields != null, newLessons: [...new Set(ok.map((x) => x.lesson))].filter((l) => !lessonId(db, l)) };
+}
+
+/** Sorts siblings: the ones named in `order` first (in that order), then the rest as they were. */
+function resort(db: DB, table: 'lessons' | 'chapters' | 'topics', where: string, args: unknown[], order: number[]) {
+  const rows = (db.prepare(`SELECT id FROM ${table} ${where} ORDER BY sort, id`).all(...args) as { id: number }[]).map((r) => r.id);
+  const seq = [...order.filter((id) => rows.includes(id)), ...rows.filter((id) => !order.includes(id))];
+  const up = db.prepare(`UPDATE ${table} SET sort = ? WHERE id = ?`);
+  seq.forEach((id, i) => up.run(i + 1, id));
+}
+
+/**
+ * Applies a structure sheet. Lessons, chapters and topics are created when missing and put in the
+ * sheet's order. `field` (one-field upload): the sheet's lessons are added to that field. Whole-
+ * structure upload with a «رشته» column: each lesson's fields become exactly what the sheet says
+ * (empty = every field) and unknown fields are added to the field list.
+ */
+export function applyStructure(db: DB, rows: StructureRow[], o: { field?: string | null; hasFields?: boolean }) {
+  const tax = getSetting(db, 'taxonomy');
+  const newFields = o.field ? [o.field] : o.hasFields ? [...new Set(rows.flatMap((r) => r.fields))] : [];
+  const fieldsList = [...tax.fields, ...newFields.filter((f) => !tax.fields.includes(f))];
+  if (fieldsList.length !== tax.fields.length) setSetting(db, 'taxonomy', { ...tax, fields: fieldsList });
+  const lessonOrder: number[] = [];
+  const chapterOrder = new Map<string, number[]>();
+  const topicOrder = new Map<number, number[]>();
+  const lessonFieldsInSheet = new Map<number, Set<string>>();
+  for (const x of rows) {
+    let lid = lessonId(db, x.lesson);
+    const isNew = !lid;
+    if (!lid) lid = Number(db.prepare('INSERT INTO lessons(name, sort, fields) VALUES (?, (SELECT COALESCE(MAX(sort),0)+1 FROM lessons), ?)').run(x.lesson, '[]').lastInsertRowid);
+    if (!lessonOrder.includes(lid)) lessonOrder.push(lid);
+    if (o.field) {
+      // a lesson open to every field stays that way; otherwise it gains this field
+      const cur = j<string[]>((db.prepare('SELECT fields FROM lessons WHERE id = ?').get(lid) as { fields: string }).fields, []);
+      if (isNew || cur.length) db.prepare('UPDATE lessons SET fields = ? WHERE id = ?').run(JSON.stringify([...new Set([...cur, o.field])]), lid);
+    } else if (o.hasFields) {
+      const set = lessonFieldsInSheet.get(lid) ?? new Set<string>();
+      x.fields.forEach((f) => set.add(f));
+      lessonFieldsInSheet.set(lid, set);
+    }
+    const cid = ensureChapter(db, x.grade, lid, x.chapter);
+    const ck = x.grade + '|' + lid;
+    const co = chapterOrder.get(ck) ?? [];
+    if (!co.includes(cid)) co.push(cid);
+    chapterOrder.set(ck, co);
+    if (x.topic) {
+      const tid = ensureTopic(db, cid, x.topic);
+      const to = topicOrder.get(cid) ?? [];
+      if (!to.includes(tid)) to.push(tid);
+      topicOrder.set(cid, to);
+    }
+  }
+  for (const [lid, set] of lessonFieldsInSheet) db.prepare('UPDATE lessons SET fields = ? WHERE id = ?').run(JSON.stringify([...set]), lid);
+  if (!o.field) resort(db, 'lessons', '', [], lessonOrder);
+  for (const [k, order] of chapterOrder) {
+    const [grade, lid] = k.split('|');
+    resort(db, 'chapters', 'WHERE grade = ? AND lesson_id = ?', [grade, Number(lid)], order);
+  }
+  for (const [cid, order] of topicOrder) resort(db, 'topics', 'WHERE chapter_id = ?', [cid], order);
+  return { lessons: lessonOrder.length, chapters: [...chapterOrder.values()].reduce((a, x) => a + x.length, 0), topics: [...topicOrder.values()].reduce((a, x) => a + x.length, 0) };
+}
+
+/**
+ * Removes questions from the database for good, with their figure / formula pictures.
+ * Finished exams keep their scores (stored on the exam) and lose only those items; exams still in
+ * progress that used one of them are removed, since they can no longer be completed as built.
+ */
+export function deleteQuestions(db: DB, uploadsDir: string, ids: number[]) {
+  const uniq = [...new Set(ids)];
+  const files = new Set<string>();
+  let examsRemoved = 0;
+  let deleted = 0;
+  db.transaction(() => {
+    for (let i = 0; i < uniq.length; i += 400) {
+      const part = uniq.slice(i, i + 400);
+      const ph = part.map(() => '?').join(',');
+      for (const r of db.prepare(`SELECT figure, text, options FROM questions WHERE id IN (${ph})`).all(...part) as { figure: string | null; text: string; options: string }[]) {
+        if (r.figure?.startsWith('figures/')) files.add(r.figure);
+        for (const m of (r.text + r.options).matchAll(/\[\[img:(figures\/[^|\]]+)\|/g)) files.add(m[1]!);
+      }
+      examsRemoved += db.prepare(`DELETE FROM exams WHERE status != 'finished' AND id IN (SELECT exam_id FROM exam_items WHERE question_id IN (${ph}))`).run(...part).changes as number;
+      db.prepare(`DELETE FROM exam_items WHERE question_id IN (${ph})`).run(...part);
+      deleted += db.prepare(`DELETE FROM questions WHERE id IN (${ph})`).run(...part).changes as number;
+    }
+  })();
+  // pictures no other question uses
+  const still = db.prepare("SELECT 1 FROM questions WHERE figure = ? OR text LIKE ? OR options LIKE ? LIMIT 1");
+  for (const f of files) if (!still.get(f, '%' + f + '%', '%' + f + '%')) removeUpload(uploadsDir, f);
+  return { deleted, examsRemoved };
 }
 
 export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir, cfg }: { db: DB; uploadsDir: string; cfg: Config }) {
@@ -214,15 +328,13 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
   const full = (req: { staff?: unknown }) => requireArea((req as { staff: never }).staff, 'bank', 'full');
 
   // ---------- questions ----------
-  app.get('/questions', async (req) => {
-    view(req);
-    const q = z
-      .object({
-        grade: z.string().optional(), lesson: z.string().optional(), chapter: z.string().optional(), src: z.string().optional(),
-        year: z.string().optional(), diff: z.string().optional(), days: z.string().optional(), from: z.string().optional(), to: z.string().optional(),
-        q: z.string().optional(), kind: z.enum(['mcq', 'desc']).optional(), limit: z.coerce.number().default(15), offset: z.coerce.number().default(0),
-      })
-      .parse(req.query);
+  const filterSchema = z.object({
+    grade: z.string().optional(), lesson: z.string().optional(), chapter: z.string().optional(), src: z.string().optional(),
+    year: z.string().optional(), diff: z.string().optional(), days: z.string().optional(), from: z.string().optional(), to: z.string().optional(),
+    q: z.string().optional(), kind: z.enum(['mcq', 'desc']).optional(), pdfImport: z.coerce.number().int().optional(),
+  });
+  /** WHERE clause for the bank list (also used by «delete everything this filter shows»). */
+  const questionFilter = (q: z.infer<typeof filterSchema>) => {
     const list = (s?: string) => (s ? s.split(',').filter(Boolean) : []);
     const where: string[] = [];
     const args: unknown[] = [];
@@ -260,13 +372,25 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
       where.push('q.text LIKE ?');
       args.push('%' + q.q + '%');
     }
-    const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
+    if (q.pdfImport) {
+      where.push('q.pdf_import = ?');
+      args.push(q.pdfImport);
+    }
+    return { where: where.length ? 'WHERE ' + where.join(' AND ') : '', args };
+  };
+
+  app.get('/questions', async (req) => {
+    view(req);
+    const q = filterSchema.extend({ limit: z.coerce.number().default(15), offset: z.coerce.number().default(0) }).parse(req.query);
+    const list = (s?: string) => (s ? s.split(',').filter(Boolean) : []);
+    const { where: w, args } = questionFilter(q);
     const total = (db.prepare(`SELECT COUNT(*) n FROM questions q JOIN lessons l ON l.id = q.lesson_id LEFT JOIN chapters c ON c.id = q.chapter_id ${w}`).get(...args) as { n: number }).n;
     const rows = db
       .prepare(`${Q_SELECT.replace('SELECT q.*', 'SELECT q.*, (SELECT COUNT(*) FROM exam_items ei WHERE ei.question_id = q.id) usage')} ${w} ORDER BY q.created_at DESC, q.id DESC LIMIT ? OFFSET ?`)
       .all(...args, q.limit, q.offset) as QuestionRow[];
     const chapters = (db.prepare(`SELECT DISTINCT c.name FROM chapters c JOIN lessons l ON l.id = c.lesson_id ${list(q.grade).length || list(q.lesson).length ? 'WHERE ' + [list(q.grade).length ? `c.grade IN (${list(q.grade).map(() => '?').join(',')})` : '', list(q.lesson).length ? `l.name IN (${list(q.lesson).map(() => '?').join(',')})` : ''].filter(Boolean).join(' AND ') : ''}`).all(...list(q.grade), ...list(q.lesson)) as { name: string }[]).map((r) => r.name);
-    return { total, items: rows.map(adminQuestionDTO), chapters, bankTotal: (db.prepare('SELECT COUNT(*) n FROM questions').get() as { n: number }).n };
+    const sources = (db.prepare("SELECT DISTINCT source FROM questions WHERE source IS NOT NULL AND source != '' ORDER BY source").all() as { source: string }[]).map((r) => r.source);
+    return { total, items: rows.map(adminQuestionDTO), chapters, sources, bankTotal: (db.prepare('SELECT COUNT(*) n FROM questions').get() as { n: number }).n };
   });
 
   app.post('/questions', async (req) => {
@@ -290,15 +414,26 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     if (old.figure && old.figure !== b.figure && old.figure.startsWith('figures/')) removeUpload(uploadsDir, old.figure);
     return adminQuestionDTO(db.prepare(`${Q_SELECT} WHERE q.id = ?`).get(id) as QuestionRow);
   });
+  /** Deletes questions for good (rows and their pictures). See deleteQuestions for exams that used them. */
   app.delete('/questions/:id', async (req) => {
     full(req);
     const id = Number((req.params as { id: string }).id);
-    if (db.prepare('SELECT 1 FROM exam_items WHERE question_id = ? LIMIT 1').get(id)) {
-      db.prepare("UPDATE questions SET status = 'archived' WHERE id = ?").run(id);
-      return { ok: true, archived: true };
-    }
-    db.prepare('DELETE FROM questions WHERE id = ?').run(id);
-    return { ok: true, archived: false };
+    if (!db.prepare('SELECT 1 FROM questions WHERE id = ?').get(id)) throw notFound('سؤال پیدا نشد.');
+    return { ok: true, ...deleteQuestions(db, uploadsDir, [id]) };
+  });
+  /** Bulk delete: chosen ids, or everything the given filter shows (all: true). */
+  app.post('/questions/delete', async (req) => {
+    full(req);
+    const b = z.object({ ids: z.array(z.number().int()).max(5000).optional(), all: z.boolean().optional(), filter: filterSchema.optional(), expect: z.number().int().optional() }).parse(req.body);
+    let ids: number[];
+    if (b.all) {
+      const { where, args } = questionFilter(b.filter ?? {});
+      ids = (db.prepare(`SELECT q.id FROM questions q JOIN lessons l ON l.id = q.lesson_id LEFT JOIN chapters c ON c.id = q.chapter_id ${where}`).all(...args) as { id: number }[]).map((r) => r.id);
+      // the admin confirmed a number: refuse if the filter now matches something else
+      if (b.expect != null && b.expect !== ids.length) throw bad(`تعداد سؤال‌های این فیلتر عوض شده (${fa(ids.length)}). صفحه رو تازه کن و دوباره امتحان کن.`);
+    } else ids = b.ids ?? [];
+    if (!ids.length) throw bad('سؤالی انتخاب نشده.');
+    return { ok: true, ...deleteQuestions(db, uploadsDir, ids) };
   });
 
   /** Figure upload: PNG/JPG/WebP/SVG, width 600–1200px, ratio ≤ 2:1, ≤ 800KB. */
@@ -388,6 +523,75 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     return { id: ensureTopic(db, b.chapterId, name) };
   });
 
+  /** Moves a lesson, chapter or topic one place up / down among its siblings. */
+  app.post('/structure/move', async (req) => {
+    full(req);
+    const b = z.object({ kind: z.enum(['lesson', 'chapter', 'topic']), id: z.number().int().optional(), name: z.string().optional(), dir: z.union([z.literal(-1), z.literal(1)]) }).parse(req.body);
+    let table: 'lessons' | 'chapters' | 'topics';
+    let where = '';
+    let args: unknown[] = [];
+    let id: number | null;
+    if (b.kind === 'lesson') {
+      table = 'lessons';
+      id = b.id ?? (b.name ? lessonId(db, b.name) : null);
+    } else if (b.kind === 'chapter') {
+      table = 'chapters';
+      id = b.id ?? null;
+      const c = db.prepare('SELECT grade, lesson_id FROM chapters WHERE id = ?').get(id) as { grade: string; lesson_id: number } | undefined;
+      if (!c) throw notFound('فصل پیدا نشد.');
+      where = 'WHERE grade = ? AND lesson_id = ?';
+      args = [c.grade, c.lesson_id];
+    } else {
+      table = 'topics';
+      id = b.id ?? null;
+      const t = db.prepare('SELECT chapter_id FROM topics WHERE id = ?').get(id) as { chapter_id: number } | undefined;
+      if (!t) throw notFound('موضوع پیدا نشد.');
+      where = 'WHERE chapter_id = ?';
+      args = [t.chapter_id];
+    }
+    if (!id) throw notFound();
+    const ids = (db.prepare(`SELECT id FROM ${table} ${where} ORDER BY sort, id`).all(...args) as { id: number }[]).map((r) => r.id);
+    const i = ids.indexOf(id);
+    const k = i + b.dir;
+    if (i < 0 || k < 0 || k >= ids.length) return { ok: true };
+    [ids[i], ids[k]] = [ids[k]!, ids[i]!];
+    db.transaction(() => resort(db, table, where, args, ids))();
+    return { ok: true };
+  });
+  /**
+   * Deletes a lesson (with its chapters, topics and every question in it), a chapter (with its
+   * topics; its questions stay, without a chapter) or a topic (its questions stay, without a topic).
+   */
+  app.post('/structure/delete', async (req) => {
+    full(req);
+    const b = z.object({ kind: z.enum(['lesson', 'chapter', 'topic']), id: z.number().int().optional(), name: z.string().optional() }).parse(req.body);
+    if (b.kind === 'lesson') {
+      const lid = b.id ?? (b.name ? lessonId(db, b.name) : null);
+      if (!lid) throw notFound('درس پیدا نشد.');
+      if ((db.prepare('SELECT COUNT(*) n FROM lessons').get() as { n: number }).n <= 1) throw bad('حداقل یه درس باید بمونه.');
+      const qids = (db.prepare('SELECT id FROM questions WHERE lesson_id = ?').all(lid) as { id: number }[]).map((r) => r.id);
+      const r = qids.length ? deleteQuestions(db, uploadsDir, qids) : { deleted: 0, examsRemoved: 0 };
+      db.prepare('DELETE FROM lessons WHERE id = ?').run(lid);
+      return { ok: true, ...r };
+    }
+    if (b.kind === 'chapter') {
+      if (!b.id || !db.prepare('SELECT 1 FROM chapters WHERE id = ?').get(b.id)) throw notFound('فصل پیدا نشد.');
+      const n = (db.prepare('SELECT COUNT(*) n FROM questions WHERE chapter_id = ?').get(b.id) as { n: number }).n;
+      db.transaction(() => {
+        db.prepare('UPDATE questions SET chapter_id = NULL, topic_id = NULL WHERE chapter_id = ?').run(b.id);
+        db.prepare('DELETE FROM chapters WHERE id = ?').run(b.id);
+      })();
+      return { ok: true, unassigned: n };
+    }
+    if (!b.id || !db.prepare('SELECT 1 FROM topics WHERE id = ?').get(b.id)) throw notFound('موضوع پیدا نشد.');
+    const n = (db.prepare('SELECT COUNT(*) n FROM questions WHERE topic_id = ?').get(b.id) as { n: number }).n;
+    db.transaction(() => {
+      db.prepare('UPDATE questions SET topic_id = NULL WHERE topic_id = ?').run(b.id);
+      db.prepare('DELETE FROM topics WHERE id = ?').run(b.id);
+    })();
+    return { ok: true, unassigned: n };
+  });
+
   // ---------- time, points & weights ----------
   app.get('/settings/scoring', async (req) => {
     view(req);
@@ -459,14 +663,14 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     }
     if (kind === 'structure') {
       const r = validateStructureRows(db, rows);
-      return { file: f.filename, ok: r.ok.length, errors: r.errors, newLessons: r.newLessons, rows };
+      return { file: f.filename, ok: r.ok.length, errors: r.errors, newLessons: r.newLessons, hasFields: r.hasFields, rows };
     }
     throw notFound();
   });
   app.post('/import/:kind/commit', async (req) => {
     full(req);
     const kind = (req.params as { kind: string }).kind;
-    const { rows } = z.object({ rows: z.array(z.array(z.string())) }).parse(req.body);
+    const { rows, field } = z.object({ rows: z.array(z.array(z.string())), field: z.string().max(30).nullish() }).parse(req.body);
     if (kind === 'questions') {
       const r = validateQuestionRows(db, rows);
       const n = db.transaction(() => r.ok.map((q) => insertQuestion(db, { ...q, createdBy: req.staff!.id })).length)();
@@ -474,15 +678,10 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     }
     if (kind === 'structure') {
       const r = validateStructureRows(db, rows);
-      db.transaction(() => {
-        for (const x of r.ok) {
-          let lid = lessonId(db, x.lesson);
-          if (!lid) lid = Number(db.prepare('INSERT INTO lessons(name, sort) VALUES (?, (SELECT COALESCE(MAX(sort),0)+1 FROM lessons))').run(x.lesson).lastInsertRowid);
-          const cid = ensureChapter(db, x.grade, lid, x.chapter);
-          if (x.topic) ensureTopic(db, cid, x.topic);
-        }
-      })();
-      return { created: r.ok.length, skipped: r.errors.length, errors: r.errors };
+      const f = field?.trim() || null;
+      if (f && r.hasFields) throw bad('برای اکسل یک رشته، ستون «رشته» لازم نیست؛ یا رشته رو بالا انتخاب نکن و از «اکسل کل ساختار» استفاده کن.');
+      const res = db.transaction(() => applyStructure(db, r.ok, { field: f, hasFields: r.hasFields }))();
+      return { created: r.ok.length, skipped: r.errors.length, errors: r.errors, ...res };
     }
     throw notFound();
   });
@@ -532,7 +731,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     }
     if (pages.length > s.maxPages) {
       removeUpload(uploadsDir, p);
-      throw bad(`این PDF ${fa(total)} صفحه داره. هر بار حداکثر ${fa(s.maxPages)} صفحه خونده می‌شه؛ بازه‌ی صفحه‌ها رو مشخص کن.`);
+      throw bad(`این PDF ${fa(total)} صفحه داره و هر فایل حداکثر ${fa(s.maxPages)} صفحه می‌تونه باشه. فایل رو به چند بخش تقسیم کن، یا سقف رو در «تیم و تنظیمات ← هوش مصنوعی و OCR» بیشتر کن.`);
     }
     meta.pages = pages;
     const id = Number(
@@ -641,6 +840,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
             num: z.number().int().nullish(),
             grade: z.string(), lesson: z.string(), chapterId: z.number().int().nullish(), topicId: z.number().int().nullish(), difficulty: z.string().nullish(),
             text: z.string(), statements: z.array(z.string()).default([]), options: z.array(optionSchema), cols: z.number().nullish(), answer: z.number().int().nullable(), explanation: z.string().nullish(), figure: z.string().nullish(),
+            source: z.string().max(60).nullish(), year: z.string().max(4).nullish(),
           }),
         ),
       })
@@ -673,7 +873,8 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
         if (q.topicId && !(q.chapterId && db.prepare('SELECT 1 FROM topics WHERE id = ? AND chapter_id = ?').get(q.topicId, q.chapterId))) throw bad(`مبحث ${label(q, i)} زیر فصلش نیست.`);
         const difficulty = q.difficulty || b.difficulty;
         if (difficulty && !normDifficulty(difficulty)) throw bad('سطح دشواری معتبر نیست.');
-        return insertQuestion(db, { ...q, answer: q.answer!, lessonId: lid, chapterId: q.chapterId ?? null, topicId: q.topicId ?? null, source: b.source, year: b.year, difficulty, pdfImport: imp.id, createdBy: req.staff!.id });
+        // the source comes from the PDF (per question); the batch-level one is only a fallback for old clients
+        return insertQuestion(db, { ...q, answer: q.answer!, lessonId: lid, chapterId: q.chapterId ?? null, topicId: q.topicId ?? null, source: q.source?.trim() || b.source || null, year: q.year?.trim() || b.year || null, difficulty, pdfImport: imp.id, createdBy: req.staff!.id });
       });
       db.prepare("UPDATE pdf_imports SET status = 'committed' WHERE id = ?").run(imp.id);
       return ids.length;

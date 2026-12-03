@@ -238,7 +238,7 @@ test('admin flow: write-only key, settings, background OCR of selected pages, ke
     const pdf = makePdf(['page one', 'page two', 'page three', 'four', 'five', 'six']);
     const tooMany = await upload('/pdf-imports', pdf, 'k.pdf', 'application/pdf', {});
     assert.equal(tooMany.statusCode, 400);
-    assert.match(tooMany.json().message, /بازه/);
+    assert.match(tooMany.json().message, /حداکثر ۵ صفحه/);
 
     // pages 2 and 4 → background job
     const up = await upload('/pdf-imports', pdf, 'konkur.pdf', 'application/pdf', { pages: '۲,۴', grade: 'دهم', lesson: 'ریاضی' });

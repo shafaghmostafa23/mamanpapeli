@@ -187,12 +187,24 @@ function useAppState() {
   }
 
   // Admin preview (?preview=1 inside the admin's texts editor): texts arrive live via postMessage
+  const previewOrig = useRef<{ history: ExamSummary[] | null; mentor: unknown } | null>(null);
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined' || !/[?&]preview=1/.test(window.location.search)) return;
     const onMsg = (e: MessageEvent) => {
       if (e.origin !== window.location.origin || !e.data || typeof e.data !== 'object') return;
       const d = e.data as { type?: string; texts?: Record<string, string>; screen?: Screen };
       if (d.type === 'mp-texts' && d.texts) set((st) => (st.config ? { config: { ...st.config, texts: { ...st.config.texts, ...d.texts } } } : {}));
+      // user states the admin wants to see: no exams yet / has exams, with / without a mentor
+      if (d.type === 'mp-state') {
+        const want = (d as { state?: { exams?: 'has' | 'none'; mentor?: 'has' | 'none' } }).state ?? {};
+        const st = ref.current;
+        if (!st.me) return;
+        const o = previewOrig.current ?? (previewOrig.current = { history: st.history, mentor: st.me.mentor ?? null });
+        set({
+          history: want.exams === 'none' ? [] : o.history,
+          me: { ...st.me, mentor: want.mentor === 'none' ? null : o.mentor } as typeof st.me,
+        });
+      }
       if (d.type === 'mp-go' && d.screen) {
         const st = ref.current;
         const needsMe = !['splash', 'onb', 'auth'].includes(d.screen);

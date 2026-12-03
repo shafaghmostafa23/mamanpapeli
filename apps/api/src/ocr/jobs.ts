@@ -21,7 +21,7 @@ import { engineProblem, isOcrEngine, ocrImage, ocrKeys, type OcrKeys } from './e
 import { OcrError, type OcrResult, type OcrWord } from './farazin.ts';
 import { figureGaps, pageLines, parsePages, type Line } from './parse.ts';
 import { renderPage } from './poppler.ts';
-import { cleanLayerText, hasTextLayer, readPageLayout, type Box, type PageLayout } from './textlayer.ts';
+import { cleanLayerText, documentSource, hasTextLayer, questionSource, readPageLayout, type Box, type PageLayout } from './textlayer.ts';
 import { parseBookletPage, type BookletQuestion, type OptPiece } from './booklet.ts';
 import { lessonFromHeading } from './lessons.ts';
 
@@ -56,6 +56,9 @@ export type ImportItem = ExtractedQuestion & {
   srcImage?: string | null;
   /** lesson heading as printed («زیست شناسی ۳») */
   heading?: string | null;
+  /** where the question comes from, only when the PDF says so (header «نام آزمون» or «(سراسری ۹۸)») */
+  source?: string | null;
+  year?: string | null;
 };
 
 export interface PageOcr {
@@ -248,6 +251,19 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
   }
 
   items.sort((a, b) => a.page - b.page || a._order - b._order);
+  // source: a question's own mark wins, then the booklet's name on its first page; none = nothing shown
+  let docSource: string | null = null;
+  try {
+    const first = layouts.get(1) ?? (s.textLayer ? await readPageLayout(pdfFile, 1) : null);
+    docSource = first ? documentSource(first) : null;
+  } catch {
+    /* optional */
+  }
+  for (const it of items) {
+    const qs = it.text ? questionSource(it.text) : null;
+    if (qs) Object.assign(it, { text: qs.text, source: qs.source, year: qs.year });
+    else if (docSource) it.source = docSource;
+  }
   const failedPages = states.filter((x) => x.status === 'failed');
   const err = failedPages.length ? `${failedPages.length} صفحه خونده نشد: ` + failedPages.map((x) => `${x.page} (${x.error ?? ''})`).join('، ').slice(0, 400) : null;
   db.prepare("UPDATE pdf_imports SET status = 'extracted', items = ?, error = ? WHERE id = ?").run(JSON.stringify(items.map(({ _order, ...x }) => x)), err, id);

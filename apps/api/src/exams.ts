@@ -274,11 +274,11 @@ export function getExam(db: DB, id: number, studentId?: number): ExamRow {
 }
 
 function itemsOf(db: DB, examId: number) {
+  // the answer comes with its own item, so an item whose question was deleted can't shift the rest
   const rows = db
-    .prepare(`${Q_SELECT} JOIN exam_items ei ON ei.question_id = q.id WHERE ei.exam_id = ? ORDER BY ei.idx`)
-    .all(examId) as (QuestionRow & { idx: number; exam_answer?: number })[];
-  const ans = db.prepare('SELECT idx, answer FROM exam_items WHERE exam_id = ? ORDER BY idx').all(examId) as { idx: number; answer: number | null }[];
-  return rows.map((r, i) => ({ q: r, user: ans[i]?.answer ?? null }));
+    .prepare(`${Q_SELECT.replace('SELECT q.*', 'SELECT q.*, ei.answer AS ei_answer')} JOIN exam_items ei ON ei.question_id = q.id WHERE ei.exam_id = ? ORDER BY ei.idx`)
+    .all(examId) as (QuestionRow & { ei_answer: number | null })[];
+  return rows.map((r) => ({ q: r, user: r.ei_answer ?? null }));
 }
 
 export function sessionDTO(db: DB, e: ExamRow): ExamSessionDTO {

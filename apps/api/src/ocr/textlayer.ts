@@ -177,7 +177,7 @@ const LA_STEMS = [
 ];
 const LA_FIX: [string, string][] = LA_STEMS.map((s) => [s.replace(/لا/g, 'ال'), s]);
 export function fixLamAlef(s: string): string {
-  let out = s.replace(/اال/g, 'الا');
+  let out = s.replace(/اال/g, 'الا').replace(/آال/g, 'آلا').replace(/الئ/g, 'لائ');
   for (const [bad, good] of LA_FIX) if (out.includes(bad)) out = out.split(bad).join(good);
   return out;
 }
@@ -191,3 +191,45 @@ export const fixZwnj = (s: string) =>
     .replace(/‌(?=[.،؛؟!:)»]|$)/g, '');
 
 export const cleanLayerText = (s: string) => fixZwnj(fixLamAlef(s)).replace(/ ([،؛])/g, '$1');
+
+// ---------- where the questions come from ----------
+
+/** «نام آزمون: آلا فلائی» / «منبع: …» in the top part of the first page, or null. */
+export function documentSource(l: PageLayout): string | null {
+  const top = l.words.filter((w) => w.y < l.h * 0.3).sort((a, b) => a.y - b.y);
+  const rows: TLWord[][] = [];
+  for (const w of top) {
+    const r = rows.find((r) => Math.abs(r[0]!.y - w.y) < 5);
+    if (r) r.push(w);
+    else rows.push([w]);
+  }
+  for (const r of rows) {
+    const t = cleanLayerText(lineText(r));
+    const m = /(?:نام آزمون|عنوان آزمون|منبع)\s*[:：]\s*(.+?)(?=\s+[^\s:：]+(?:\s[^\s:：]+)?\s*[:：]|$)/.exec(t);
+    const v = m?.[1]?.trim();
+    if (v && v.length >= 2 && v.length <= 40 && !/[:：]/.test(v)) return v;
+  }
+  return null;
+}
+
+const SOURCE_RE = /[(\[]\s*((?:سراسری|کنکور|خارج(?: از کشور)?|داخل|آزمایشی|قلم[‌\s]?چی|گاج|سنجش|ماز|کانون|المپیاد)[^)\]]{0,30})[)\]]/;
+/**
+ * «… (سراسری ۹۸)» at the start or end of a question: its source and year, and the text without it.
+ * Two-digit years are read as solar years (۹۸ → ۱۳۹۸, ۰۲ → ۱۴۰۲).
+ */
+export function questionSource(text: string): { text: string; source: string; year: string | null } | null {
+  const m = SOURCE_RE.exec(text);
+  if (!m) return null;
+  const before = text.slice(0, m.index).trim();
+  const after = text.slice(m.index + m[0].length).trim();
+  // only a mark at the start or the end of the stem, not a phrase in the middle
+  if (before && after && after.length > 3) return null;
+  const src = m[1]!.replace(/\s+/g, ' ').trim();
+  const d = /([۰-۹0-9]{2,4})\s*$/.exec(src);
+  let year: string | null = null;
+  if (d) {
+    const n = d[1]!.replace(/[۰-۹]/g, (c) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c)));
+    year = n.length === 4 ? n : n.length === 2 ? (Number(n) >= 50 ? '13' : '14') + n : null;
+  }
+  return { text: (before + ' ' + after).trim(), source: src.replace(/\s*[۰-۹0-9]{2,4}$/, '').trim() || src, year };
+}

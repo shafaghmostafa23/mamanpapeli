@@ -6,6 +6,22 @@ import { useAdmin } from '../app';
 import { get, put } from '../api';
 import { Icon, btnGhost, btnPrimary, card, input } from '../ui';
 
+/** Texts that only show in one user state: the preview switches to it when you edit them. */
+const STATE_OF: Record<string, ['exams' | 'mentor', 'has' | 'none']> = {
+  'home.emptyTitle': ['exams', 'none'],
+  'exams.emptyTitle': ['exams', 'none'],
+  'exams.emptyBody': ['exams', 'none'],
+  'امروز وقت یه آزمون تازه‌ست': ['exams', 'has'],
+  'آخرین آزمون ·': ['exams', 'has'],
+  'با نمره منفی': ['exams', 'has'],
+  'صحیح': ['exams', 'has'],
+  'غلط': ['exams', 'has'],
+  'نزده': ['exams', 'has'],
+  'پیام بده': ['mentor', 'has'],
+  'تو:': ['mentor', 'has'],
+};
+const STATE_LABEL: Record<string, string> = { 'exams:none': 'وقتی آزمونی نداده', 'exams:has': 'وقتی آزمون داده', 'mentor:has': 'وقتی منتور داره', 'mentor:none': 'وقتی منتور نداره' };
+
 interface Item { key: string; def: string; label: string | null; vars?: string[]; max: number; long: boolean }
 
 const APP_URL: string = (import.meta.env.VITE_APP_URL as string | undefined) ?? '/';
@@ -38,6 +54,8 @@ export function TextStudio({ canApp, onBack }: { canApp: boolean; onBack: () => 
   const [onlyChanged, setOnlyChanged] = useState(false);
   const [focus, setFocus] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ signedIn: boolean; screen: string } | null>(null);
+  // which user state the preview shows (a student with or without exams / a mentor)
+  const [ust, setUst] = useState<{ exams: 'has' | 'none'; mentor: 'has' | 'none' }>({ exams: 'has', mentor: 'has' });
   const frame = useRef<HTMLIFrameElement>(null);
 
   useEffect(() => {
@@ -67,7 +85,12 @@ export function TextStudio({ canApp, onBack }: { canApp: boolean; onBack: () => 
     return () => clearTimeout(t);
   }, [effective, preview?.screen]);
 
+  useEffect(() => {
+    if (preview?.signedIn) frame.current?.contentWindow?.postMessage({ type: 'mp-state', state: ust }, previewOrigin);
+  }, [ust, preview?.signedIn, preview?.screen]);
+
   if (!saved) return null;
+  const stateOf = (key: string) => STATE_OF[key] ?? null;
   const isChanged = (it: Item) => !!(val[it.key] ?? '').trim() && (val[it.key] ?? '').trim() !== it.def;
   const isDirty = (it: Item) => ((val[it.key] ?? '').trim() || '') !== ((saved[it.key] ?? '').trim() || '');
   const allItems = Object.values(byPage).flat();
@@ -162,7 +185,12 @@ export function TextStudio({ canApp, onBack }: { canApp: boolean; onBack: () => 
               placeholder: it.def,
               disabled: !canApp,
               maxLength: it.max,
-              onFocus: () => setFocus(it.key),
+              onFocus: () => {
+                setFocus(it.key);
+                // show the text in the state where it appears
+                const st = stateOf(it.key);
+                if (st) setUst((u) => ({ ...u, [st[0]]: st[1] }));
+              },
               onBlur: () => setFocus((x) => (x === it.key ? null : x)),
               onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setVal({ ...val, [it.key]: e.target.value }),
             };
@@ -173,6 +201,7 @@ export function TextStudio({ canApp, onBack }: { canApp: boolean; onBack: () => 
                     {it.label ? <b style={{ color: '#4E4250' }}>{it.label} · </b> : null}
                     متن اصلی: «{it.def}»
                   </span>
+                  {stateOf(it.key) ? <span title="فقط در این حالت دیده می‌شه" style={{ fontSize: 11, fontWeight: 600, color: '#2F5D8A', background: 'rgba(170,200,240,.3)', padding: '2px 8px', borderRadius: 7, whiteSpace: 'nowrap' }}>{STATE_LABEL[stateOf(it.key)!.join(':')]}</span> : null}
                   {dirty ? <span style={{ fontSize: 11, fontWeight: 700, color: '#7A520D', background: 'rgba(254,236,200,.85)', padding: '2px 8px', borderRadius: 7 }}>ذخیره نشده</span> : ch ? <span style={{ fontSize: 11, fontWeight: 700, color: '#A52862', background: 'rgba(194,49,116,.1)', padding: '2px 8px', borderRadius: 7 }}>تغییرکرده</span> : null}
                   {ch && canApp ? (
                     <button title="برگشت به متن اصلی" onClick={() => setVal({ ...val, [it.key]: '' })} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: '#857685', display: 'flex' }}><Icon name="restart_alt" size={18} /></button>
@@ -196,6 +225,17 @@ export function TextStudio({ canApp, onBack }: { canApp: boolean; onBack: () => 
           <div style={{ fontSize: 12.5, color: '#6E5F6F', display: 'flex', alignItems: 'center', gap: 6 }}>
             <span style={{ width: 8, height: 8, borderRadius: '50%', background: preview ? '#2E8478' : '#E0A82E' }} />
             {preview ? 'پیش‌نمایش زنده · تغییرها همین‌جا دیده می‌شن' : 'پیش‌نمایش در حال بارگذاری…'}
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: 320, padding: '8px 10px', borderRadius: 14, background: '#FAF6F9' }}>
+            <div style={{ fontSize: 12, fontWeight: 700, color: '#4E4250' }}>وضعیت کاربر در پیش‌نمایش</div>
+            {([['exams', 'آزمون', [['has', 'آزمون داده'], ['none', 'هنوز آزمونی نداده']]], ['mentor', 'منتور', [['has', 'منتور داره'], ['none', 'منتور نداره']]]] as const).map(([k, , opts]) => (
+              <div key={k} style={{ display: 'flex', gap: 4 }}>
+                {opts.map(([v, t]) => (
+                  <button key={v} onClick={() => setUst({ ...ust, [k]: v })} style={{ flex: 1, height: 28, border: 0, borderRadius: 8, cursor: 'pointer', fontSize: 12, fontWeight: ust[k] === v ? 700 : 500, background: ust[k] === v ? '#2A1F2D' : 'rgba(42,31,45,.06)', color: ust[k] === v ? '#fff' : '#4E4250' }}>{t}</button>
+                ))}
+              </div>
+            ))}
+            {preview && !preview.signedIn ? <div style={{ fontSize: 11.5, color: '#7A520D' }}>برای عوض کردن وضعیت، داخل پیش‌نمایش با یه حساب دانش‌آموز وارد شو.</div> : null}
           </div>
           <div style={{ width: 320, height: 660, borderRadius: 44, padding: 10, background: '#2A1F2D', boxShadow: '0 20px 50px rgba(42,31,45,.25)' }}>
             <iframe ref={frame} title="پیش‌نمایش اپ" src={previewSrc} style={{ width: '100%', height: '100%', border: 0, borderRadius: 34, background: '#FFF9FC' }} />

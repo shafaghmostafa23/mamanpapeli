@@ -3,7 +3,7 @@
 // Approval stays blocked while any selected question has no answer, is a duplicate (in the bank or
 // in this file), is incomplete, or has no valid lesson.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { DIFFICULTIES, GRADES, OPTION_LABELS, QUESTION_SOURCES, fa, type ImportRowError, type OptionValue } from '@mp/shared';
+import { DIFFICULTIES, GRADES, OPTION_LABELS, fa, type ImportRowError, type OptionValue } from '@mp/shared';
 import { useAdmin } from '../app';
 import { ApiError, fileUrl, get, post, upload } from '../api';
 import { Dialog, Icon, Labeled, btnGhost, btnPrimary, input, linkBtn } from '../ui';
@@ -14,7 +14,7 @@ interface Suggestion { chapterId: number; topicId: number | null; score: number 
 interface ApiItem {
   num: number; page: number; grade: string; lesson: string; text: string; statements: string[]; options: OptionValue[]; cols: number | null;
   figure: string | null; figureUrl: string | null; srcImageUrl: string | null; answer: number | null; explanation: string; warnings: string[];
-  hasImage: boolean; hasFormula: boolean; heading?: string | null; dupOf: number | null; dupInFile: number | null; suggestion: Suggestion | null;
+  hasImage: boolean; hasFormula: boolean; heading?: string | null; source?: string | null; year?: string | null; dupOf: number | null; dupInFile: number | null; suggestion: Suggestion | null;
 }
 interface Item extends ApiItem { inc: boolean; chapterId: number | null; topicId: number | null; difficulty: string; suggested: boolean }
 interface PageState { page: number; status: 'waiting' | 'done' | 'failed'; source?: 'text' | 'ocr'; ms?: number; chars?: number; error?: string; imageUrl: string | null }
@@ -24,7 +24,6 @@ interface ImportDTO { id: number; file: string; status: 'processing' | 'extracte
 const optText = (o: OptionValue) => (Array.isArray(o) ? o[0] + '/' + o[1] : o);
 const complete = (q: Pick<Item, 'text' | 'options'>) => !!q.text.trim() && q.options.length === 4 && q.options.every((o) => optText(o).trim() && optText(o) !== '/');
 const area: React.CSSProperties = { ...input, height: 'auto', minHeight: 64, padding: '8px 10px', lineHeight: 1.9, resize: 'vertical', fontFamily: 'inherit' };
-const YEARS = Array.from({ length: 22 }, (_, i) => String(1405 - i));
 const sel: React.CSSProperties = { ...input, appearance: 'auto' };
 const small: React.CSSProperties = { ...sel, height: 32, fontSize: 12.5, padding: '0 6px' };
 const PAGE = 20;
@@ -46,13 +45,12 @@ function problemsOf(q: Item, lessons: string[]): string[] {
 export function PdfModal({ lessons, tree = [], onClose, onDone }: { lessons: string[]; tree?: TreeNode[]; onClose: () => void; onDone: () => void }) {
   const { toast } = useAdmin();
   const [step, setStep] = useState<'up' | 'work' | 'review' | 'key' | 'final'>('up');
-  const [meta, setMeta] = useState({ grade: 'یازدهم', lesson: lessons[0] ?? 'زیست‌شناسی', src: '', year: '', diff: '' });
+  const [meta, setMeta] = useState({ grade: 'یازدهم', lesson: lessons[0] ?? 'زیست‌شناسی', diff: '' });
   const [file, setFile] = useState('');
   const [id, setId] = useState<number | null>(null);
   const [items, setItems] = useState<Item[]>([]);
   const [kr, setKr] = useState<{ file: string; matched: number; missing: number; errors: ImportRowError[] } | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [pages, setPages] = useState('');
   const [job, setJob] = useState<ImportDTO | null>(null);
   const [edit, setEdit] = useState<number | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
@@ -117,7 +115,7 @@ export function PdfModal({ lessons, tree = [], onClose, onDone }: { lessons: str
     setFile(f.name);
     setStep('work');
     try {
-      const r = await upload<ImportDTO>('/pdf-imports', f, { pages, grade: meta.grade, lesson: meta.lesson });
+      const r = await upload<ImportDTO>('/pdf-imports', f, { grade: meta.grade, lesson: meta.lesson });
       setJob(r);
       if (r.status === 'processing') await poll(r);
       else loaded(r);
@@ -206,11 +204,10 @@ export function PdfModal({ lessons, tree = [], onClose, onDone }: { lessons: str
     setBusy(true);
     try {
       const r = await post<{ created: number }>(`/pdf-imports/${id}/commit`, {
-        source: meta.src || null,
-        year: meta.year || null,
         difficulty: meta.diff || null,
-        items: inc.map(({ num, grade, lesson, chapterId, topicId, difficulty, text, statements, options, cols, answer, explanation, figure }) => ({
+        items: inc.map(({ num, grade, lesson, chapterId, topicId, difficulty, text, statements, options, cols, answer, explanation, figure, source, year }) => ({
           num, grade, lesson, chapterId, topicId, difficulty: difficulty || null, text, statements: statements.map((x) => x.trim()).filter(Boolean), options, cols, answer, explanation, figure,
+          source: source?.trim() || null, year: year?.trim() || null,
         })),
       });
       toast(fa(r.created) + ' سؤال از PDF به بانک اضافه شد');
@@ -234,6 +231,7 @@ export function PdfModal({ lessons, tree = [], onClose, onDone }: { lessons: str
     ['format_list_numbered', 'شماره، درس و چهار گزینه', 'ستون «ردیف»، عنوان درس (مثل «زیست شناسی ۳»)، گزاره‌ها و گزینه‌های ۱) تا ۴) تشخیص داده می‌شن.'],
     ['functions', 'فرمول و نمودار', 'نمودار و شکل جدا می‌شه؛ فرمول‌هایی که تایپ‌شدنی نیستن عیناً به‌صورت عکس داخل سؤال می‌شینن.'],
     ['fact_check', 'بررسی قبل از ورود', 'تعداد سؤال‌ها، تصویردارها و فرمول‌دارها رو می‌بینی، ویرایش می‌کنی، کلید رو می‌دی و بعد تأیید.'],
+    ['menu_book', 'منبع سؤال', 'از خود فایل خونده می‌شه: «نام آزمون» بالای صفحه‌ی اول، یا علامتی مثل «(سراسری ۹۸)» کنار سؤال. اگه نبود، منبعی برای سؤال نمایش داده نمی‌شه.'],
   ];
 
   const statCard = (f: Filter, n: number, label: string, icon: string, tone: [string, string]) => (
@@ -249,6 +247,7 @@ export function PdfModal({ lessons, tree = [], onClose, onDone }: { lessons: str
     const tps = chs.find((c) => c.id === q.chapterId)?.topics ?? [];
     const chips: [string, string, string][] = [
       ...(q.heading ? [[q.heading, 'rgba(42,31,45,.05)', '#4E4250'] as [string, string, string]] : []),
+      ...(q.source ? [['منبع: ' + q.source + (q.year ? ' ' + fa(q.year) : ''), 'rgba(254,236,200,.6)', '#7A520D'] as [string, string, string]] : []),
       ...(q.hasImage ? [['تصویر/نمودار', 'rgba(187,231,225,.5)', '#1F6157'] as [string, string, string]] : []),
       ...(q.hasFormula ? [['فرمول', 'rgba(218,191,234,.4)', '#5B3D8A'] as [string, string, string]] : []),
       ...(q.statements.length ? [['گزاره‌ای', 'rgba(218,191,234,.25)', '#5B3D8A'] as [string, string, string]] : []),
@@ -319,6 +318,10 @@ export function PdfModal({ lessons, tree = [], onClose, onDone }: { lessons: str
               {q.figure ? <button onClick={() => upd(i, { figure: null, figureUrl: null, hasImage: q.options.some((o) => typeof o === 'string' && o.includes('[[img:')) })} style={{ ...linkBtn, height: 26, color: '#9A2E48' }}>حذف شکل</button> : null}
               <span style={{ color: '#857685' }}>کسر رو مثل ۲/۲۰ بنویس.</span>
             </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 6 }}>
+              <Labeled text="منبع (از فایل؛ خالی = در اپ نمایش داده نمی‌شه)"><input value={q.source ?? ''} onChange={(e) => upd(i, { source: e.target.value })} maxLength={60} style={{ ...input, height: 34, fontSize: 13 }} /></Labeled>
+              <Labeled text="سال"><input value={q.year ? fa(q.year) : ''} onChange={(e) => upd(i, { year: e.target.value.replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/\D/g, '').slice(0, 4) })} inputMode="numeric" style={{ ...input, height: 34, fontSize: 13 }} /></Labeled>
+            </div>
             <Labeled text="پاسخ تشریحی (اختیاری)"><textarea value={q.explanation} onChange={(e) => upd(i, { explanation: e.target.value })} style={{ ...area, minHeight: 44 }} /></Labeled>
           </div>
         ) : null}
@@ -374,32 +377,28 @@ export function PdfModal({ lessons, tree = [], onClose, onDone }: { lessons: str
       {step === 'up' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ fontSize: 13, color: '#6E5F6F', lineHeight: 1.9 }}>فایل PDF سؤال‌ها رو بده. سیستم کامل می‌خونه، تعداد سؤال‌ها و سؤال‌های تصویردار و فرمول‌دار رو نشون می‌ده، و قبل از ورود به بانک همه رو بررسی و تأیید می‌کنی.</div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 10 }}>
-            {rules.map(([ic, t, d]) => (
-              <div key={t} style={{ display: 'flex', gap: 10, padding: '12px 14px', borderRadius: 14, background: '#FAF6F9' }}>
-                <Icon name={ic!} size={20} color="#C23174" style={{ flex: 'none' }} />
-                <div>
-                  <div style={{ fontSize: 13.5, fontWeight: 700 }}>{t}</div>
-                  <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8, marginTop: 2 }}>{d}</div>
+          <details style={{ borderRadius: 14, background: '#FAF6F9', padding: '10px 14px' }}>
+            <summary style={{ cursor: 'pointer', fontSize: 13.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8, listStyle: 'none' }}>
+              <Icon name="help" size={19} color="#C23174" />
+              راهنمای فایل PDF
+              <span style={{ fontSize: 12, fontWeight: 400, color: '#857685' }}>(چی خونده می‌شه و چطور)</span>
+            </summary>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(220px,1fr))', gap: 10, marginTop: 10 }}>
+              {rules.map(([ic, t, d]) => (
+                <div key={t} style={{ display: 'flex', gap: 10, padding: '12px 14px', borderRadius: 14, background: '#fff' }}>
+                  <Icon name={ic!} size={20} color="#C23174" style={{ flex: 'none' }} />
+                  <div>
+                    <div style={{ fontSize: 13.5, fontWeight: 700 }}>{t}</div>
+                    <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8, marginTop: 2 }}>{d}</div>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-            <Labeled text="مقطع پیش‌فرض (اگه عنوان درس پیدا نشد)"><select value={meta.grade} onChange={(e) => setMeta({ ...meta, grade: e.target.value })} style={sel}>{GRADES.map((g) => <option key={g}>{g}</option>)}</select></Labeled>
-            <Labeled text="درس پیش‌فرض"><select value={meta.lesson} onChange={(e) => setMeta({ ...meta, lesson: e.target.value })} style={sel}>{lessons.map((l) => <option key={l}>{l}</option>)}</select></Labeled>
-          </div>
-          <Labeled text="صفحه‌ها (اختیاری؛ مثل ۲۱، ۳۱ یا ۴۰-۴۵ · خالی = همه‌ی صفحه‌ها)">
-            <input value={pages} onChange={(e) => setPages(e.target.value)} placeholder="همه‌ی صفحه‌ها" style={input} />
-          </Labeled>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px', borderRadius: 14, background: '#FAF6F9' }}>
-            <div style={{ fontSize: 13, fontWeight: 700 }}>مشخصات تکمیلی</div>
-            <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8 }}>روی همه‌ی سؤال‌های این فایل ثبت می‌شه و بعداً برای هر سؤال قابل تغییره.</div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 10 }}>
-              <Labeled text="منبع سؤال (اختیاری)"><select value={meta.src} onChange={(e) => setMeta({ ...meta, src: e.target.value })} style={sel}><option value="">— انتخاب نشده —</option>{QUESTION_SOURCES.map((v) => <option key={v}>{v}</option>)}</select></Labeled>
-              <Labeled text="سال طراحی (اختیاری)"><select value={meta.year} onChange={(e) => setMeta({ ...meta, year: e.target.value })} style={sel}><option value="">— انتخاب نشده —</option>{YEARS.map((v) => <option key={v} value={v}>{fa(v)}</option>)}</select></Labeled>
-              <Labeled text="سطح دشواری پیش‌فرض"><select value={meta.diff} onChange={(e) => setMeta({ ...meta, diff: e.target.value })} style={sel}><option value="">— نامشخص —</option>{DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}</select></Labeled>
+              ))}
             </div>
+          </details>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 12 }}>
+            <Labeled text="مقطع (اگه عنوان درس در فایل نبود)"><select value={meta.grade} onChange={(e) => setMeta({ ...meta, grade: e.target.value })} style={sel}>{GRADES.map((g) => <option key={g}>{g}</option>)}</select></Labeled>
+            <Labeled text="درس (اگه عنوان درس در فایل نبود)"><select value={meta.lesson} onChange={(e) => setMeta({ ...meta, lesson: e.target.value })} style={sel}>{lessons.map((l) => <option key={l}>{l}</option>)}</select></Labeled>
+            <Labeled text="سطح دشواری پیش‌فرض"><select value={meta.diff} onChange={(e) => setMeta({ ...meta, diff: e.target.value })} style={sel}><option value="">— نامشخص —</option>{DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}</select></Labeled>
           </div>
           <label style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, padding: 26, borderRadius: 16, border: '1.5px dashed rgba(42,31,45,.18)', cursor: 'pointer', color: '#6E5F6F', textAlign: 'center' }}>
             <Icon name="upload_file" size={30} color="#C23174" />

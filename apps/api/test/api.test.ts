@@ -390,3 +390,94 @@ test('weekly competition history: past weeks ranked, visible to the student and 
   assert.deepEqual(ah.body.weeks.map((w: { label: string }) => w.label), h.body.weeks.map((w: { label: string }) => w.label));
   assert.equal((await call('GET', '/admin/competition/history?group=g:9999', undefined, a)).status, 404);
 });
+
+test('deleting questions removes them from the database; finished exams keep their score', async () => {
+  const owner = await login('09121234567', true);
+  const st = await login('09123456789');
+  // a finished exam and one in progress, both using bank questions
+  const mk = async () => (await call('POST', '/exams', { name: 'حذف', goal: 'تست', grades: ['یازدهم'], lessons: ['زیست‌شناسی'], count: 5 }, st)).body;
+  const done = await mk();
+  const doneQ = done.questions.map((q: { id: number }) => q.id) as number[];
+  await call('POST', `/exams/${done.id}/submit`, { answers: [0, 1, 2, 3, 0], elapsed: 60 }, st);
+  const running = await mk();
+  const victim = doneQ[1]!;
+  const runningUsesIt = running.questions.some((q: { id: number }) => q.id === victim);
+
+  const before = (DBX.prepare('SELECT c, w, b FROM exams WHERE id = ?').get(done.id) as object);
+  const r = await call('DELETE', '/admin/questions/' + victim, undefined, owner);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.deleted, 1);
+  assert.equal((DBX.prepare('SELECT COUNT(*) n FROM questions WHERE id = ?').get(victim) as { n: number }).n, 0);
+  assert.equal((DBX.prepare('SELECT COUNT(*) n FROM exam_items WHERE question_id = ?').get(victim) as { n: number }).n, 0);
+  // the finished exam is still there with its score; review shows the other four with their answers
+  assert.deepEqual(DBX.prepare('SELECT c, w, b FROM exams WHERE id = ?').get(done.id), before);
+  const rv = (await call('GET', `/exams/${done.id}/session`, undefined, st)).body;
+  assert.equal(rv.questions.length, 4);
+  assert.deepEqual(rv.answers, [0, 2, 3, 0]);
+  if (runningUsesIt) assert.equal((DBX.prepare('SELECT COUNT(*) n FROM exams WHERE id = ?').get(running.id) as { n: number }).n, 0);
+
+  // bulk: chosen ids, and «everything this filter shows» guarded by the expected count
+  const two = (DBX.prepare("SELECT id FROM questions WHERE kind = 'mcq' LIMIT 2").all() as { id: number }[]).map((x) => x.id);
+  const b1 = await call('POST', '/admin/questions/delete', { ids: two }, owner);
+  assert.equal(b1.body.deleted, 2);
+  const lesson = (DBX.prepare('SELECT l.name FROM questions q JOIN lessons l ON l.id = q.lesson_id LIMIT 1').get() as { name: string }).name;
+  const n = (DBX.prepare('SELECT COUNT(*) n FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE l.name = ?').get(lesson) as { n: number }).n;
+  const wrong = await call('POST', '/admin/questions/delete', { all: true, expect: n + 1, filter: { lesson } }, owner);
+  assert.equal(wrong.status, 400);
+  const all = await call('POST', '/admin/questions/delete', { all: true, expect: n, filter: { lesson } }, owner);
+  assert.equal(all.body.deleted, n);
+  assert.equal((DBX.prepare('SELECT COUNT(*) n FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE l.name = ?').get(lesson) as { n: number }).n, 0);
+  // viewers can't delete
+  const member = await login('09353334455', true);
+  assert.equal((await call('POST', '/admin/questions/delete', { ids: [1] }, member)).status, 403);
+});
+
+test('structure: Excel per field and for everything, order, move and delete', async () => {
+  const owner = await login('09121234567', true);
+  const commit = (rows: string[][], field?: string) => call('POST', '/admin/import/structure/commit', { rows, field }, owner);
+  const tree = async () => (await call('GET', '/admin/structure', undefined, owner)).body;
+
+  // whole structure with a «رشته» column; columns found by header, file order kept
+  const all = await commit([
+    ['مقطع', 'درس', 'فصل', 'موضوع', 'رشته'],
+    ['دهم', 'نجوم', 'ستاره‌ها', 'خورشید', 'تجربی، ریاضی'],
+    ['دهم', 'نجوم', 'ستاره‌ها', 'غول سرخ', 'تجربی'],
+    ['دهم', 'نجوم', 'سیاره‌ها', '', 'تجربی'],
+    ['دهم', 'هنر', 'رنگ', '', 'هنر'],
+  ]);
+  assert.equal(all.status, 200, JSON.stringify(all.body));
+  let s = await tree();
+  assert.deepEqual(s.lessonFields['نجوم'], ['تجربی', 'ریاضی']);
+  assert.ok(s.taxonomy.fields.includes('هنر'), 'unknown field added');
+  assert.equal(s.lessons[0], 'نجوم');
+  const node = s.tree.find((n: { grade: string; lesson: string }) => n.grade === 'دهم' && n.lesson === 'نجوم');
+  assert.deepEqual(node.chapters.map((c: { name: string }) => c.name), ['ستاره‌ها', 'سیاره‌ها']);
+  assert.deepEqual(node.chapters[0].topics.map((t: { name: string }) => t.name), ['خورشید', 'غول سرخ']);
+
+  // one field: lessons open to every field stay open; others gain the field; chapters follow the file
+  const one = await commit([['مقطع', 'درس', 'فصل'], ['دهم', 'نجوم', 'سیاره‌ها'], ['دهم', 'نجوم', 'کهکشان']], 'انسانی');
+  assert.equal(one.status, 200, JSON.stringify(one.body));
+  s = await tree();
+  assert.deepEqual(s.lessonFields['نجوم'], ['تجربی', 'ریاضی', 'انسانی']);
+  const n2 = s.tree.find((n: { grade: string; lesson: string }) => n.grade === 'دهم' && n.lesson === 'نجوم');
+  assert.deepEqual(n2.chapters.map((c: { name: string }) => c.name), ['سیاره‌ها', 'کهکشان', 'ستاره‌ها']);
+  assert.equal((await commit([['رشته', 'مقطع', 'درس', 'فصل'], ['ریاضی', 'دهم', 'نجوم', 'x']], 'انسانی')).status, 400);
+
+  // move and delete
+  const ch = n2.chapters;
+  await call('POST', '/admin/structure/move', { kind: 'chapter', id: ch[2].id, dir: -1 }, owner);
+  s = await tree();
+  assert.deepEqual(s.tree.find((n: { grade: string; lesson: string }) => n.grade === 'دهم' && n.lesson === 'نجوم').chapters.map((c: { name: string }) => c.name), ['سیاره‌ها', 'ستاره‌ها', 'کهکشان']);
+  await call('POST', '/admin/structure/move', { kind: 'lesson', name: 'هنر', dir: -1 }, owner);
+  assert.equal((await tree()).lessons[0], 'هنر');
+  const topic = ch[2].topics[1];
+  assert.equal((await call('POST', '/admin/structure/delete', { kind: 'topic', id: topic.id }, owner)).status, 200);
+  assert.equal((await call('POST', '/admin/structure/delete', { kind: 'chapter', id: ch[0].id }, owner)).status, 200);
+  // a lesson goes with its questions
+  const lid = (DBX.prepare("SELECT id FROM lessons WHERE name = 'هنر'").get() as { id: number }).id;
+  DBX.prepare("INSERT INTO questions(grade, lesson_id, text, options, answer) VALUES ('دهم', ?, 'سؤال هنر', '[\"a\",\"b\",\"c\",\"d\"]', 0)").run(lid);
+  const dl = await call('POST', '/admin/structure/delete', { kind: 'lesson', name: 'هنر' }, owner);
+  assert.equal(dl.body.deleted, 1);
+  assert.ok(!(await tree()).lessons.includes('هنر'));
+  assert.equal((DBX.prepare('SELECT COUNT(*) n FROM questions WHERE lesson_id = ?').get(lid) as { n: number }).n, 0);
+});
