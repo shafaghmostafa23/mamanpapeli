@@ -13,6 +13,7 @@ import {
   en,
   fa,
   normDifficulty,
+  isCombinedName,
   type ImportRowError,
   type OptionValue,
   type QuestionInput,
@@ -215,6 +216,7 @@ export function validateStructureRows(db: DB, rows: string[][]) {
   const off = hasHead ? 2 : 1;
   const ok: StructureRow[] = [];
   const errors: ImportRowError[] = [];
+  let combined = 0;
   const cell = (c: string[], k: keyof StructureRow) => (idx[k] != null ? String(c[idx[k]!] ?? '').trim() : '');
   body.forEach((c, i) => {
     const row = i + off;
@@ -226,11 +228,15 @@ export function validateStructureRows(db: DB, rows: string[][]) {
     if (!l) return void errors.push({ row, field: 'درس', message: 'درس خالیه' });
     if (l.length > 40) return void errors.push({ row, field: 'درس', message: 'اسم درس طولانیه' });
     if (!ch) return void errors.push({ row, field: 'فصل', message: 'فصل اجباریه' });
+    // «ترکیبی» is built by the app from the chapters' topics: skip it here
+    if (isCombinedName(ch)) return void combined++;
     const fields = cell(c, 'fields').split(/[،,]/).map((x) => x.trim()).filter(Boolean);
     if (fields.some((f) => f.length > 30)) return void errors.push({ row, field: 'رشته', message: 'اسم رشته طولانیه' });
-    ok.push({ fields, grade: g, lesson: l, chapter: ch, topic: cell(c, 'topic') || null });
+    const tp = cell(c, 'topic');
+    if (tp && isCombinedName(tp)) combined++;
+    ok.push({ fields, grade: g, lesson: l, chapter: ch, topic: tp && !isCombinedName(tp) ? tp : null });
   });
-  return { ok, errors, hasFields: idx.fields != null, newLessons: [...new Set(ok.map((x) => x.lesson))].filter((l) => !lessonId(db, l)) };
+  return { ok, errors, combined, hasFields: idx.fields != null, newLessons: [...new Set(ok.map((x) => x.lesson))].filter((l) => !lessonId(db, l)) };
 }
 
 /** Sorts siblings: the ones named in `order` first (in that order), then the rest as they were. */
@@ -290,6 +296,36 @@ export function applyStructure(db: DB, rows: StructureRow[], o: { field?: string
   }
   for (const [cid, order] of topicOrder) resort(db, 'topics', 'WHERE chapter_id = ?', [cid], order);
   return { lessons: lessonOrder.length, chapters: [...chapterOrder.values()].reduce((a, x) => a + x.length, 0), topics: [...topicOrder.values()].reduce((a, x) => a + x.length, 0) };
+}
+
+/** Descriptive sheet: «شماره، سؤال، جواب» (columns found by header; without one, in that order). */
+export function readDescRows(rows: string[][]) {
+  const norm = (h: string) => String(h ?? '').replace(/[\s‌]+/g, ' ').trim();
+  const head = (rows[0] ?? []).map(norm);
+  const find = (re: RegExp) => head.findIndex((h) => re.test(h));
+  let iNum = find(/^(شماره|ردیف|#)/);
+  let iQ = find(/(سؤال|سوال|متن)/);
+  let iA = find(/(جواب|پاسخ)/);
+  const hasHead = iQ >= 0 && iA >= 0;
+  if (!hasHead) [iNum, iQ, iA] = [0, 1, 2];
+  const items: { num: number | null; text: string; answer: string }[] = [];
+  const errors: ImportRowError[] = [];
+  const seenNum = new Set<number>();
+  (hasHead ? rows.slice(1) : rows).forEach((c, i) => {
+    const row = i + (hasHead ? 2 : 1);
+    const text = String(c[iQ] ?? '').trim();
+    const answer = String(c[iA] ?? '').trim();
+    if (!text && !answer) return; // empty line
+    const n = iNum >= 0 ? parseInt(en(String(c[iNum] ?? ''))) : NaN;
+    const num = Number.isFinite(n) ? n : null;
+    if (!text) return void errors.push({ row, field: 'سؤال', message: 'متن سؤال خالیه' });
+    if (!answer) return void errors.push({ row, field: 'جواب', message: 'جواب خالیه' });
+    if (text.length > 5000 || answer.length > 5000) return void errors.push({ row, field: 'سؤال', message: 'متن خیلی طولانیه' });
+    if (num != null && seenNum.has(num)) return void errors.push({ row, field: 'شماره', message: 'شماره‌ی ' + fa(num) + ' تکراریه' });
+    if (num != null) seenNum.add(num);
+    items.push({ num, text, answer });
+  });
+  return { items, errors };
 }
 
 /**
@@ -510,6 +546,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     if (!name) throw bad('اسم رو بنویس');
     const lid = lessonId(db, b.lesson);
     if (!lid || !(GRADES as readonly string[]).includes(b.grade)) throw bad('درس یا مقطع معتبر نیست.');
+    if (isCombinedName(name)) throw bad('«ترکیبی» رو لازم نیست بسازی؛ اپ خودش برای هر فصل و کل کتاب می‌سازدش.');
     if (db.prepare('SELECT 1 FROM chapters WHERE grade = ? AND lesson_id = ? AND name = ?').get(b.grade, lid, name)) throw bad('این فصل وجود داره');
     return { id: ensureChapter(db, b.grade, lid, name) };
   });
@@ -519,8 +556,47 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     const name = b.name.trim();
     if (!name) throw bad('اسم رو بنویس');
     if (!db.prepare('SELECT 1 FROM chapters WHERE id = ?').get(b.chapterId)) throw notFound('فصل پیدا نشد.');
+    if (isCombinedName(name)) throw bad('«ترکیبی» رو لازم نیست بسازی؛ اپ خودش از همه‌ی موضوع‌های این فصل می‌سازدش.');
     if (db.prepare('SELECT 1 FROM topics WHERE chapter_id = ? AND name = ?').get(b.chapterId, name)) throw bad('این موضوع وجود داره');
     return { id: ensureTopic(db, b.chapterId, name) };
+  });
+
+  /**
+   * Descriptive questions for one grade / lesson / chapter / topic: just «سؤال» and «جواب» per item
+   * (from the Excel «شماره، سؤال، جواب» or typed in the admin). Duplicates are refused.
+   */
+  app.post('/questions/desc-batch', async (req) => {
+    full(req);
+    const b = z
+      .object({
+        grade: z.string(), lesson: z.string(), chapterId: z.number().int().nullish(), topicId: z.number().int().nullish(),
+        difficulty: z.string().nullish(), minutes: z.number().min(0.5).max(60).default(DESC_DEFAULT_SECONDS / 60),
+        items: z.array(z.object({ num: z.number().int().nullish(), text: z.string().max(5000), answer: z.string().max(5000) })).min(1).max(2000),
+      })
+      .parse(req.body);
+    const label = (x: { num?: number | null }, i: number) => 'سؤال ' + fa(x.num ?? i + 1);
+    const empty = b.items.map((x, i) => (!x.text.trim() ? label(x, i) + ' متن نداره' : !x.answer.trim() ? label(x, i) + ' جواب نداره' : null)).filter(Boolean);
+    if (empty.length) throw bad(empty.slice(0, 6).join('، ') + (empty.length > 6 ? ' و …' : '') + '.');
+    const bank = bankKeys(db);
+    const seen = new Map<string, string>();
+    const dups: string[] = [];
+    b.items.forEach((x, i) => {
+      const k = normKey(x.text, []);
+      if (k.length <= 8) return;
+      if (bank.has(k)) dups.push(`${label(x, i)} (قبلاً در بانک)`);
+      else if (seen.has(k)) dups.push(`${label(x, i)} (همون ${seen.get(k)})`);
+      else seen.set(k, label(x, i));
+    });
+    if (dups.length) throw bad('سؤال تکراری: ' + dups.slice(0, 6).join('، ') + (dups.length > 6 ? ' و …' : '') + '.');
+    const seconds = Math.round(b.minutes * 60);
+    const ids = db.transaction(() =>
+      b.items.map((x) => {
+        const q = { kind: 'desc' as const, grade: b.grade, lesson: b.lesson, chapterId: b.chapterId ?? null, topicId: b.topicId ?? null, text: x.text, statements: [], options: [], cols: null, answer: null, explanation: null, source: null, year: null, difficulty: b.difficulty || null, figure: null, answerText: x.answer, seconds };
+        const lid = validateQuestion(db, q);
+        return insertQuestion(db, { ...q, answer: 1, lessonId: lid, createdBy: req.staff!.id });
+      }),
+    )();
+    return { created: ids.length };
   });
 
   /** Moves a lesson, chapter or topic one place up / down among its siblings. */
@@ -663,7 +739,11 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     }
     if (kind === 'structure') {
       const r = validateStructureRows(db, rows);
-      return { file: f.filename, ok: r.ok.length, errors: r.errors, newLessons: r.newLessons, hasFields: r.hasFields, rows };
+      return { file: f.filename, ok: r.ok.length, errors: r.errors, newLessons: r.newLessons, hasFields: r.hasFields, combined: r.combined, rows };
+    }
+    if (kind === 'desc') {
+      const r = readDescRows(rows);
+      return { file: f.filename, ok: r.items.length, errors: r.errors, items: r.items };
     }
     throw notFound();
   });

@@ -458,6 +458,10 @@ export const APP_TEXTS: { page: string; text: string }[] = [
  },
  {
   "page": "builder",
+  "text": "ترکیب کتاب درسی"
+ },
+ {
+  "page": "builder",
   "text": "ترکیبی"
  },
  {
@@ -583,6 +587,14 @@ export const APP_TEXTS: { page: string; text: string }[] = [
  {
   "page": "builder",
   "text": "همه‌ی سؤال‌ها از"
+ },
+ {
+  "page": "builder",
+  "text": "همه‌ی فصل‌ها با هم"
+ },
+ {
+  "page": "builder",
+  "text": "همه‌ی موضوع‌های این فصل با هم"
  },
  {
   "page": "builder",

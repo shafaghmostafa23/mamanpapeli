@@ -481,3 +481,66 @@ test('structure: Excel per field and for everything, order, move and delete', as
   assert.ok(!(await tree()).lessons.includes('هنر'));
   assert.equal((DBX.prepare('SELECT COUNT(*) n FROM questions WHERE lesson_id = ?').get(lid) as { n: number }).n, 0);
 });
+
+test('«ترکیبی» is built by the app: skipped on import, per-chapter combined in the builder', async () => {
+  const owner = await login('09121234567', true);
+  const st = await login('09123456789');
+  const rows = [
+    ['مقطع', 'درس', 'فصل', 'موضوع'],
+    ['دهم', 'شیمی', 'کیهان', 'گفتار ۱: الفبای کیهان'],
+    ['دهم', 'شیمی', 'کیهان', 'گفتار ۲: عنصرها'],
+    ['دهم', 'شیمی', 'کیهان', 'ترکیبی'],
+    ['دهم', 'شیمی', 'هوا', 'گفتار ۱: هواکره'],
+    ['دهم', 'شیمی', 'هوا', 'ترکیبی'],
+    ['دهم', 'شیمی', 'ترکیب کتاب درسی', 'ترکیبی'],
+  ];
+  const v = await call('POST', '/admin/import/structure/commit', { rows }, owner);
+  assert.equal(v.status, 200, JSON.stringify(v.body));
+  const node = (await call('GET', '/admin/structure', undefined, owner)).body.tree.find((n: { grade: string; lesson: string }) => n.grade === 'دهم' && n.lesson === 'شیمی');
+  const names = node.chapters.map((c: { name: string }) => c.name);
+  assert.ok(names.includes('کیهان') && names.includes('هوا') && !names.some((n: string) => n.startsWith('ترکیب')));
+  const kh = node.chapters.find((c: { name: string }) => c.name === 'کیهان');
+  assert.deepEqual(kh.topics.map((t: { name: string }) => t.name), ['گفتار ۱: الفبای کیهان', 'گفتار ۲: عنصرها']);
+  assert.equal((await call('POST', '/admin/structure/topics', { chapterId: kh.id, name: 'ترکیبی' }, owner)).status, 400);
+
+  // questions: two topics of کیهان, one in کیهان without a topic, one in هوا
+  const lid = (DBX.prepare("SELECT id FROM lessons WHERE name = 'شیمی'").get() as { id: number }).id;
+  const ids = Object.fromEntries((DBX.prepare("SELECT c.name cn, t.name tn, c.id cid, t.id tid FROM chapters c LEFT JOIN topics t ON t.chapter_id = c.id WHERE c.lesson_id = ? AND c.grade = 'دهم' AND c.name IN ('کیهان','هوا')").all(lid) as { cn: string; tn: string | null; cid: number; tid: number | null }[]).map((r) => [r.cn + '|' + (r.tn ?? ''), r]));
+  const ins = (cid: number, tid: number | null, t: string) => DBX.prepare("INSERT INTO questions(grade, lesson_id, chapter_id, topic_id, text, options, answer) VALUES ('دهم', ?, ?, ?, ?, '[\"a\",\"b\",\"c\",\"d\"]', 0)").run(lid, cid, tid, t);
+  const k1 = ids['کیهان|گفتار ۱: الفبای کیهان']!;
+  const k2 = ids['کیهان|گفتار ۲: عنصرها']!;
+  const h1 = ids['هوا|گفتار ۱: هواکره']!;
+  ins(k1.cid, k1.tid, 'ک۱'); ins(k2.cid, k2.tid, 'ک۲'); ins(k1.cid, null, 'ک-ترکیبی'); ins(h1.cid, h1.tid, 'ه۱');
+  const av = async (per: object) => (await call('POST', '/builder/availability', { grades: ['دهم'], lessons: ['شیمی'], per: [{ lesson: 'شیمی', ...per }] }, st)).body.total as number;
+  const app = (await call('POST', '/builder/availability', { grades: ['دهم'], lessons: ['شیمی'] }, st)).body.chaptersByLesson['شیمی'];
+  assert.ok(!app.some((c: { name: string; topics: string[] }) => c.name.startsWith('ترکیب') || c.topics.includes('ترکیبی')));
+  // «ترکیبی» of کیهان = all three of its questions (with or without a topic)
+  assert.equal(await av({ chapters: ['کیهان'] }), 3);
+  // کیهان › گفتار ۱ only, plus the whole of هوا
+  assert.equal(await av({ chapters: ['کیهان', 'هوا'], topics: ['کیهان›گفتار ۱: الفبای کیهان'] }), 2);
+  // «ترکیب کتاب درسی» = everything in the lesson for that grade (at least our four)
+  assert.ok((await av({})) >= 4);
+});
+
+test('descriptive questions: Excel «شماره، سؤال، جواب» or typed, for a chosen lesson / chapter', async () => {
+  const owner = await login('09121234567', true);
+  const csv = 'شماره,سؤال,جواب\n1,چرا آسمان آبی است؟,پراکندگی ریلی نور آبی بیشتر است.\n2,فتوسنتز را تعریف کن.,ساخت مواد آلی از کربن دی‌اکسید و آب با انرژی نور.\n3,,بدون سؤال\n';
+  const f = multipart('file', 'd.csv', 'text/csv', csv);
+  const v = await app.inject({ method: 'POST', url: '/api/v1/admin/import/desc/validate', payload: f.payload, headers: { ...f.headers, authorization: 'Bearer ' + owner } });
+  assert.equal(v.statusCode, 200, v.body);
+  assert.equal(v.json().items.length, 2);
+  assert.equal(v.json().errors.length, 1);
+  const ch = (DBX.prepare("SELECT c.id FROM chapters c JOIN lessons l ON l.id = c.lesson_id WHERE l.name = 'زیست‌شناسی' AND c.grade = 'یازدهم' LIMIT 1").get() as { id: number }).id;
+  const items = [...v.json().items, { num: 3, text: 'نقش کلیه در هم‌ایستایی را بنویس.', answer: 'تنظیم آب و یون‌ها.' }];
+  const r = await call('POST', '/admin/questions/desc-batch', { grade: 'یازدهم', lesson: 'زیست‌شناسی', chapterId: ch, difficulty: 'نسبتا دشوار', minutes: 4, items }, owner);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.created, 3);
+  const saved = DBX.prepare("SELECT kind, answer_text, seconds, chapter_id, difficulty FROM questions WHERE text = 'چرا آسمان آبی است؟'").get() as { kind: string; answer_text: string; seconds: number; chapter_id: number; difficulty: string };
+  assert.deepEqual({ ...saved }, { kind: 'desc', answer_text: 'پراکندگی ریلی نور آبی بیشتر است.', seconds: 240, chapter_id: ch, difficulty: 'سخت' });
+  // the same again → refused as duplicates; an empty answer → refused
+  const dup = await call('POST', '/admin/questions/desc-batch', { grade: 'یازدهم', lesson: 'زیست‌شناسی', items: items.slice(0, 1) }, owner);
+  assert.equal(dup.status, 400);
+  assert.match(dup.body.message, /تکراری/);
+  const empty = await call('POST', '/admin/questions/desc-batch', { grade: 'یازدهم', lesson: 'زیست‌شناسی', items: [{ text: 'سؤال بی‌جواب تازه', answer: ' ' }] }, owner);
+  assert.equal(empty.status, 400);
+});

@@ -18,6 +18,8 @@ import {
   type ExamKind,
   type ExamMode,
   type LessonPick,
+  splitTopicKey,
+  topicKey,
 } from '@mp/shared';
 import { useApp } from '../store';
 import { api, ApiError } from '../api';
@@ -147,7 +149,7 @@ export function Builder() {
   const perSummary = (l: string) => {
     const p = perOf(l);
     const many = (a: string[], all: string, unit: string) => (!a.length ? all : a.length <= 2 ? a.join('، ') : fa(a.length) + ' ' + unit);
-    return [many(p.chapters, 'همه‌ی فصل‌ها', 'فصل'), p.chapters.length && p.topics.length ? many(p.topics, '', 'موضوع') : '', p.diff.length && p.diff.length < DIFFICULTIES.length ? p.diff.join('، ') : 'همه‌ی سطح‌ها'].filter(Boolean).join(' · ');
+    return [many(p.chapters, tr('ترکیب کتاب درسی'), 'فصل'), p.chapters.length && p.topics.length ? many(p.topics.map((k) => splitTopicKey(k).topic), '', 'موضوع') : '', p.diff.length && p.diff.length < DIFFICULTIES.length ? p.diff.join('، ') : 'همه‌ی سطح‌ها'].filter(Boolean).join(' · ');
   };
   const fparts = [
     b.src.length && 'منبع: ' + (b.src.length > 1 ? fa(b.src.length) + ' مورد' : b.src[0]),
@@ -333,15 +335,18 @@ export function Builder() {
               const isOpen = open === l;
               const n = av?.byLesson[l];
               const chapters = av?.chaptersByLesson[l] ?? [];
-              const topics = [...new Set(chapters.filter((c) => p.chapters.includes(c.name)).flatMap((c) => c.topics))];
+              // topics are picked per chapter (chapter›topic); a chapter with none picked is its «ترکیبی»
+              const picked = chapters.filter((c) => p.chapters.includes(c.name));
               const togCh = (name: string) => {
                 const on = p.chapters.includes(name);
                 const next = on ? p.chapters.filter((x) => x !== name) : [...p.chapters, name];
-                // keep only topics that still belong to a chosen chapter
-                const keep = new Set(chapters.filter((c) => next.includes(c.name)).flatMap((c) => c.topics));
-                setPer(l, { chapters: chapters.map((c) => c.name).filter((x) => next.includes(x)), topics: p.topics.filter((t) => keep.has(t)) });
+                setPer(l, { chapters: chapters.map((c) => c.name).filter((x) => next.includes(x)), topics: p.topics.filter((k) => next.includes(splitTopicKey(k).chapter ?? '')) });
               };
-              const togTp = (name: string) => setPer(l, { topics: p.topics.includes(name) ? p.topics.filter((x) => x !== name) : [...p.topics, name] });
+              const togTp = (ch: string, t: string) => {
+                const k = topicKey(ch, t);
+                setPer(l, { topics: p.topics.includes(k) ? p.topics.filter((x) => x !== k) : [...p.topics, k] });
+              };
+              const comboOf = (ch: string) => setPer(l, { topics: p.topics.filter((k) => splitTopicKey(k).chapter !== ch) });
               const dc = av?.diffByLesson[l] ?? {};
               return (
                 <View key={l} style={{ borderRadius: 20, backgroundColor: '#fff', overflow: 'hidden', borderWidth: isOpen ? 1.5 : 1, borderColor: isOpen ? 'rgba(194,49,116,.35)' : 'rgba(42,31,45,.06)', ...shadow(4, 14, 'rgb(110,60,100)', 0.06) }}>
@@ -362,17 +367,28 @@ export function Builder() {
                       <View style={{ gap: 8 }}>
                         {label('فصل', 'چندتایی')}
                         <View style={{ borderRadius: 14, borderWidth: 1, borderColor: 'rgba(42,31,45,.07)', overflow: 'hidden' }}>
-                          {row('all', 'همه‌ی فصل‌ها', null, !p.chapters.length, () => setPer(l, { chapters: [], topics: [] }), chk(!p.chapters.length, false), !chapters.length)}
+                          {row('all', tr('ترکیب کتاب درسی'), tr('همه‌ی فصل‌ها با هم'), !p.chapters.length, () => setPer(l, { chapters: [], topics: [] }), chk(!p.chapters.length, false), !chapters.length)}
                           {chapters.map((c, ci) => row(c.name, c.name, null, p.chapters.includes(c.name), () => togCh(c.name), chk(p.chapters.includes(c.name), false), ci === chapters.length - 1))}
                         </View>
                       </View>
-                      {p.chapters.length && topics.length ? (
+                      {picked.length ? (
                         <View style={{ gap: 8 }}>
-                          {label('موضوع', 'چندتایی · اختیاری')}
-                          <View style={{ borderRadius: 14, borderWidth: 1, borderColor: 'rgba(42,31,45,.07)', overflow: 'hidden' }}>
-                            {row('all', 'همه‌ی موضوع‌ها', null, !p.topics.length, () => setPer(l, { topics: [] }), chk(!p.topics.length, false))}
-                            {topics.map((t, ti) => row(t, t, null, p.topics.includes(t), () => togTp(t), chk(p.topics.includes(t), false), ti === topics.length - 1))}
-                          </View>
+                          {label('موضوع', 'برای هر فصل · چندتایی')}
+                          {picked.map((c) => {
+                            const mine = p.topics.filter((k) => splitTopicKey(k).chapter === c.name);
+                            return (
+                              <View key={c.name} style={{ gap: 6 }}>
+                                {picked.length > 1 ? <T s={12.5} w={700} c={C.text2}>{c.name}</T> : null}
+                                <View style={{ borderRadius: 14, borderWidth: 1, borderColor: 'rgba(42,31,45,.07)', overflow: 'hidden' }}>
+                                  {row(c.name + '|combo', tr('ترکیبی'), c.topics.length ? tr('همه‌ی موضوع‌های این فصل با هم') : null, !mine.length, () => comboOf(c.name), chk(!mine.length, false), !c.topics.length)}
+                                  {c.topics.map((t, ti) => {
+                                    const on = mine.includes(topicKey(c.name, t));
+                                    return row(c.name + '|' + t, t, null, on, () => togTp(c.name, t), chk(on, false), ti === c.topics.length - 1);
+                                  })}
+                                </View>
+                              </View>
+                            );
+                          })}
                         </View>
                       ) : null}
                       <View style={{ gap: 8 }}>

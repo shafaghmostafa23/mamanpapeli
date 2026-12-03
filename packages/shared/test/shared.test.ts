@@ -96,3 +96,9 @@ test('grade weights always sum to 100', () => {
   assert.deepEqual(apportion(20, [33.33, 33.33, 33.34]), [7, 6, 7]);
   assert.equal(apportion(20, [1, 1, 1]).reduce((a, b) => a + b, 0), 20);
 });
+
+test('difficulty spellings map to the three levels', () => {
+  for (const [a, b] of [['نسبتا دشوار', 'سخت'], ['نسبتاً دشوار', 'سخت'], ['نسبتاً‌سخت', 'سخت'], ['نسبتا ساده', 'ساده'], ['نسبتاً ساده', 'ساده'], ['آسان', 'ساده'], [' متوسط ', 'متوسط'], ['سخت', 'سخت']] as const)
+    assert.equal(normDifficulty(a), b, a);
+  assert.equal(normDifficulty('عالی'), null);
+});

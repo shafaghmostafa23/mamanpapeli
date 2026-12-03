@@ -1,3 +1,4 @@
+import { isCombinedName, normDifficulty } from '@mp/shared';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -309,6 +310,20 @@ function migrate(db: DB) {
       WHEN difficulty IN ('نسبتاً دشوار','نسبتاً سخت','دشوار','خیلی سخت') THEN 'سخت'
       ELSE difficulty END
     WHERE difficulty IN ('آسان','نسبتاً ساده','نسبتاً آسان','نسبتاً دشوار','نسبتاً سخت','دشوار','خیلی سخت')`);
+  // any other spelling («نسبتا دشوار», «نسبتاً‌سخت»…) → one of the three levels
+  for (const r of db.prepare("SELECT DISTINCT difficulty d FROM questions WHERE difficulty IS NOT NULL AND difficulty NOT IN ('ساده','متوسط','سخت')").all() as { d: string }[])
+    db.prepare('UPDATE questions SET difficulty = ? WHERE difficulty = ?').run(normDifficulty(r.d), r.d);
+  // «ترکیبی» topics / «ترکیب کتاب درسی» chapters are built by the app now: their questions stay,
+  // a combined chapter's go back to the whole book and a combined topic's to its chapter
+  const comb = (t: 'chapters' | 'topics') => (db.prepare(`SELECT id, name FROM ${t}`).all() as { id: number; name: string }[]).filter((r) => isCombinedName(r.name)).map((r) => r.id);
+  for (const id of comb('topics')) {
+    db.prepare('UPDATE questions SET topic_id = NULL WHERE topic_id = ?').run(id);
+    db.prepare('DELETE FROM topics WHERE id = ?').run(id);
+  }
+  for (const id of comb('chapters')) {
+    db.prepare('UPDATE questions SET chapter_id = NULL, topic_id = NULL WHERE chapter_id = ?').run(id);
+    db.prepare('DELETE FROM chapters WHERE id = ?').run(id);
+  }
 }
 
 export const j = <T>(s: string | null | undefined, fallback: T): T => {

@@ -40,17 +40,33 @@ export const UNKNOWN_DIFFICULTY = 'نامشخص';
 /** Older labels (five-level scale and synonyms) mapped onto the three current levels. */
 export const DIFFICULTY_ALIASES: Record<string, Difficulty> = {
   'آسان': 'ساده',
+  'خیلی ساده': 'ساده',
+  'بسیار ساده': 'ساده',
   'نسبتاً ساده': 'ساده',
   'نسبتاً آسان': 'ساده',
   'نسبتاً دشوار': 'سخت',
   'نسبتاً سخت': 'سخت',
   'دشوار': 'سخت',
   'خیلی سخت': 'سخت',
+  'بسیار سخت': 'سخت',
+  'خیلی دشوار': 'سخت',
+  'بسیار دشوار': 'سخت',
+  'متوسط رو به بالا': 'متوسط',
+  'متوسط رو به پایین': 'متوسط',
 };
+/** Spelling-insensitive key: «نسبتا  دشوار», «نسبتاً‌دشوار» and «نسبتاً دشوار» are the same. */
+const diffKey = (s: string) =>
+  s
+    .replace(/[\u064B-\u0652]/g, '') // tanvin and short vowels («نسبتاً» → «نسبتا»)
+    .replace(/ي/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/[\u200c\s_\-]+/g, ' ')
+    .trim();
+const ALIAS_BY_KEY: Record<string, Difficulty> = Object.fromEntries([...DIFFICULTIES.map((d) => [diffKey(d), d]), ...Object.entries(DIFFICULTY_ALIASES).map(([k, v]) => [diffKey(k), v])]);
+/** «نسبتاً دشوار» → سخت, «نسبتا ساده» → ساده, «آسان» → ساده …; null when it isn't a difficulty. */
 export const normDifficulty = (d: string | null | undefined): Difficulty | null => {
   if (!d) return null;
-  const x = DIFFICULTY_ALIASES[d.trim()] ?? d.trim();
-  return (DIFFICULTIES as readonly string[]).includes(x) ? (x as Difficulty) : null;
+  return ALIAS_BY_KEY[diffKey(d)] ?? null;
 };
 
 /** Exam / question kinds: multiple choice (تستی) or descriptive, self-graded (تشریحی). */
@@ -136,4 +152,19 @@ export const FIGURE_RULES = {
   maxWidth: 1200,
   maxRatio: 2,
   maxKB: 800,
+};
+
+/**
+ * «ترکیبی» isn't something the admin defines: the app builds it on its own. A chapter's «ترکیبی» is
+ * all of its topics together; «ترکیب کتاب درسی» is every chapter of the book. Chapters / topics
+ * named like that in imported structure files are skipped.
+ */
+export const COMBINED_TOPIC = 'ترکیبی';
+export const COMBINED_BOOK = 'ترکیب کتاب درسی';
+export const isCombinedName = (s: string | null | undefined) => /^(ترکیبی|ترکیب[\s\u200c]|ترکیب$|مسائل[\s\u200c]*ترکیبی|سؤال‌?های[\s\u200c]*ترکیبی)/.test(String(s ?? '').replace(/ي/g, 'ی').trim());
+/** A topic chosen in the builder, tied to its chapter so equal names in two chapters stay apart. */
+export const topicKey = (chapter: string, topic: string) => chapter + '›' + topic;
+export const splitTopicKey = (k: string): { chapter: string | null; topic: string } => {
+  const i = k.indexOf('›');
+  return i < 0 ? { chapter: null, topic: k } : { chapter: k.slice(0, i), topic: k.slice(i + 1) };
 };

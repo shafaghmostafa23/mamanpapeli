@@ -1,5 +1,7 @@
 // Exam engine: availability, building (random by grade weight), scoring and summaries.
 import {
+  isCombinedName,
+  splitTopicKey,
   COMBO_GRADE,
   GRADES,
   UNKNOWN_DIFFICULTY,
@@ -73,11 +75,21 @@ function poolWhere(q: AvailabilityQuery, opts: { skipFacet?: 'src' | 'year' | 'd
       const c: string[] = ['l.name = ?'];
       args.push(p.lesson);
       if (p.chapters?.length) {
-        c.push(`c.name IN (${IN(p.chapters.length)})`);
-        args.push(...p.chapters);
-        if (p.topics?.length) {
-          c.push(`t.name IN (${IN(p.topics.length)})`);
-          args.push(...p.topics);
+        // each chapter on its own: the topics picked in it, or the whole chapter (its «ترکیبی»,
+        // including questions tagged with the chapter only). Older clients send bare topic names,
+        // which keep the old meaning: those topics in any chosen chapter.
+        const keyed = (p.topics ?? []).map(splitTopicKey);
+        const bare = keyed.filter((k) => k.chapter == null).map((k) => k.topic);
+        if (bare.length) {
+          c.push(`c.name IN (${IN(p.chapters.length)})`, `t.name IN (${IN(bare.length)})`);
+          args.push(...p.chapters, ...bare);
+        } else {
+          const parts = p.chapters.map((ch) => {
+            const tps = keyed.filter((k) => k.chapter === ch).map((k) => k.topic);
+            args.push(ch, ...tps);
+            return tps.length ? `(c.name = ? AND t.name IN (${IN(tps.length)}))` : '(c.name = ?)';
+          });
+          c.push('(' + parts.join(' OR ') + ')');
         }
       }
       if (opts.skipFacet !== 'diff') {
@@ -109,8 +121,9 @@ function chaptersOf(db: DB, lesson: string, grades: string[]): ChapterInfo[] {
     .all(lesson, ...grades) as { cn: string; tn: string | null }[];
   const m = new Map<string, string[]>();
   rows.forEach((r) => {
+    if (isCombinedName(r.cn)) return; // the app adds «ترکیبی» itself
     if (!m.has(r.cn)) m.set(r.cn, []);
-    if (r.tn && !m.get(r.cn)!.includes(r.tn)) m.get(r.cn)!.push(r.tn);
+    if (r.tn && !isCombinedName(r.tn) && !m.get(r.cn)!.includes(r.tn)) m.get(r.cn)!.push(r.tn);
   });
   return [...m.entries()].map(([name, topics]) => ({ name, topics }));
 }
@@ -244,7 +257,7 @@ export function buildExam(db: DB, studentId: number, b: BuildExamBody): number {
         JSON.stringify(grades),
         JSON.stringify(per.map((p) => p.lesson)),
         one?.chapters?.length ? one.chapters.join('، ') : null,
-        one?.topics?.length ? one.topics.join('، ') : null,
+        one?.topics?.length ? one.topics.map((k) => splitTopicKey(k).topic).join('، ') : null,
         b.filters ? JSON.stringify(b.filters) : null,
         JSON.stringify(per),
         ids.length,

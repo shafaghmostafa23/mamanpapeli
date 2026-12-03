@@ -171,7 +171,7 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
   const [limit, setLimit] = useState(15);
   const [data, setData] = useState<{ total: number; items: AdminQuestionDTO[]; chapters: string[]; sources?: string[] } | null>(null);
   const [open, setOpen] = useState<number | null>(null);
-  const [modal, setModal] = useState<null | 'add' | 'xl' | 'pdf'>(null);
+  const [modal, setModal] = useState<null | 'add' | 'xl' | 'pdf' | 'desc'>(null);
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [confirm, setConfirm] = useState<null | { all: boolean; n: number; ids: number[] }>(null);
   const filterParams = useCallback(() => {
@@ -241,6 +241,7 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
           <div style={{ display: 'flex', gap: 8 }}>
             <button onClick={() => setModal('pdf')} style={btnGhost}><Icon name="picture_as_pdf" size={18} />ورود از PDF</button>
             <button onClick={() => setModal('xl')} style={btnGhost}><Icon name="upload_file" size={18} />ورود از اکسل</button>
+            <button onClick={() => setModal('desc')} style={btnGhost}><Icon name="edit_note" size={18} />سؤال تشریحی</button>
             <button onClick={() => setModal('add')} style={btnPrimary}><Icon name="add" size={19} />سؤال جدید</button>
           </div>
         ) : null}
@@ -318,6 +319,7 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
       </div>
       {confirm ? <ConfirmDelete n={confirm.n} all={confirm.all} onCancel={() => setConfirm(null)} onConfirm={doDelete} /> : null}
       {modal === 'add' ? <AddQuestion struct={struct} initGrade={f.g[0]} initLesson={f.l[0]} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
+      {modal === 'desc' ? <DescModal struct={struct} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
       {modal === 'xl' ? <ExcelModal kind="questions" onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
       {modal === 'pdf' ? <PdfModal lessons={struct.lessons} tree={struct.tree} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
     </div>
@@ -362,6 +364,113 @@ export function ConfirmBox({ title, body, strict, onCancel, onConfirm }: { title
         >
           {busy ? 'در حال حذف…' : 'حذف برای همیشه'}
         </button>
+      </div>
+    </Dialog>
+  );
+}
+
+/**
+ * Descriptive questions: first where they belong (grade, lesson, chapter, topic, level, time), then
+ * the questions themselves, from an Excel «شماره، سؤال، جواب» or typed here. Both end up in the same
+ * editable list.
+ */
+function DescModal({ struct, onClose, onDone }: { struct: StructData; onClose: () => void; onDone: () => void }) {
+  const { toast } = useAdmin();
+  const [m, setM] = useState({ grade: 'یازدهم', lesson: struct.lessons[0] ?? '', chapterId: '', topicId: '', diff: '', min: '5' });
+  const [rows, setRows] = useState<{ num: number | null; text: string; answer: string }[]>([{ num: 1, text: '', answer: '' }]);
+  const [xl, setXl] = useState<{ file: string; errors: ImportRowError[] } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const node = struct.tree.find((n) => n.grade === m.grade && n.lesson === m.lesson);
+  const ch = node?.chapters.find((c) => String(c.id) === m.chapterId);
+  const sel: React.CSSProperties = { ...input, appearance: 'auto' };
+  const area: React.CSSProperties = { ...input, height: 'auto', minHeight: 52, padding: '8px 10px', lineHeight: 1.8, resize: 'vertical', fontFamily: 'inherit' };
+  const filled = rows.filter((r) => r.text.trim() || r.answer.trim());
+  const bad = filled.filter((r) => !r.text.trim() || !r.answer.trim()).length;
+  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      const r = await upload<{ file: string; items: { num: number | null; text: string; answer: string }[]; errors: ImportRowError[] }>('/import/desc/validate', f);
+      const keep = rows.filter((x) => x.text.trim() || x.answer.trim());
+      setRows([...keep, ...r.items]);
+      setXl({ file: r.file, errors: r.errors });
+      setErr(null);
+      toast(fa(r.items.length) + ' سؤال از فایل اضافه شد');
+    } catch (x) {
+      setErr(x instanceof ApiError ? x.message : 'فایل خونده نشد.');
+    }
+  };
+  const commit = async () => {
+    if (!filled.length) return setErr('حداقل یه سؤال با جوابش بنویس یا فایل بده.');
+    if (bad) return setErr(fa(bad) + ' ردیف سؤال یا جوابش خالیه.');
+    setBusy(true);
+    try {
+      const r = await post<{ created: number }>('/questions/desc-batch', {
+        grade: m.grade,
+        lesson: m.lesson,
+        chapterId: m.chapterId ? Number(m.chapterId) : null,
+        topicId: m.topicId ? Number(m.topicId) : null,
+        difficulty: m.diff || null,
+        minutes: Number(en(m.min)) || 5,
+        items: filled.map((x, i) => ({ num: x.num ?? i + 1, text: x.text.trim(), answer: x.answer.trim() })),
+      });
+      toast(fa(r.created) + ' سؤال تشریحی به بانک اضافه شد');
+      onDone();
+    } catch (x) {
+      setErr(x instanceof ApiError ? x.message : 'یه مشکلی پیش اومد.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const upd = (i: number, o: Partial<{ text: string; answer: string }>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...o } : r)));
+  return (
+    <Dialog
+      title="سؤال تشریحی"
+      width={860}
+      onClose={onClose}
+      err={err}
+      footer={<><button onClick={onClose} style={btnGhost}>انصراف</button><button onClick={commit} disabled={busy} style={{ ...btnPrimary, opacity: busy || !filled.length ? 0.5 : 1 }}>{busy ? 'در حال ثبت…' : 'افزودن ' + fa(filled.length) + ' سؤال'}</button></>}
+    >
+      <div style={{ fontSize: 13, fontWeight: 700 }}>۱. این سؤال‌ها مال کجان؟</div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 10 }}>
+        <Labeled text="مقطع"><select value={m.grade} onChange={(e) => setM({ ...m, grade: e.target.value, chapterId: '', topicId: '' })} style={sel}>{GRADES.map((g) => <option key={g}>{g}</option>)}</select></Labeled>
+        <Labeled text="درس"><select value={m.lesson} onChange={(e) => setM({ ...m, lesson: e.target.value, chapterId: '', topicId: '' })} style={sel}>{struct.lessons.map((l) => <option key={l}>{l}</option>)}</select></Labeled>
+        <Labeled text="فصل (اختیاری)">
+          <select value={m.chapterId} onChange={(e) => setM({ ...m, chapterId: e.target.value, topicId: '' })} style={sel}>
+            <option value="">{node?.chapters.length ? '— همه‌ی کتاب (ترکیبی) —' : 'فصلی تعریف نشده'}</option>
+            {node?.chapters.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </Labeled>
+        <Labeled text="موضوع (اختیاری)">
+          <select value={m.topicId} onChange={(e) => setM({ ...m, topicId: e.target.value })} style={sel} disabled={!ch?.topics.length}>
+            <option value="">{ch ? '— ترکیبی (همه‌ی موضوع‌های فصل) —' : '— اول فصل —'}</option>
+            {ch?.topics.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </Labeled>
+        <Labeled text="سطح دشواری (اختیاری)"><select value={m.diff} onChange={(e) => setM({ ...m, diff: e.target.value })} style={sel}><option value="">— نامشخص —</option>{DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}</select></Labeled>
+        <Labeled text="زمان حل هر سؤال (دقیقه)"><input value={fa(m.min)} onChange={(e) => setM({ ...m, min: en(e.target.value).replace(/[^\d.]/g, '') })} inputMode="decimal" style={input} /></Labeled>
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 4 }}>
+        <div style={{ fontSize: 13, fontWeight: 700, flex: 1 }}>۲. سؤال‌ها و جواب‌ها: از اکسل یا دستی</div>
+        <button onClick={() => download('mamanpapli-descriptive-sample.csv', 'شماره,سؤال,جواب\n1,دلیل تفاوت فشار خون در سرخرگ و سیاهرگ رو توضیح بده.,دیواره‌ی سرخرگ ضخیم و کشسان است و …\n2,نقش آنزیم‌های گوارشی پانکراس رو بنویس.,تریپسین پروتئین‌ها را …\n')} style={btnGhost}><Icon name="download" size={18} />فایل نمونه</button>
+        <label style={btnGhost}><Icon name="upload_file" size={18} />انتخاب فایل اکسل<input type="file" accept=".xlsx,.csv" onChange={onFile} style={{ display: 'none' }} /></label>
+      </div>
+      <GuideTable rows={[['شماره', 'اختیاری', '۱', 'ترتیب سؤال‌ها'], ['سؤال', 'اجباری', '…', 'متن سؤال تشریحی'], ['جواب', 'اجباری', '…', 'پاسخ کامل؛ بعد از حل به دانش‌آموز نشون داده می‌شه']]} />
+      {xl ? <RowErrors ok={filled.length} errors={xl.errors} note={xl.file} /> : null}
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {rows.map((r, i) => (
+          <div key={i} style={{ display: 'grid', gridTemplateColumns: '36px 1fr 1fr 28px', gap: 8, alignItems: 'start', padding: 8, borderRadius: 12, background: '#FAF6F9' }}>
+            <span style={{ fontSize: 13, fontWeight: 700, color: '#857685', paddingTop: 10, textAlign: 'center' }}>{fa(r.num ?? i + 1)}</span>
+            <textarea aria-label={'سؤال ' + (i + 1)} value={r.text} onChange={(e) => upd(i, { text: e.target.value })} placeholder="سؤال" style={area} />
+            <textarea aria-label={'جواب ' + (i + 1)} value={r.answer} onChange={(e) => upd(i, { answer: e.target.value })} placeholder="جواب" style={area} />
+            <button aria-label={'حذف ردیف ' + (i + 1)} onClick={() => setRows(rows.length > 1 ? rows.filter((_, j) => j !== i) : [{ num: 1, text: '', answer: '' }])} style={{ border: 0, background: 'transparent', color: '#9A2E48', cursor: 'pointer', paddingTop: 10 }}><Icon name="close" size={18} /></button>
+          </div>
+        ))}
+        <button onClick={() => setRows([...rows, { num: Math.max(0, ...rows.map((r, j) => r.num ?? j + 1)) + 1, text: '', answer: '' }])} style={{ ...linkBtn, alignSelf: 'flex-start' }}><Icon name="add" size={18} />افزودن سؤال</button>
       </div>
     </Dialog>
   );

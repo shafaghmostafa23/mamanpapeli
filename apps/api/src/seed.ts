@@ -41,7 +41,7 @@ const CH: Record<string, string[]> = {
 const TP = (c: string) =>
   c === 'تنظیم عصبی' ? ['یاخته‌های بافت عصبی', 'ساختار دستگاه عصبی', 'پتانسیل عمل']
   : c === 'قضیه‌ی تالس، تشابه' ? ['قضیه‌ی تالس', 'تشابه مثلث‌ها', 'نسبت و تناسب']
-  : ['مفاهیم پایه', 'مسائل ترکیبی'];
+  : ['مفاهیم پایه', 'کاربردها'];
 
 /** Real questions from the student prototype (konkur sample PDF + nervous system set). */
 type SQ = { t: string; o: OptionValue[]; a: number; g: string; l: string; ch?: string; tp?: string; list?: string[]; fig?: string; cols?: number; exp?: string; d?: string; src?: string; y?: string };
