@@ -50,7 +50,7 @@ export function OcrSettings() {
 
   const apply = useCallback((x: OcrDTO) => {
     setD(x);
-    setDraft({ ...x, extra: Object.keys(x.extra).length ? JSON.stringify(x.extra) : '' });
+    setDraft({ ...x, engine: x.engine === 'mistral' || x.engine === 'sample' ? 'tesseract' : x.engine, extra: Object.keys(x.extra).length ? JSON.stringify(x.extra) : '' });
   }, []);
   useEffect(() => void get<OcrDTO>('/settings/ocr').then(apply).catch((e) => setErr(e instanceof ApiError ? e.message : 'تنظیمات OCR خونده نشد.')), [apply]);
   const run = async (fn: () => Promise<void>) => {
@@ -131,16 +131,14 @@ export function OcrSettings() {
 
       <Labeled text="موتور OCR (برای صفحه‌های اسکن‌شده)">
         <SegFull
-          items={[['none', 'خاموش'], ['tesseract', 'سلف‌هاستد'], ['farazin', 'فرازین'], ['mistral', 'خارجی (Mistral)'], ['sample', 'دمو']]}
+          items={[['tesseract', 'سلف‌هاستد (داخلی)'], ['farazin', 'ایرانی (فرازین)'], ['none', 'خاموش']]}
           value={draft.engine}
           onChange={(v) => setDraft({ ...draft, engine: v })}
         />
       </Labeled>
       <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.9, marginTop: -8 }}>
         {draft.engine === 'tesseract' ? 'Tesseract روی همین سرور اجرا می‌شه: رایگان و بدون ارسال فایل به بیرون؛ دقتش روی چاپ تمیز خوبه ولی فرمول رو کامل نمی‌خونه.'
-          : draft.engine === 'farazin' ? 'سرویس ایرانی فرازین؛ هر صفحه یک درخواست پولیه.'
-          : draft.engine === 'mistral' ? 'Mistral OCR (خارج از ایران): فرمول‌ها رو هم می‌خونه؛ صفحه‌ها به سرور خارجی فرستاده می‌شن. اگه سرور به api.mistral.ai دسترسی نداره، آدرس یه درگاه با همین API رو بذار.'
-          : draft.engine === 'sample' ? 'هر PDF ۸ سؤال نمونه برمی‌گردونه؛ فقط برای دمو.'
+          : draft.engine === 'farazin' ? 'سرویس ایرانی فرازین؛ هر صفحه یک درخواست پولیه. اگه فرازین خطا بده، صفحه‌ها خودکار با سلف‌هاستد خونده می‌شن.'
           : 'بدون OCR فقط PDFهای متنی خونده می‌شن.'}
       </div>
 
@@ -152,18 +150,6 @@ export function OcrSettings() {
           </div>
           {!d.tesseract?.langs.includes('fas') ? <div style={{ fontSize: 12.5, lineHeight: 1.8 }}>روی سرور اجرا کن: <code style={{ direction: 'ltr', display: 'inline-block' }}>apt-get install -y tesseract-ocr tesseract-ocr-fas</code> (deploy.sh هم خودش نصبش می‌کنه)</div> : null}
           <Labeled text="زبان‌ها"><input value={draft.tesseractLangs} onChange={(e) => setDraft({ ...draft, tesseractLangs: e.target.value })} style={{ ...input, direction: 'ltr', textAlign: 'left' }} /></Labeled>
-        </div>
-      ) : null}
-
-      {draft.engine === 'mistral' ? (
-        <div style={box}>
-          <div style={{ fontSize: 13.5, fontWeight: 700 }}>کلید API سرویس Mistral</div>
-          <KeyRow k={d.keys.mistral} value={mkey} onChange={setMkey} onSave={() => saveKey('mistral')} onDelete={() => run(async () => (apply(await del<OcrDTO>('/settings/ocr/key?provider=mistral')), toast('کلید حذف شد')))} busy={busy} env="MISTRAL_API_KEY" />
-          <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 12 }}>
-            <Labeled text="آدرس سرویس (endpoint)"><input value={draft.mistralEndpoint} onChange={(e) => setDraft({ ...draft, mistralEndpoint: e.target.value })} style={{ ...input, direction: 'ltr', textAlign: 'left' }} /></Labeled>
-            <Labeled text="مدل"><input value={draft.mistralModel} onChange={(e) => setDraft({ ...draft, mistralModel: e.target.value })} style={{ ...input, direction: 'ltr', textAlign: 'left' }} /></Labeled>
-          </div>
-          <div style={{ fontSize: 12, color: '#857685', lineHeight: 1.8 }}>کلید فقط در هدر Authorization فرستاده می‌شه و هیچ‌وقت دوباره نمایش داده نمی‌شه.</div>
         </div>
       ) : null}
 
@@ -215,9 +201,8 @@ export function OcrSettings() {
           <select value={testEngine} onChange={(e) => setTestEngine(e.target.value)} style={{ ...sel, width: 'auto' }}>
             <option value="">موتور ذخیره‌شده</option>
             <option value="text">فقط متن داخل PDF</option>
-            <option value="tesseract">سلف‌هاستد (Tesseract)</option>
-            <option value="farazin">فرازین</option>
-            <option value="mistral">خارجی (Mistral)</option>
+            <option value="tesseract">سلف‌هاستد (داخلی)</option>
+            <option value="farazin">ایرانی (فرازین)</option>
           </select>
           <span style={{ fontSize: 13 }}>صفحه‌ی PDF</span>
           <input value={testPage} onChange={(e) => setTestPage(e.target.value)} style={{ ...input, width: 80 }} />
