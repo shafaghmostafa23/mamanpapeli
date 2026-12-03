@@ -324,6 +324,26 @@ function migrate(db: DB) {
     db.prepare('UPDATE questions SET chapter_id = NULL, topic_id = NULL WHERE chapter_id = ?').run(id);
     db.prepare('DELETE FROM chapters WHERE id = ?').run(id);
   }
+  // formulas imported earlier sat on their own line: put the small ones back inside the sentence
+  const rows = db.prepare("SELECT id, text, statements, options FROM questions WHERE text LIKE '%[[img:%' OR statements LIKE '%[[img:%' OR options LIKE '%[[img:%'").all() as { id: number; text: string; statements: string; options: string }[];
+  const upd = db.prepare('UPDATE questions SET text = ?, statements = ?, options = ? WHERE id = ?');
+  for (const r of rows) {
+    const t = inlineFormulas(r.text);
+    const st = inlineFormulas(r.statements);
+    const op = inlineFormulas(r.options);
+    if (t !== r.text || st !== r.statements || op !== r.options) upd.run(t, st, op, r.id);
+  }
+}
+
+/** «…\n[[img:a|w|h]]\n…» → «… [[img:a|w|h]] …» for pictures no taller than a formula (≤ 90 px) */
+export function inlineFormulas(s: string): string {
+  return s.replace(/(?:\\n|\n)*[ ]*(\[\[img:[^|\]\s]+\|\d+\|(\d+)\]\])[ ]*(?:\\n|\n)*/g, (m, tok: string, h: string, off: number, all: string) => {
+    if (Number(h) > 90) return m;
+    const before = all.slice(0, off), after = all.slice(off + m.length);
+    const lead = before === '' || /["\[]$/.test(before) ? '' : ' ';
+    const trail = after === '' || /^["\],]/.test(after) ? '' : ' ';
+    return lead + tok + trail;
+  });
 }
 
 export const j = <T>(s: string | null | undefined, fallback: T): T => {
