@@ -43,7 +43,7 @@ function problemsOf(q: Item, lessons: string[]): string[] {
 }
 
 export function PdfModal({ lessons, tree = [], onClose, onDone }: { lessons: string[]; tree?: TreeNode[]; onClose: () => void; onDone: () => void }) {
-  const { toast, go, ownerish } = useAdmin();
+  const { toast, go: goPage, ownerish } = useAdmin();
   const [step, setStep] = useState<'up' | 'work' | 'review' | 'key' | 'final'>('up');
   const [meta, setMeta] = useState({ grade: 'یازدهم', lesson: lessons[0] ?? 'زیست‌شناسی', diff: '' });
   const [file, setFile] = useState('');
@@ -410,7 +410,7 @@ export function PdfModal({ lessons, tree = [], onClose, onDone }: { lessons: str
             <div style={{ fontSize: 13, color: '#9A2E48', lineHeight: 1.8 }}>
               {err}
               {ownerish && /OCR|فرازین|Mistral|موتور/.test(err) ? (
-                <div><button onClick={() => go('team')} style={{ marginTop: 6, background: 'none', border: 0, padding: 0, color: '#C23174', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', fontSize: 13 }}>رفتن به تنظیمات OCR ←</button></div>
+                <div><button onClick={() => goPage('team')} style={{ marginTop: 6, background: 'none', border: 0, padding: 0, color: '#C23174', fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', fontSize: 13 }}>رفتن به تنظیمات OCR ←</button></div>
               ) : null}
             </div>
           ) : null}
