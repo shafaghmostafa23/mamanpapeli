@@ -213,7 +213,7 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
           filters: z.object({ src: z.array(z.string()), year: z.array(z.string()), diff: z.array(z.string()) }).optional(),
         })
         .parse(req.body);
-      return availability(db, q);
+      return availability(db, { ...q, field: getStudent(db, req.studentId!).field });
     });
 
     r.post('/exams', async (req) => {
@@ -232,7 +232,7 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
           count: z.number().int(),
         })
         .parse(req.body);
-      const id = buildExam(db, req.studentId!, b);
+      const id = buildExam(db, req.studentId!, { ...b, field: getStudent(db, req.studentId!).field });
       return sessionDTO(db, getExam(db, id, req.studentId));
     });
 
@@ -251,6 +251,7 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
         topic: e.topic,
         filters: e.filters ? JSON.parse(e.filters) : undefined,
         count: e.n,
+        field: getStudent(db, req.studentId!).field,
       });
       return sessionDTO(db, getExam(db, id, req.studentId));
     });

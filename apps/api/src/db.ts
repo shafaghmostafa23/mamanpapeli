@@ -303,6 +303,7 @@ function migrate(db: DB) {
   add('lessons', 'fields', "TEXT NOT NULL DEFAULT '[]'"); // JSON string[]; [] = every field
   add('students', 'avatar_crop', 'TEXT'); // JSON AvatarCrop
   add('pdf_imports', 'ocr', "TEXT NOT NULL DEFAULT '[]'"); // JSON OCR text per page
+  add('questions', 'fields', "TEXT NOT NULL DEFAULT '[]'"); // JSON string[]; [] = every field
   db.exec('CREATE INDEX IF NOT EXISTS q_kind ON questions(kind)');
   // five difficulty levels → three
   db.exec(`UPDATE questions SET difficulty = CASE

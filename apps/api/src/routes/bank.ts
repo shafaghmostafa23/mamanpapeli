@@ -97,14 +97,14 @@ export function insertQuestion(db: DB, q: QuestionInput & { lessonId: number; pd
   return Number(
     db
       .prepare(
-        `INSERT INTO questions(grade, lesson_id, chapter_id, topic_id, text, statements, options, cols, answer, explanation, figure, source, year, difficulty, pdf_import, created_by, kind, answer_text, seconds)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO questions(grade, lesson_id, chapter_id, topic_id, text, statements, options, cols, answer, explanation, figure, source, year, difficulty, pdf_import, created_by, kind, answer_text, seconds, fields)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         q.grade, q.lessonId, q.chapterId ?? null, q.topicId ?? null, q.text.trim(), JSON.stringify((q.statements ?? []).map((s) => s.trim()).filter(Boolean)),
         k.options, q.cols ?? null, k.answer, q.explanation?.trim() || null, q.figure ?? null,
         q.source || null, q.year || null, normDifficulty(q.difficulty) ?? null, q.pdfImport ?? null, q.createdBy ?? null,
-        k.kind, k.answerText, k.seconds,
+        k.kind, k.answerText, k.seconds, JSON.stringify([...new Set((q.fields ?? []).map((f) => f.trim()).filter(Boolean))]),
       ).lastInsertRowid,
   );
 }
@@ -875,7 +875,22 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     };
     const s = getOcrSettings(db);
     const engine = engineOf(s, cfg);
-    const meta = { grade: field('grade') || 'یازدهم', lesson: field('lesson') || 'زیست‌شناسی', pages: [] as number[] };
+    const list = (k: string) => {
+      try {
+        const v = JSON.parse(field(k) || '[]');
+        return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x.trim()).slice(0, 60) : [];
+      } catch {
+        return [];
+      }
+    };
+    // several lessons (lesson@grade) and fields may be picked for one file; the first is the default
+    const picks = list('picks').filter((k) => {
+      const { lesson, grade } = splitLessonKey(k);
+      return !!lessonId(db, lesson) && (!grade || (GRADES as readonly string[]).includes(grade));
+    });
+    const fields = list('fields').filter((f) => getSetting(db, 'taxonomy').fields.includes(f));
+    const first = picks[0] ? splitLessonKey(picks[0]) : null;
+    const meta = { grade: first?.grade || field('grade') || 'یازدهم', lesson: first?.lesson || field('lesson') || 'زیست‌شناسی', pages: [] as number[], picks, fields };
 
     if (engine === 'sample') {
       const res = await extractPdf(engine, buf);
@@ -1015,11 +1030,15 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
             grade: z.string(), lesson: z.string(), chapterId: z.number().int().nullish(), topicId: z.number().int().nullish(), difficulty: z.string().nullish(),
             text: z.string(), statements: z.array(z.string()).default([]), options: z.array(optionSchema), cols: z.number().nullish(), answer: z.number().int().nullable(), explanation: z.string().nullish(), figure: z.string().nullish(),
             source: z.string().max(60).nullish(), year: z.string().max(4).nullish(),
+            fields: z.array(z.string()).max(20).optional(),
           }),
         ),
       })
       .parse(req.body);
     if (!b.items.length) throw bad('سؤالی انتخاب نشده');
+    const known = new Set(getSetting(db, 'taxonomy').fields);
+    const badField = b.items.flatMap((x) => x.fields ?? []).find((f) => !known.has(f));
+    if (badField) throw bad(`رشته‌ی «${badField}» تعریف نشده.`);
     const label = (x: { num?: number | null }, i: number) => 'سؤال ' + fa(x.num ?? i + 1);
     const missing = b.items.map((x, i) => (x.answer == null || x.answer < 0 || x.answer > 3 ? label(x, i) : null)).filter(Boolean);
     if (missing.length) throw bad('پاسخ صحیح ' + missing.slice(0, 8).join('، ') + (missing.length > 8 ? ' و …' : '') + ' مشخص نشده.');

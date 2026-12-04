@@ -321,7 +321,7 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
       {modal === 'add' ? <AddQuestion struct={struct} initGrade={f.g[0]} initLesson={f.l[0]} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
       {modal === 'desc' ? <DescModal struct={struct} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
       {modal === 'xl' ? <ExcelModal kind="questions" onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
-      {modal === 'pdf' ? <PdfModal lessons={struct.lessons} tree={struct.tree} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
+      {modal === 'pdf' ? <PdfModal lessons={struct.lessons} tree={struct.tree} fields={struct.taxonomy.fields} lessonFields={struct.lessonFields} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
     </div>
   );
 }

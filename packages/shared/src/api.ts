@@ -116,6 +116,8 @@ export interface QuestionInput {
   /** descriptive: the model answer the student compares with */
   answerText?: string | null;
   seconds?: number | null;
+  /** fields (رشته) the question is for; empty = every field */
+  fields?: string[];
 }
 
 // ---------- exam builder ----------
@@ -150,6 +152,8 @@ export interface BuildExamBody {
   chapter?: string | null;
   topic?: string | null;
   filters?: BuilderFilters;
+  /** set by the server from the student */
+  field?: string | null;
   count: number;
 }
 export interface AvailabilityQuery {
@@ -160,6 +164,8 @@ export interface AvailabilityQuery {
   chapter?: string | null;
   topic?: string | null;
   filters?: BuilderFilters;
+  /** set by the server from the student: only questions for this field (or for every field) */
+  field?: string | null;
 }
 export interface ChapterInfo { name: string; topics: string[] }
 export interface AvailabilityResponse {

@@ -3,10 +3,10 @@
 // Approval stays blocked while any selected question has no answer, is a duplicate (in the bank or
 // in this file), is incomplete, or has no valid lesson.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { DIFFICULTIES, GRADES, OPTION_LABELS, fa, type ImportRowError, type OptionValue } from '@mp/shared';
+import { DIFFICULTIES, GRADES, OPTION_LABELS, fa, lessonKey, lessonLabel, splitLessonKey, type ImportRowError, type OptionValue } from '@mp/shared';
 import { useAdmin } from '../app';
 import { ApiError, fileUrl, get, post, upload } from '../api';
-import { Dialog, Icon, Labeled, btnGhost, btnPrimary, input, linkBtn } from '../ui';
+import { Dialog, Icon, Labeled, MultiFilter, btnGhost, btnPrimary, input, linkBtn } from '../ui';
 import { GuideTable, QPreview, download } from './bank';
 
 interface TreeNode { grade: string; lesson: string; chapters: { id: number; name: string; topics: { id: number; name: string }[] }[] }
@@ -14,9 +14,9 @@ interface Suggestion { chapterId: number; topicId: number | null; score: number 
 interface ApiItem {
   num: number; page: number; grade: string; lesson: string; text: string; statements: string[]; options: OptionValue[]; cols: number | null;
   figure: string | null; figureUrl: string | null; srcImageUrl: string | null; answer: number | null; explanation: string; warnings: string[];
-  hasImage: boolean; hasFormula: boolean; heading?: string | null; source?: string | null; year?: string | null; dupOf: number | null; dupInFile: number | null; suggestion: Suggestion | null;
+  hasImage: boolean; hasFormula: boolean; heading?: string | null; source?: string | null; year?: string | null; fields?: string[]; dupOf: number | null; dupInFile: number | null; suggestion: Suggestion | null;
 }
-interface Item extends ApiItem { inc: boolean; chapterId: number | null; topicId: number | null; difficulty: string; suggested: boolean }
+interface Item extends ApiItem { inc: boolean; chapterId: number | null; topicId: number | null; difficulty: string; suggested: boolean; fields: string[] }
 interface PageState { page: number; status: 'waiting' | 'done' | 'failed'; source?: 'text' | 'ocr'; ms?: number; chars?: number; error?: string; imageUrl: string | null }
 interface Stats { total: number; withImage: number; withFormula: number; both: number; warnings: number; duplicates: number; textPages: number; ocrPages: number }
 interface ImportDTO { id: number; file: string; status: 'processing' | 'extracted' | 'failed' | 'committed'; error: string | null; engine: string | null; progress: { total: number; done: number; failed: number } | null; pages: PageState[]; stats: Stats; items: ApiItem[] }
@@ -27,6 +27,11 @@ const area: React.CSSProperties = { ...input, height: 'auto', minHeight: 64, pad
 const sel: React.CSSProperties = { ...input, appearance: 'auto' };
 const small: React.CSSProperties = { ...sel, height: 32, fontSize: 12.5, padding: '0 6px' };
 const PAGE = 20;
+const chip = (label: string, on: boolean, onClick: () => void) => (
+  <button key={label} type="button" aria-pressed={on} onClick={onClick} style={{ height: 30, padding: '0 12px', borderRadius: 15, border: 0, cursor: 'pointer', fontFamily: 'inherit', fontSize: 12.5, fontWeight: on ? 700 : 500, background: on ? 'rgba(194,49,116,.12)' : 'rgba(42,31,45,.05)', color: on ? '#A3245E' : '#4E4250', boxShadow: on ? 'inset 0 0 0 1.5px rgba(194,49,116,.45)' : 'none' }}>
+    {on ? '✓ ' : ''}{label}
+  </button>
+);
 
 type Filter = 'all' | 'image' | 'formula' | 'both' | 'warn' | 'dup' | 'nokey' | 'off';
 type Problem = { num: number; text: string };
@@ -42,10 +47,13 @@ function problemsOf(q: Item, lessons: string[]): string[] {
   return p;
 }
 
-export function PdfModal({ lessons, tree = [], onClose, onDone }: { lessons: string[]; tree?: TreeNode[]; onClose: () => void; onDone: () => void }) {
+export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, onClose, onDone }: { lessons: string[]; tree?: TreeNode[]; fields?: string[]; lessonFields?: Record<string, string[]>; onClose: () => void; onDone: () => void }) {
   const { toast, go: goPage, ownerish } = useAdmin();
   const [step, setStep] = useState<'up' | 'work' | 'review' | 'key' | 'final'>('up');
-  const [meta, setMeta] = useState({ grade: 'یازدهم', lesson: lessons[0] ?? 'زیست‌شناسی', diff: '' });
+  const [meta, setMeta] = useState({ grade: 'یازدهم', lesson: lessons[0] ?? 'زیست‌شناسی', diff: '', picks: [] as string[], fields: [] as string[] });
+  // lessons of the chosen fields (a lesson with no fields set is for every field), in each grade
+  const lessonOpts = (fs: string[]) =>
+    lessons.filter((l) => !fs.length || !(lessonFields[l]?.length) || lessonFields[l]!.some((f) => fs.includes(f))).flatMap((l) => GRADES.map((g) => lessonKey(l, g)));
   const [file, setFile] = useState('');
   const [id, setId] = useState<number | null>(null);
   const [items, setItems] = useState<Item[]>([]);
@@ -56,7 +64,7 @@ export function PdfModal({ lessons, tree = [], onClose, onDone }: { lessons: str
   const [filter, setFilter] = useState<Filter>('all');
   const [shown, setShown] = useState(PAGE);
   const [busy, setBusy] = useState(false);
-  const [bulk, setBulk] = useState({ grade: '', lesson: '', chapterId: '', topicId: '', difficulty: '' });
+  const [bulk, setBulk] = useState({ grade: '', lesson: '', chapterId: '', topicId: '', difficulty: '', fields: [] as string[] });
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true; // StrictMode mounts twice
@@ -74,7 +82,7 @@ export function PdfModal({ lessons, tree = [], onClose, onDone }: { lessons: str
         const grade = q.grade || meta.grade;
         const lesson = q.lesson || meta.lesson;
         const s = q.suggestion && q.suggestion.score >= 0.25 && chaptersOf(grade, lesson).some((c) => c.id === q.suggestion!.chapterId) ? q.suggestion : null;
-        const it: Item = { ...q, grade, lesson, chapterId: s?.chapterId ?? null, topicId: s?.topicId ?? null, difficulty: meta.diff, suggested: !!s, inc: true };
+        const it: Item = { ...q, grade, lesson, chapterId: s?.chapterId ?? null, topicId: s?.topicId ?? null, difficulty: meta.diff, suggested: !!s, inc: true, fields: q.fields ?? meta.fields };
         // duplicates and half-read questions start unselected
         it.inc = complete(it) && it.dupOf == null && it.dupInFile == null;
         return it;
@@ -111,11 +119,13 @@ export function PdfModal({ lessons, tree = [], onClose, onDone }: { lessons: str
     if (!f) return;
     if (!/pdf$/i.test(f.type) && !/\.pdf$/i.test(f.name)) return setErr('فقط فایل PDF قبول می‌شه.');
     if (f.size > 20 * 1048576) return setErr('حجم فایل بیشتر از ۲۰ مگابایته.');
+    if (!meta.picks.length) return setErr('اول درس و پایه رو انتخاب کن (می‌تونی چند تا انتخاب کنی).');
     setErr(null);
     setFile(f.name);
     setStep('work');
     try {
-      const r = await upload<ImportDTO>('/pdf-imports', f, { grade: meta.grade, lesson: meta.lesson });
+      const first = splitLessonKey(meta.picks[0]!);
+      const r = await upload<ImportDTO>('/pdf-imports', f, { grade: first.grade ?? meta.grade, lesson: first.lesson, picks: JSON.stringify(meta.picks), fields: JSON.stringify(meta.fields) });
       setJob(r);
       if (r.status === 'processing') await poll(r);
       else loaded(r);
@@ -192,6 +202,7 @@ export function PdfModal({ lessons, tree = [], onClose, onDone }: { lessons: str
         if (bulk.grade || bulk.lesson) (n.chapterId = null), (n.topicId = null), (n.suggested = false);
         if (bulk.chapterId) (n.chapterId = Number(bulk.chapterId)), (n.topicId = bulk.topicId ? Number(bulk.topicId) : null), (n.suggested = false);
         if (bulk.difficulty) n.difficulty = bulk.difficulty;
+        if (bulk.fields.length) n.fields = bulk.fields;
         return n;
       }),
     );
@@ -205,9 +216,9 @@ export function PdfModal({ lessons, tree = [], onClose, onDone }: { lessons: str
     try {
       const r = await post<{ created: number }>(`/pdf-imports/${id}/commit`, {
         difficulty: meta.diff || null,
-        items: inc.map(({ num, grade, lesson, chapterId, topicId, difficulty, text, statements, options, cols, answer, explanation, figure, source, year }) => ({
+        items: inc.map(({ num, grade, lesson, chapterId, topicId, difficulty, text, statements, options, cols, answer, explanation, figure, source, year, fields: fs }) => ({
           num, grade, lesson, chapterId, topicId, difficulty: difficulty || null, text, statements: statements.map((x) => x.trim()).filter(Boolean), options, cols, answer, explanation, figure,
-          source: source?.trim() || null, year: year?.trim() || null,
+          source: source?.trim() || null, year: year?.trim() || null, fields: fs,
         })),
       });
       toast(fa(r.created) + ' سؤال از PDF به بانک اضافه شد');
@@ -300,6 +311,7 @@ export function PdfModal({ lessons, tree = [], onClose, onDone }: { lessons: str
             <option value="">— سطح —</option>
             {DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}
           </select>
+          {fields.length ? <MultiFilter label="رشته" options={fields} value={q.fields} onChange={(v) => upd(i, { fields: v })} /> : null}
         </div>
         {q.suggested ? <div style={{ fontSize: 11.5, color: '#5B3D8A', marginTop: -4 }}>فصل/مبحث پیشنهاد سیستمه (از روی سؤال‌های مشابه بانک)؛ اگه درست نیست عوضش کن.</div> : null}
 
@@ -395,11 +407,33 @@ export function PdfModal({ lessons, tree = [], onClose, onDone }: { lessons: str
               ))}
             </div>
           </details>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 12 }}>
-            <Labeled text="مقطع (اگه عنوان درس در فایل نبود)"><select value={meta.grade} onChange={(e) => setMeta({ ...meta, grade: e.target.value })} style={sel}>{GRADES.map((g) => <option key={g}>{g}</option>)}</select></Labeled>
-            <Labeled text="درس (اگه عنوان درس در فایل نبود)"><select value={meta.lesson} onChange={(e) => setMeta({ ...meta, lesson: e.target.value })} style={sel}>{lessons.map((l) => <option key={l}>{l}</option>)}</select></Labeled>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,260px)', gap: 12 }}>
             <Labeled text="سطح دشواری پیش‌فرض"><select value={meta.diff} onChange={(e) => setMeta({ ...meta, diff: e.target.value })} style={sel}><option value="">— نامشخص —</option>{DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}</select></Labeled>
           </div>
+          {fields.length ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontSize: 13, fontWeight: 700 }}>رشته‌ها <span style={{ fontWeight: 400, color: '#857685', fontSize: 12 }}>(هیچ‌کدوم = برای همه‌ی رشته‌ها)</span></div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {fields.map((f) => chip(f, meta.fields.includes(f), () => {
+                  const v = meta.fields.includes(f) ? meta.fields.filter((x) => x !== f) : [...meta.fields, f];
+                  setMeta({ ...meta, fields: v, picks: meta.picks.filter((k) => lessonOpts(v).includes(k)) });
+                }))}
+              </div>
+            </div>
+          ) : null}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ fontSize: 13, fontWeight: 700 }}>درس و پایه <span style={{ fontWeight: 400, color: '#857685', fontSize: 12 }}>(یک یا چند تا)</span></div>
+            {GRADES.map((g) => {
+              const ks = lessonOpts(meta.fields).filter((k) => splitLessonKey(k).grade === g);
+              return ks.length ? (
+                <div key={g} style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span style={{ width: 64, fontSize: 12.5, color: '#6E5F6F' }}>{g}</span>
+                  {ks.map((k) => chip(splitLessonKey(k).lesson, meta.picks.includes(k), () => (setMeta({ ...meta, picks: meta.picks.includes(k) ? meta.picks.filter((x) => x !== k) : [...meta.picks, k] }), setErr(null))))}
+                </div>
+              ) : null;
+            })}
+          </div>
+          {meta.picks.length > 1 ? <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8, marginTop: -4 }}>هر سؤال به درسی می‌ره که عنوانش توی فایل اومده؛ اگه عنوانی نبود، به «{lessonLabel(meta.picks[0]!)}». توی مرحله‌ی بررسی می‌تونی گروهی عوضش کنی.</div> : null}
           <label style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, padding: 26, borderRadius: 16, border: '1.5px dashed rgba(42,31,45,.18)', cursor: 'pointer', color: '#6E5F6F', textAlign: 'center' }}>
             <Icon name="upload_file" size={30} color="#C23174" />
             <div style={{ fontSize: 14, fontWeight: 700, color: '#2A1F2D' }}>انتخاب فایل PDF</div>
@@ -474,7 +508,11 @@ export function PdfModal({ lessons, tree = [], onClose, onDone }: { lessons: str
               </>
             ) : null}
             <select aria-label="سطح گروهی" value={bulk.difficulty} onChange={(e) => setBulk({ ...bulk, difficulty: e.target.value })} style={{ ...small, width: 'auto' }}><option value="">سطح</option>{DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}</select>
-            <button onClick={applyBulk} disabled={!bulk.grade && !bulk.lesson && !bulk.difficulty} style={{ ...btnGhost, height: 32, opacity: !bulk.grade && !bulk.lesson && !bulk.difficulty ? 0.45 : 1 }}>اعمال روی {fa(visible.filter(({ q }) => q.inc).length)} سؤال</button>
+            {fields.length ? <MultiFilter label="رشته" options={fields} value={bulk.fields} onChange={(v) => setBulk({ ...bulk, fields: v })} /> : null}
+            <button onClick={applyBulk} disabled={!bulk.grade && !bulk.lesson && !bulk.difficulty && !bulk.fields.length} style={{ ...btnGhost, height: 32, opacity: !bulk.grade && !bulk.lesson && !bulk.difficulty && !bulk.fields.length ? 0.45 : 1 }}>اعمال روی {fa(visible.filter(({ q }) => q.inc).length)} سؤال</button>
+            <span style={{ flex: 1 }} />
+            <button onClick={() => setItems((xs) => { const on = new Set(visible.map(({ i }) => i)); return xs.map((x, j) => (on.has(j) ? { ...x, inc: true } : x)); })} style={{ ...linkBtn, height: 32 }}>انتخاب همه‌ی این فیلتر</button>
+            <button onClick={() => setItems((xs) => { const on = new Set(visible.map(({ i }) => i)); return xs.map((x, j) => (on.has(j) ? { ...x, inc: false } : x)); })} style={{ ...linkBtn, height: 32 }}>هیچ‌کدوم</button>
           </div>
 
           {list(false)}

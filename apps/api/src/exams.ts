@@ -71,6 +71,11 @@ function poolWhere(q: AvailabilityQuery, opts: { skipFacet?: 'src' | 'year' | 'd
   const grades = opts.allGrades || !q.grades?.length ? [...GRADES] : q.grades;
   where.push(`q.grade IN (${IN(grades.length)})`);
   args.push(...grades);
+  // questions marked for some fields only reach students of those fields
+  if (q.field) {
+    where.push("(q.fields = '[]' OR q.fields LIKE ?)");
+    args.push('%' + JSON.stringify(q.field) + '%');
+  }
   const picks = picksOf(q).filter((p) => !opts.only || p.lesson === opts.only);
   if (picks.length) {
     const ors = picks.map((p) => {

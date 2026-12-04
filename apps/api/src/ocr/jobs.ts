@@ -9,7 +9,7 @@
 // cropped from the page and written into the text as [[img:…]] tokens.
 // Progress is kept on the pdf_imports row (status 'processing', meta.progress) so the admin can poll.
 import path from 'node:path';
-import { imgToken, type OptionValue } from '@mp/shared';
+import { imgToken, splitLessonKey, type OptionValue } from '@mp/shared';
 import type { DB } from '../db.ts';
 import { j } from '../db.ts';
 import type { Config } from '../core.ts';
@@ -43,6 +43,10 @@ export interface ImportMeta {
   grade: string;
   lesson: string;
   pages: number[];
+  /** lessons picked for the file («lesson@grade»); each question is matched to one of them */
+  picks?: string[];
+  /** fields (رشته) the file's questions are for; [] = every field */
+  fields?: string[];
   progress?: { total: number; done: number; failed: number };
   pageStates?: PageState[];
   format?: 'base64' | 'dataUri';
@@ -61,6 +65,7 @@ export type ImportItem = ExtractedQuestion & {
   /** where the question comes from, only when the PDF says so (header «نام آزمون» or «(سراسری ۹۸)») */
   source?: string | null;
   year?: string | null;
+  fields?: string[];
 };
 
 export interface PageOcr {
@@ -317,6 +322,20 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
   }
   const failedPages = states.filter((x) => x.status === 'failed');
   const err = [fallbackNote, failedPages.length ? `${failedPages.length} صفحه خونده نشد: ` + failedPages.map((x) => `${x.page} (${x.error ?? ''})`).join('، ').slice(0, 400) : null].filter(Boolean).join(' · ') || null;
+  // lessons picked for the file: each question goes to the one its heading names, else the first
+  const picks = (meta.picks ?? []).map(splitLessonKey);
+  for (const it of items) {
+    it.fields = meta.fields ?? [];
+    if (!picks.length) continue;
+    const exact = picks.find((p) => p.lesson === it.lesson && (!p.grade || p.grade === it.grade));
+    const byLesson = picks.find((p) => p.lesson === it.lesson);
+    const hit = exact ?? byLesson;
+    if (hit) Object.assign(it, { lesson: hit.lesson, grade: hit.grade || it.grade });
+    else {
+      if (it.heading) it.warnings.push(`درس «${it.heading}» جزو درس‌های انتخاب‌شده نبود؛ اولین درس گذاشته شد`);
+      Object.assign(it, { lesson: picks[0]!.lesson, grade: picks[0]!.grade || it.grade });
+    }
+  }
   db.prepare("UPDATE pdf_imports SET status = 'extracted', items = ?, error = ? WHERE id = ?").run(JSON.stringify(items.map(({ _order, ...x }) => x)), err, id);
 }
 
