@@ -5,7 +5,8 @@ import {
   g2j, j2g, jText,
   stemParts, parseOption, optionColumns, fitFontSize,
   computePoints, speedFactor, rebalanceWeights, apportion, tally, tierOf,
-  DEFAULT_POINTS_CONFIG, DIFFICULTIES, normDifficulty, normDifficultyWeights } from '../src/index.ts';
+  DEFAULT_POINTS_CONFIG, DIFFICULTIES, normDifficulty, normDifficultyWeights,
+  imgToken, imgTokens, textBlocks, plainText, mergeSnippets } from '../src/index.ts';
 
 test('persian digits and signs after the number', () => {
   assert.equal(fa(1405), '۱۴۰۵');
@@ -101,4 +102,19 @@ test('difficulty spellings map to the three levels', () => {
   for (const [a, b] of [['نسبتا دشوار', 'سخت'], ['نسبتاً دشوار', 'سخت'], ['نسبتاً‌سخت', 'سخت'], ['نسبتا ساده', 'ساده'], ['نسبتاً ساده', 'ساده'], ['آسان', 'ساده'], [' متوسط ', 'متوسط'], ['سخت', 'سخت']] as const)
     assert.equal(normDifficulty(a), b, a);
   assert.equal(normDifficulty('عالی'), null);
+});
+
+test('formula tokens keep their LaTeX and still read as pictures', () => {
+  const tex = '\\frac{a]]}{b|c} \\ce{H2O}';
+  const tok = imgToken('formulas/x.svg', 40.4, 20, tex);
+  assert.ok(!/\]\].*\]\]/.test(tok));
+  const s = 'قبل ' + tok + ' بعد [[img:figures/y.png|10|12]]';
+  const ts = imgTokens(s);
+  assert.equal(ts.length, 2);
+  assert.equal(ts[0]!.tex, tex);
+  assert.equal(ts[0]!.w, 40);
+  assert.equal(ts[1]!.tex, undefined);
+  assert.deepEqual(textBlocks(s).map((b) => b.k), ['text', 'img', 'text', 'img']);
+  assert.equal(plainText(s, '□'), 'قبل □ بعد □');
+  assert.ok(mergeSnippets({ custom: [{ tex: 'x' }] }).custom.length === 1 && mergeSnippets(null).chemistry.length > 5);
 });

@@ -1,0 +1,198 @@
+// Formula editor: a visual math field (MathLive) with ready-made buttons per lesson (math, physics,
+// chemistry, the admin's own), the raw LaTeX beside it, and a live preview of the exact picture the
+// app will show (rendered by the server as SVG). Saving gives a picture token that also keeps the
+// LaTeX, so the formula can be opened and edited again.
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { MathfieldElement, convertLatexToMarkup } from 'mathlive';
+import 'mathlive/static.css';
+import { FORMULA_GROUPS, imgTokens, type FormulaGroup, type FormulaSnippets, type FormulaSnippet } from '@mp/shared';
+import { ApiError, fileUrl, get, post, put } from './api';
+import { Dialog, Icon, btnGhost, btnPrimary, input, linkBtn } from './ui';
+
+MathfieldElement.fontsDirectory = import.meta.env.BASE_URL + 'mathlive/fonts/';
+MathfieldElement.soundsDirectory = null;
+
+declare module 'react' {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  namespace JSX {
+    interface IntrinsicElements {
+      'math-field': React.DetailedHTMLProps<React.HTMLAttributes<MathfieldElement>, MathfieldElement>;
+    }
+  }
+}
+
+interface SnipRes { custom: Partial<FormulaSnippets>; all: FormulaSnippets }
+let snipCache: SnipRes | null = null;
+
+/** A button's face: its caption, or the formula itself drawn small. */
+function SnipFace({ s }: { s: FormulaSnippet }) {
+  const html = useMemo(() => {
+    if (s.label) return null;
+    try {
+      return convertLatexToMarkup(s.tex.replace(/#[?@]/g, '\\square'));
+    } catch {
+      return null;
+    }
+  }, [s]);
+  if (html) return <span dir="ltr" dangerouslySetInnerHTML={{ __html: html }} />;
+  return <span>{s.label || s.tex}</span>;
+}
+
+export function FormulaDialog({ initial = '', crop, onSave, onClose }: { initial?: string; crop?: string | null; onSave: (token: string) => void; onClose: () => void }) {
+  const mf = useRef<MathfieldElement | null>(null);
+  const [tex, setTex] = useState(initial);
+  const [tab, setTab] = useState<FormulaGroup>(/\\ce\{/.test(initial) ? 'chemistry' : /\\vec|\\mathrm/.test(initial) ? 'physics' : 'math');
+  const [snips, setSnips] = useState<SnipRes | null>(snipCache);
+  const [prev, setPrev] = useState<{ url: string; w: number; h: number } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!snipCache) void get<SnipRes>('/formula/snippets').then((r) => ((snipCache = r), setSnips(r))).catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    const el = mf.current;
+    if (!el) return;
+    el.value = initial;
+    el.smartFence = true;
+    el.mathVirtualKeyboardPolicy = 'manual';
+    const on = () => setTex(el.value);
+    el.addEventListener('input', on);
+    setTimeout(() => el.focus(), 50);
+    return () => el.removeEventListener('input', on);
+  }, [initial]);
+
+  // the exact picture the app will show
+  useEffect(() => {
+    if (!tex.trim()) return setPrev(null);
+    const t = setTimeout(() => {
+      post<{ path: string; w: number; h: number }>('/formula/render', { tex })
+        .then((r) => (setPrev({ url: fileUrl('/uploads/' + r.path) ?? '', w: r.w, h: r.h }), setErr(null)))
+        .catch((e) => (setPrev(null), setErr(e instanceof ApiError ? e.message : 'پیش‌نمایش ساخته نشد')));
+    }, 450);
+    return () => clearTimeout(t);
+  }, [tex]);
+
+  const insert = (s: string) => {
+    const el = mf.current;
+    if (!el) return;
+    el.focus();
+    el.executeCommand(['insert', s, { selectionMode: 'placeholder', focus: true }]);
+    setTex(el.value);
+  };
+  const setCode = (v: string) => {
+    setTex(v);
+    if (mf.current) mf.current.value = v;
+  };
+  const saveSnips = async (custom: Partial<FormulaSnippets>) => {
+    const r = await put<SnipRes>('/formula/snippets', custom);
+    snipCache = r;
+    setSnips(r);
+  };
+  const addMine = () => {
+    if (!tex.trim() || !snips) return;
+    const custom = { ...snips.custom, [tab]: [...(snips.custom[tab] ?? []), { tex: tex.trim() }] };
+    void saveSnips(custom).catch(() => setErr('دکمه ذخیره نشد'));
+  };
+  const builtIn = (snips?.all[tab]?.length ?? 0) - (snips?.custom[tab]?.length ?? 0);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const r = await post<{ token: string }>('/formula/render', { tex });
+      onSave(r.token);
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : 'فرمول ذخیره نشد');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      title="ویرایشگر فرمول"
+      width={760}
+      onClose={onClose}
+      err={err}
+      footer={
+        <>
+          <button onClick={onClose} style={btnGhost}>انصراف</button>
+          <button onClick={save} disabled={!tex.trim() || busy} style={{ ...btnPrimary, opacity: !tex.trim() || busy ? 0.5 : 1 }}>ذخیره‌ی فرمول</button>
+        </>
+      }
+    >
+      {crop ? (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12, color: '#857685' }}>
+          <span>در PDF:</span>
+          <img src={crop} alt="فرمول در PDF" style={{ maxHeight: 64, maxWidth: '80%', background: '#fff', borderRadius: 8, padding: 4, boxShadow: 'inset 0 0 0 1px rgba(42,31,45,.08)' }} />
+        </div>
+      ) : null}
+
+      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+        {FORMULA_GROUPS.map(([g, l]) => (
+          <button key={g} onClick={() => setTab(g)} style={{ height: 30, padding: '0 12px', borderRadius: 15, border: 0, cursor: 'pointer', fontFamily: 'inherit', fontSize: 12.5, fontWeight: tab === g ? 700 : 500, background: tab === g ? 'rgba(194,49,116,.12)' : 'rgba(42,31,45,.05)', color: tab === g ? '#A3245E' : '#4E4250' }}>{l}</button>
+        ))}
+      </div>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', maxHeight: 150, overflowY: 'auto', padding: 2 }}>
+        {(snips?.all[tab] ?? []).map((s, k) => (
+          <span key={k} style={{ position: 'relative', display: 'inline-flex' }}>
+            <button title={s.tex} onClick={() => insert(s.tex)} style={{ minWidth: 40, height: 38, padding: '0 10px', borderRadius: 10, border: 0, cursor: 'pointer', background: '#fff', boxShadow: 'inset 0 0 0 1px rgba(42,31,45,.12)', fontFamily: 'inherit', fontSize: 13, color: '#2A1F2D' }}>
+              <SnipFace s={s} />
+            </button>
+            {k >= builtIn ? (
+              <button aria-label="حذف دکمه" onClick={() => void saveSnips({ ...snips!.custom, [tab]: (snips!.custom[tab] ?? []).filter((_, j) => j !== k - builtIn) })} style={{ position: 'absolute', top: -6, left: -6, width: 18, height: 18, borderRadius: 9, border: 0, background: '#9A2E48', color: '#fff', cursor: 'pointer', fontSize: 11, lineHeight: '18px', padding: 0 }}>×</button>
+            ) : null}
+          </span>
+        ))}
+        {tab === 'custom' && !(snips?.all.custom.length) ? <span style={{ fontSize: 12, color: '#857685' }}>هنوز دکمه‌ای نساختی. یه فرمول بنویس و «افزودن به دکمه‌ها» رو بزن.</span> : null}
+      </div>
+
+      <div dir="ltr" style={{ borderRadius: 12, boxShadow: 'inset 0 0 0 1.5px rgba(194,49,116,.35)', padding: '6px 10px', background: '#fff' }}>
+        <math-field ref={mf as React.Ref<MathfieldElement>} style={{ width: '100%', fontSize: 24, border: 0, outline: 'none' }} />
+      </div>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <button onClick={() => (mf.current?.focus(), window.mathVirtualKeyboard.show())} style={{ ...linkBtn, height: 28 }}><Icon name="keyboard" size={16} />صفحه‌کلید فرمول</button>
+        <button onClick={addMine} disabled={!tex.trim()} style={{ ...linkBtn, height: 28, opacity: tex.trim() ? 1 : 0.45 }}><Icon name="add" size={16} />افزودن به دکمه‌های «{FORMULA_GROUPS.find(([g]) => g === tab)![1]}»</button>
+      </div>
+      <details>
+        <summary style={{ cursor: 'pointer', fontSize: 12.5, color: '#6E5F6F' }}>کد LaTeX (برای شیمی: <code dir="ltr">\ce{'{H2O}'}</code> ، <code dir="ltr">\ce{'{A -> B}'}</code>)</summary>
+        <textarea dir="ltr" value={tex} onChange={(e) => setCode(e.target.value)} style={{ ...input, height: 70, marginTop: 6, padding: '8px 10px', fontFamily: 'ui-monospace, monospace', fontSize: 13, resize: 'vertical' }} />
+      </details>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 48, padding: '8px 12px', borderRadius: 12, background: '#FAF6F9', fontSize: 14 }}>
+        <span style={{ fontSize: 12, color: '#857685' }}>در اپ:</span>
+        <span>متن قبل</span>
+        {prev ? <img src={prev.url} alt="پیش‌نمایش فرمول" style={{ width: prev.w, height: prev.h, verticalAlign: 'middle' }} /> : <span style={{ color: '#857685' }}>…</span>}
+        <span>متن بعد</span>
+      </div>
+    </Dialog>
+  );
+}
+
+/**
+ * Formulas inside a text field: each picture (cut from the PDF or made here) as a chip to open in
+ * the editor, and a button to add a new one at the caret. `field` is the textarea / input, so a
+ * new formula lands where the admin is typing.
+ */
+export function FormulaTools({ value, onChange, field, label }: { value: string; onChange: (v: string) => void; field?: React.RefObject<HTMLTextAreaElement | HTMLInputElement | null>; label?: string }) {
+  const [open, setOpen] = useState<{ token?: string; tex?: string; crop?: string | null } | null>(null);
+  const toks = imgTokens(value);
+  const place = (token: string) => {
+    if (open?.token) return onChange(value.replace(open.token, token));
+    const el = field?.current;
+    const at = el && el.selectionStart != null ? el.selectionStart : value.length;
+    const before = value.slice(0, at), after = value.slice(at);
+    onChange(before + (before && !/\s$/.test(before) ? ' ' : '') + token + (after && !/^\s/.test(after) ? ' ' : '') + after);
+  };
+  return (
+    <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 }}>
+      {label ? <span style={{ color: '#857685' }}>{label}</span> : null}
+      {toks.map((t, k) => (
+        <button key={k} title={t.tex ? 'ویرایش فرمول' : 'نوشتن این تکه به‌صورت فرمول قابل‌ویرایش'} onClick={() => setOpen({ token: t.token, tex: t.tex, crop: t.tex ? null : fileUrl('/uploads/' + t.path) })} style={{ height: 34, padding: '2px 8px', borderRadius: 9, border: 0, cursor: 'pointer', background: '#fff', boxShadow: `inset 0 0 0 1px ${t.tex ? 'rgba(46,132,120,.45)' : 'rgba(42,31,45,.15)'}`, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <img src={fileUrl('/uploads/' + t.path) ?? ''} alt="" style={{ maxHeight: 26, maxWidth: 120 }} />
+          <Icon name={t.tex ? 'edit' : 'functions'} size={14} color={t.tex ? '#2E8478' : '#857685'} />
+        </button>
+      ))}
+      <button onClick={() => setOpen({})} style={{ ...linkBtn, height: 28 }}><Icon name="functions" size={16} />فرمول جدید</button>
+      {open ? <FormulaDialog initial={open.tex ?? ''} crop={open.crop} onClose={() => setOpen(null)} onSave={(tok) => (place(tok), setOpen(null))} /> : null}
+    </div>
+  );
+}

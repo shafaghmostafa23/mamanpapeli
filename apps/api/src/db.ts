@@ -338,7 +338,7 @@ function migrate(db: DB) {
 
 /** «…\n[[img:a|w|h]]\n…» → «… [[img:a|w|h]] …» for pictures no taller than a formula (≤ 90 px) */
 export function inlineFormulas(s: string): string {
-  return s.replace(/(?:\\n|\n)*[ ]*(\[\[img:[^|\]\s]+\|\d+\|(\d+)\]\])[ ]*(?:\\n|\n)*/g, (m, tok: string, h: string, off: number, all: string) => {
+  return s.replace(/(?:\\n|\n)*[ ]*(\[\[img:[^|\]\s]+\|\d+\|(\d+)(?:\|tex=[^\]\s]*)?\]\])[ ]*(?:\\n|\n)*/g, (m, tok: string, h: string, off: number, all: string) => {
     if (Number(h) > 90) return m;
     const before = all.slice(0, off), after = all.slice(off + m.length);
     const lead = before === '' || /["\[]$/.test(before) ? '' : ' ';

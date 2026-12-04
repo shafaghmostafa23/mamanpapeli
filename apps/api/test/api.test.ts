@@ -590,3 +590,15 @@ test('lesson + grade: builder picks one grade, renames keep exams working, delet
   const av2 = (await call('POST', '/builder/availability', { grades: ['دهم', 'یازدهم'], lessons: [] }, st)).body;
   assert.ok(!av2.lessonGrades['زیست']?.includes('دهم') && av2.lessonGrades['زیست'].includes('یازدهم'));
 });
+
+test('formula editor: LaTeX (and \\ce chemistry) → stored SVG token; broken LaTeX is refused', async () => {
+  const owner = await login('09121234567', true);
+  const r = await call('POST', '/admin/formula/render', { tex: '\\ce{2H2 + O2 -> 2H2O}' }, owner);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.match(r.body.token, /^\[\[img:formulas\/[0-9a-f]+\.svg\|\d+\|\d+\|tex=/);
+  const bad = await call('POST', '/admin/formula/render', { tex: '\\frac{1' }, owner);
+  assert.equal(bad.status, 400);
+  const sn = await call('PUT', '/admin/formula/snippets', { custom: [{ label: 'من', tex: 'E=mc^2' }] }, owner);
+  assert.equal(sn.status, 200);
+  assert.equal(sn.body.all.custom.at(-1).tex, 'E=mc^2');
+});

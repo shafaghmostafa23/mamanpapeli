@@ -1,5 +1,5 @@
 // «بانک سؤال»: questions (+ phone preview, add, Excel/PDF import), structure, time/points/weights.
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   COMBO_GRADE,
   DIFFICULTIES,
@@ -30,6 +30,7 @@ import { useAdmin } from '../app';
 import { ApiError, fileUrl, get, post, put, upload } from '../api';
 import { DateFilter, Dialog, Empty, FilterRow, Icon, Labeled, MultiFilter, Seg, btnGhost, btnPrimary, card, input, linkBtn, type DateVal } from '../ui';
 import { PdfModal } from './pdf';
+import { FormulaTools } from '../formula';
 
 const YEARS = Array.from({ length: 22 }, (_, i) => String(1405 - i));
 const wrap: React.CSSProperties = { maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 20, animation: 'adIn .25s ease' };
@@ -481,6 +482,8 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
   const [a, setA] = useState({ kind: 'mcq' as 'mcq' | 'desc', grade: initGrade ?? 'یازدهم', lesson: initLesson ?? struct.lessons[0] ?? '', chapterId: '', topicId: '', text: '', o: ['', '', '', ''], k: null as number | null, list: '', src: '', year: '', diff: '', ans: '', min: '5' });
   const desc = a.kind === 'desc';
   const [fig, setFig] = useState<{ path: string; url: string } | null>(null);
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  const optRefs = [useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null)];
   const [err, setErr] = useState<string | null>(null);
   const upd = (o: Partial<typeof a>) => (setA({ ...a, ...o }), setErr(null));
   const node = struct.tree.find((n) => n.grade === a.grade && n.lesson === a.lesson);
@@ -557,7 +560,8 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
               <Labeled text="سطح دشواری (اختیاری)"><select value={a.diff} onChange={(e) => upd({ diff: e.target.value })} style={sel}><option value="">— نامشخص —</option>{DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}</select></Labeled>
             </div>
           </div>
-          <Labeled text="متن سؤال *"><textarea value={a.text} onChange={(e) => upd({ text: e.target.value })} rows={3} style={{ ...input, height: 'auto', padding: '10px 12px', lineHeight: 1.9, resize: 'vertical' }} /></Labeled>
+          <Labeled text="متن سؤال *"><textarea ref={textRef} value={a.text} onChange={(e) => upd({ text: e.target.value })} rows={3} style={{ ...input, height: 'auto', padding: '10px 12px', lineHeight: 1.9, resize: 'vertical' }} /></Labeled>
+          <FormulaTools label="فرمول:" value={a.text} onChange={(v) => upd({ text: v })} field={textRef} />
           {desc ? (
             <>
               <Labeled text="پاسخ تشریحی * · بعد از «نمایش پاسخ» به دانش‌آموز نشون داده می‌شه">
@@ -573,7 +577,8 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
             {a.o.map((t, j) => (
               <div key={j} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <button onClick={() => upd({ k: j })} style={{ flex: 'none', width: 32, height: 32, borderRadius: '50%', border: 0, background: a.k === j ? '#7CCFC2' : 'rgba(42,31,45,.06)', color: a.k === j ? '#fff' : '#6E5F6F', fontWeight: 700, cursor: 'pointer' }}>{OPTION_LABELS[j]}</button>
-                <input value={t} onChange={(e) => upd({ o: a.o.map((x, i) => (i === j ? e.target.value : x)) })} style={{ ...input, height: 36 }} />
+                <input ref={optRefs[j]} value={t} onChange={(e) => upd({ o: a.o.map((x, i) => (i === j ? e.target.value : x)) })} style={{ ...input, height: 36, flex: 1 }} />
+                <FormulaTools value={t} onChange={(v) => upd({ o: a.o.map((x, i) => (i === j ? v : x)) })} field={optRefs[j]} />
               </div>
             ))}
           </div>

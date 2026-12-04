@@ -21,6 +21,7 @@ import {
   type ProfileRequestDTO,
   type QuestionDTO,
   type StaffDTO,
+  type FormulaSnippets,
 } from '@mp/shared';
 import type { DB } from './db.ts';
 import { j } from './db.ts';
@@ -34,6 +35,8 @@ export interface Settings {
   taxonomy: Taxonomy;
   /** admin overrides of popup / sheet texts (key → text) */
   texts: Record<string, string>;
+  /** the admin's own formula buttons, per group (added after the built-in ones) */
+  formulaSnippets: Partial<FormulaSnippets>;
 }
 const SETTING_DEFAULTS: Settings = {
   support: { tg: 'mamanpapli_support', bale: 'mamanpapli' },
@@ -41,6 +44,7 @@ const SETTING_DEFAULTS: Settings = {
   gradeWeights: DEFAULT_GRADE_WEIGHTS,
   taxonomy: { fields: DEFAULT_FIELDS, grades: [...GRADES], graduate: true },
   texts: {},
+  formulaSnippets: {},
 };
 export function getSetting<K extends keyof Settings>(db: DB, key: K): Settings[K] {
   const r = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;

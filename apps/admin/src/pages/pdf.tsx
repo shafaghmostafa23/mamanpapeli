@@ -8,6 +8,7 @@ import { useAdmin } from '../app';
 import { ApiError, fileUrl, get, post, upload } from '../api';
 import { Dialog, Icon, Labeled, MultiFilter, btnGhost, btnPrimary, input, linkBtn } from '../ui';
 import { GuideTable, QPreview, download } from './bank';
+import { FormulaTools } from '../formula';
 
 interface TreeNode { grade: string; lesson: string; chapters: { id: number; name: string; topics: { id: number; name: string }[] }[] }
 interface Suggestion { chapterId: number; topicId: number | null; score: number }
@@ -66,6 +67,9 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, o
   const [busy, setBusy] = useState(false);
   const [bulk, setBulk] = useState({ grade: '', lesson: '', chapterId: '', topicId: '', difficulty: '', fields: [] as string[] });
   const alive = useRef(true);
+  // the question being edited (one at a time): where a new formula goes in
+  const stemRef = useRef<HTMLTextAreaElement>(null);
+  const optRefs = [useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null)];
   useEffect(() => {
     alive.current = true; // StrictMode mounts twice
     return () => void (alive.current = false);
@@ -317,12 +321,20 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, o
 
         {edit === i && !final ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12, borderRadius: 14, background: '#FAF6F9' }}>
-            <Labeled text="متن سؤال (فرمول‌ها به‌صورت [[img:…]] می‌مونن؛ پاکشون نکن مگه اینکه بخوای با متن جایگزین کنی)"><textarea value={q.text} onChange={(e) => upd(i, { text: e.target.value })} style={area} /></Labeled>
+            <Labeled text="متن سؤال (فرمول‌ها به‌صورت [[img:…]] می‌مونن؛ برای ویرایششون روی تکه‌ی فرمول پایین بزن)"><textarea ref={stemRef} value={q.text} onChange={(e) => upd(i, { text: e.target.value })} style={area} /></Labeled>
+            <FormulaTools label="فرمول‌های متن:" value={q.text} onChange={(v) => upd(i, { text: v })} field={stemRef} />
             <Labeled text="گزاره‌ها (هر خط یکی؛ خالی = ندارد)"><textarea value={q.statements.join('\n')} onChange={(e) => upd(i, { statements: e.target.value.split('\n') })} style={{ ...area, minHeight: 44 }} /></Labeled>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
-              {[0, 1, 2, 3].map((j) => (
-                <input key={j} value={q.options[j] != null ? optText(q.options[j]!) : ''} placeholder={'گزینه‌ی ' + OPTION_LABELS[j]} onChange={(e) => upd(i, { options: [0, 1, 2, 3].map((k) => (k === j ? e.target.value : q.options[k] != null ? optText(q.options[k]!) : '')) })} style={{ ...input, height: 34, fontSize: 13 }} />
-              ))}
+              {[0, 1, 2, 3].map((j) => {
+                const setOpt = (v: string) => upd(i, { options: [0, 1, 2, 3].map((k) => (k === j ? v : q.options[k] != null ? optText(q.options[k]!) : '')) });
+                const cur = q.options[j] != null ? optText(q.options[j]!) : '';
+                return (
+                  <div key={j} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <input ref={optRefs[j]} value={cur} placeholder={'گزینه‌ی ' + OPTION_LABELS[j]} onChange={(e) => setOpt(e.target.value)} style={{ ...input, height: 34, fontSize: 13 }} />
+                    <FormulaTools value={cur} onChange={setOpt} field={optRefs[j]} />
+                  </div>
+                );
+              })}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12.5 }}>
               <span style={{ color: '#6E5F6F' }}>شکل:</span>

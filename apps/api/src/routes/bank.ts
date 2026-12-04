@@ -19,10 +19,12 @@ import {
   type ImportRowError,
   type OptionValue,
   type QuestionInput,
+  mergeSnippets,
 } from '@mp/shared';
 import type { DB } from '../db.ts';
 import { j } from '../db.ts';
 import { bad, makeGuards, notFound, requireArea } from '../core.ts';
+import { FormulaError, saveFormula } from '../formula.ts';
 import { Q_SELECT, adminQuestionDTO, getSetting, lessonFields, lessonId, lessons, questionDTO, setSetting, type QuestionRow } from '../repo.ts';
 import { imageSize, readCapped, writeBuffer, removeUpload, extOf } from '../uploads.ts';
 import { readSheet } from '../sheets.ts';
@@ -364,6 +366,30 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
   app.addHook('preHandler', staff);
   const view = (req: { staff?: unknown }) => requireArea((req as { staff: never }).staff, 'bank', 'view');
   const full = (req: { staff?: unknown }) => requireArea((req as { staff: never }).staff, 'bank', 'full');
+
+  // ---------- formulas ----------
+  /** LaTeX (\\ce{…} for chemistry) → stored SVG picture and its token */
+  app.post('/formula/render', async (req) => {
+    full(req);
+    const b = z.object({ tex: z.string().max(2000) }).parse(req.body);
+    try {
+      return saveFormula(uploadsDir, b.tex);
+    } catch (e) {
+      if (e instanceof FormulaError) throw bad(e.message);
+      throw e;
+    }
+  });
+  app.get('/formula/snippets', async (req) => {
+    view(req);
+    return { custom: getSetting(db, 'formulaSnippets'), all: mergeSnippets(getSetting(db, 'formulaSnippets')) };
+  });
+  app.put('/formula/snippets', async (req) => {
+    full(req);
+    const snip = z.array(z.object({ label: z.string().max(40).optional(), tex: z.string().min(1).max(500) })).max(200);
+    const b = z.object({ math: snip.optional(), physics: snip.optional(), chemistry: snip.optional(), custom: snip.optional() }).parse(req.body);
+    setSetting(db, 'formulaSnippets', b);
+    return { custom: b, all: mergeSnippets(b) };
+  });
 
   // ---------- questions ----------
   const filterSchema = z.object({
