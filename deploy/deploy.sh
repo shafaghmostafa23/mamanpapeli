@@ -41,7 +41,12 @@ if [ -f "$ENVF" ]; then
   fi
 fi
 systemctl restart mamanpapeli-api
-sleep 3
+# the API needs a few seconds to start (TypeScript + the formula renderer): wait up to 60 s
+for i in $(seq 1 30); do
+  if curl -fsS http://127.0.0.1:4000/api/v1/health >/dev/null 2>&1; then break; fi
+  sleep 2
+done
 systemctl is-active mamanpapeli-api
-curl -fsS http://127.0.0.1:4000/api/v1/health && echo
-echo "done"
+if curl -fsS http://127.0.0.1:4000/api/v1/health; then echo; echo "done"; else
+  echo "API did not answer; last log lines:"; journalctl -u mamanpapeli-api -n 30 --no-pager; exit 1
+fi
