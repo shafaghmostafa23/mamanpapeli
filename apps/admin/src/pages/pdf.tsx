@@ -9,6 +9,7 @@ import { ApiError, fileUrl, get, post, upload } from '../api';
 import { Dialog, Icon, Labeled, MultiFilter, btnGhost, btnPrimary, input, linkBtn } from '../ui';
 import { GuideTable, QPreview, download } from './bank';
 import { FormulaTools } from '../formula';
+import { CropDialog } from '../crop';
 
 interface TreeNode { grade: string; lesson: string; chapters: { id: number; name: string; topics: { id: number; name: string }[] }[] }
 interface Suggestion { chapterId: number; topicId: number | null; score: number }
@@ -69,6 +70,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, o
   const alive = useRef(true);
   // the question being edited (one at a time): where a new formula goes in
   const stemRef = useRef<HTMLTextAreaElement>(null);
+  const [figCrop, setFigCrop] = useState<number | null>(null);
   const optRefs = [useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null)];
   useEffect(() => {
     alive.current = true; // StrictMode mounts twice
@@ -339,6 +341,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, o
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12.5 }}>
               <span style={{ color: '#6E5F6F' }}>شکل:</span>
               <label style={{ ...linkBtn, height: 26 }}><Icon name="add_photo_alternate" size={16} />{q.figure ? 'جایگزینی' : 'افزودن'}<input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" onChange={(e) => onFigure(i, e)} style={{ display: 'none' }} /></label>
+              {q.figure ? <button onClick={() => setFigCrop(i)} style={{ ...linkBtn, height: 26 }}><Icon name="crop" size={16} />کراپ شکل</button> : null}
               {q.figure ? <button onClick={() => upd(i, { figure: null, figureUrl: null, hasImage: q.options.some((o) => typeof o === 'string' && o.includes('[[img:')) })} style={{ ...linkBtn, height: 26, color: '#9A2E48' }}>حذف شکل</button> : null}
               <span style={{ color: '#857685' }}>کسر رو مثل ۲/۲۰ بنویس.</span>
             </div>
@@ -385,6 +388,9 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, o
 
   return (
     <Dialog title="ورود سؤال از PDF" width={step === 'up' || step === 'work' ? 820 : 1080} onClose={onClose}>
+      {figCrop != null && items[figCrop]?.figure ? (
+        <CropDialog path={items[figCrop]!.figure!} onClose={() => setFigCrop(null)} onSave={(r) => (upd(figCrop, { figure: r.path, figureUrl: r.url }), setFigCrop(null))} />
+      ) : null}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         {steps.map((t, i) => {
           const on = order === i;

@@ -11,7 +11,7 @@ export type StemPiece =
   | { k: 'text'; t: string }
   | { k: 'crop'; box: Box }
   /** a ready picture (transparent PNG) with its display size at the base text size */
-  | { k: 'png'; buf: Buffer; w: number; h: number };
+  | { k: 'png'; buf: Buffer; w: number; h: number; box?: Box };
 export interface OptPiece {
   text: string;
   /** text with formulas cut out in place (reading order); wins over text/crop when set */

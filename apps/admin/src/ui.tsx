@@ -1,5 +1,6 @@
 // Admin UI kit — styles copied from the v4 prototype.
 import React, { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { MONTHS, daysAgo, fa, j2g, toJalali, type JDate, type AvatarCrop } from '@mp/shared';
 
 export const card: CSSProperties = {
@@ -237,13 +238,22 @@ export function FilterRow({ children }: { children: React.ReactNode }) {
 
 // ---------- modal & toast ----------
 /** Centered dialog: 22×24 padding, 14px gap, 30px close button (prototype modal). */
+// open dialogs, innermost last: Escape closes only the top one
+const dialogStack: symbol[] = [];
 export function Dialog({ title, onClose, width = 440, children, err, footer }: { title: React.ReactNode; onClose: () => void; width?: number; children?: React.ReactNode; err?: string | null; footer?: React.ReactNode }) {
+  const me = useRef(Symbol('dialog'));
   useEffect(() => {
-    const h = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const id = me.current;
+    dialogStack.push(id);
+    return () => void dialogStack.splice(dialogStack.indexOf(id), 1);
+  }, []);
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => e.key === 'Escape' && dialogStack[dialogStack.length - 1] === me.current && onClose();
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
   }, [onClose]);
-  return (
+  // rendered at the end of <body>: a dialog opened from inside another one still covers the screen
+  return createPortal(
     <>
       <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 100, background: 'rgba(42,31,45,.32)', backdropFilter: 'blur(3px)', animation: 'adFade .2s ease' }} />
       <div role="dialog" style={{ position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%,-50%)', zIndex: 101, width: `min(${width}px,calc(100vw - 32px))`, maxHeight: 'calc(100vh - 48px)', overflowY: 'auto', background: '#fff', borderRadius: 20, boxShadow: '0 30px 80px rgba(42,31,45,.22)', padding: '22px 24px', display: 'flex', flexDirection: 'column', gap: 14, animation: 'adPop .22s cubic-bezier(.2,.8,.2,1)' }}>
@@ -257,7 +267,8 @@ export function Dialog({ title, onClose, width = 440, children, err, footer }: {
         {err ? <div style={{ fontSize: 13, color: '#9A2E48' }}>{err}</div> : null}
         {footer ? <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', alignItems: 'center', paddingTop: 4 }}>{footer}</div> : null}
       </div>
-    </>
+    </>,
+    document.body,
   );
 }
 export function Labeled({ text, children }: { text: string; children: React.ReactNode }) {

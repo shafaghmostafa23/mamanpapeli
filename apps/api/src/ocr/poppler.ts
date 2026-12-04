@@ -68,6 +68,14 @@ export async function renderPage(pdfFile: string, page: number, o: RenderOpts): 
   }
 }
 
+/** One page's size in PDF points. */
+export async function pageSize(pdfFile: string, page: number): Promise<{ w: number; h: number }> {
+  const out = (await run('pdfinfo', ['-f', String(page), '-l', String(page), pdfFile], 30_000)).toString('utf8');
+  const m = new RegExp('^Page\\s+' + page + '\\s+size:\\s+([\\d.]+)\\s+x\\s+([\\d.]+)', 'm').exec(out) ?? /^Page size:\s+([\d.]+)\s+x\s+([\d.]+)/m.exec(out);
+  if (!m) throw new Error('pdfinfo: page size not found');
+  return { w: Number(m[1]), h: Number(m[2]) };
+}
+
 /** The PDF's own text layer for one page (empty for scanned pages). */
 export async function pageText(pdfFile: string, page: number): Promise<string> {
   return (await run('pdftotext', ['-layout', '-enc', 'UTF-8', '-f', String(page), '-l', String(page), pdfFile, '-'], 60_000)).toString('utf8');

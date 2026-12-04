@@ -231,7 +231,7 @@ async function readQuestion(g: Gray, hi: Gray, ink: R, page: number, o: ImageBoo
   const png = (r: R): StemPiece => {
     const p = 1;
     const box = { x: r.x - p, y: r.y - p, x2: r.x2 + p, y2: r.y2 + p };
-    return { k: 'png', buf: cutPng(hi, box, HI_DPI / DPI), w: W(box) * scale, h: Hh(box) * scale };
+    return { k: 'png', buf: cutPng(hi, box, HI_DPI / DPI), w: W(box) * scale, h: Hh(box) * scale, box: toPt(box, 0) };
   };
   // a line as its words, right to left, each a small picture: it wraps on a phone like text
   const words = (b: R): StemPiece[] => (Hh(b) > lineH * 1.35 && W(b) < lineH * 8 ? [png(b)] : segsOf(g, b, 4).sort((a, c) => c.x2 - a.x2).map(png));

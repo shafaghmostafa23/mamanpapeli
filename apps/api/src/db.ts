@@ -305,6 +305,10 @@ function migrate(db: DB) {
   add('pdf_imports', 'ocr', "TEXT NOT NULL DEFAULT '[]'"); // JSON OCR text per page
   add('questions', 'fields', "TEXT NOT NULL DEFAULT '[]'"); // JSON string[]; [] = every field
   db.exec('CREATE INDEX IF NOT EXISTS q_kind ON questions(kind)');
+  // where each picture cut from a PDF came from, so the admin can cut it again (bigger or smaller)
+  db.exec(`CREATE TABLE IF NOT EXISTS pdf_crops (
+    path TEXT PRIMARY KEY, import_id INTEGER NOT NULL, page INTEGER NOT NULL,
+    x REAL NOT NULL, y REAL NOT NULL, x2 REAL NOT NULL, y2 REAL NOT NULL)`);
   // five difficulty levels → three
   db.exec(`UPDATE questions SET difficulty = CASE
       WHEN difficulty IN ('آسان','نسبتاً ساده','نسبتاً آسان') THEN 'ساده'

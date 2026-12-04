@@ -5,9 +5,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MathfieldElement, convertLatexToMarkup } from 'mathlive';
 import 'mathlive/static.css';
-import { FORMULA_GROUPS, imgTokens, type FormulaGroup, type FormulaSnippets, type FormulaSnippet } from '@mp/shared';
+import { FORMULA_GROUPS, imgToken, imgTokens, type FormulaGroup, type FormulaSnippets, type FormulaSnippet } from '@mp/shared';
 import { ApiError, fileUrl, get, post, put } from './api';
 import { Dialog, Icon, btnGhost, btnPrimary, input, linkBtn } from './ui';
+import { CropDialog } from './crop';
 
 MathfieldElement.fontsDirectory = import.meta.env.BASE_URL + 'mathlive/fonts/';
 MathfieldElement.soundsDirectory = null;
@@ -174,6 +175,7 @@ export function FormulaDialog({ initial = '', crop, onSave, onClose }: { initial
  */
 export function FormulaTools({ value, onChange, field, label }: { value: string; onChange: (v: string) => void; field?: React.RefObject<HTMLTextAreaElement | HTMLInputElement | null>; label?: string }) {
   const [open, setOpen] = useState<{ token?: string; tex?: string; crop?: string | null } | null>(null);
+  const [crop, setCrop] = useState<string | null>(null);
   const toks = imgTokens(value);
   const place = (token: string) => {
     if (open?.token) return onChange(value.replace(open.token, token));
@@ -186,13 +188,34 @@ export function FormulaTools({ value, onChange, field, label }: { value: string;
     <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 }}>
       {label ? <span style={{ color: '#857685' }}>{label}</span> : null}
       {toks.map((t, k) => (
-        <button key={k} title={t.tex ? 'ویرایش فرمول' : 'نوشتن این تکه به‌صورت فرمول قابل‌ویرایش'} onClick={() => setOpen({ token: t.token, tex: t.tex, crop: t.tex ? null : fileUrl('/uploads/' + t.path) })} style={{ height: 34, padding: '2px 8px', borderRadius: 9, border: 0, cursor: 'pointer', background: '#fff', boxShadow: `inset 0 0 0 1px ${t.tex ? 'rgba(46,132,120,.45)' : 'rgba(42,31,45,.15)'}`, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          <img src={fileUrl('/uploads/' + t.path) ?? ''} alt="" style={{ maxHeight: 26, maxWidth: 120 }} />
-          <Icon name={t.tex ? 'edit' : 'functions'} size={14} color={t.tex ? '#2E8478' : '#857685'} />
-        </button>
+        <span key={k} style={{ height: 36, padding: '2px 4px 2px 8px', borderRadius: 9, background: '#fff', boxShadow: `inset 0 0 0 1px ${t.tex ? 'rgba(46,132,120,.45)' : 'rgba(42,31,45,.15)'}`, display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+          <img src={fileUrl('/uploads/' + t.path) ?? ''} alt="" style={{ maxHeight: 28, maxWidth: 140 }} />
+          {!t.tex ? <ChipBtn icon="crop" title="کراپ" onClick={() => setCrop(t.token)} /> : null}
+          <ChipBtn icon={t.tex ? 'edit' : 'functions'} title={t.tex ? 'ویرایش فرمول' : 'نوشتن به‌صورت فرمول'} color={t.tex ? '#2E8478' : undefined} onClick={() => setOpen({ token: t.token, tex: t.tex, crop: t.tex ? null : fileUrl('/uploads/' + t.path) })} />
+          <ChipBtn icon="close" title="حذف" color="#9A2E48" onClick={() => onChange(value.replace(t.token, '').replace(/ {2,}/g, ' '))} />
+        </span>
       ))}
       <button onClick={() => setOpen({})} style={{ ...linkBtn, height: 28 }}><Icon name="functions" size={16} />فرمول جدید</button>
       {open ? <FormulaDialog initial={open.tex ?? ''} crop={open.crop} onClose={() => setOpen(null)} onSave={(tok) => (place(tok), setOpen(null))} /> : null}
+      {crop ? (() => {
+        const t = toks.find((x) => x.token === crop);
+        if (!t) return null;
+        return (
+          <CropDialog
+            path={t.path}
+            onClose={() => setCrop(null)}
+            onSave={(r) => (onChange(value.replace(t.token, imgToken(r.path, t.w * r.fw, t.h * r.fh))), setCrop(null))}
+          />
+        );
+      })() : null}
     </div>
+  );
+}
+
+function ChipBtn({ icon, title, onClick, color = '#857685' }: { icon: string; title: string; onClick: () => void; color?: string }) {
+  return (
+    <button type="button" title={title} aria-label={title} onClick={onClick} style={{ width: 26, height: 26, borderRadius: 7, border: 0, background: 'transparent', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}>
+      <Icon name={icon} size={16} color={color} />
+    </button>
   );
 }

@@ -225,7 +225,9 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
   const crop = async (page: number, b: Box, dpi = CROP_DPI, format: 'png' | 'jpeg' = 'png') => {
     const k = dpi / 72;
     const buf = await renderPage(pdfFile, page, { dpi, format, crop: { x: Math.max(0, b.x * k), y: Math.max(0, b.y * k), w: (b.x2 - b.x) * k, h: (b.y2 - b.y) * k } });
-    return writeBuffer(uploadsDir, 'figures', buf, format === 'png' ? '.png' : '.jpg');
+    const p = writeBuffer(uploadsDir, 'figures', buf, format === 'png' ? '.png' : '.jpg');
+    rememberCrop(db, p, id, page, b);
+    return p;
   };
   const token = async (page: number, b: Box, unit = PX_PER_PT) => imgToken(await crop(page, b), (b.x2 - b.x) * unit, (b.y2 - b.y) * unit);
 
@@ -248,7 +250,12 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
         const n = q.numRead && q.numRead > lastNum && q.numRead <= lastNum + 3 ? q.numRead : lastNum + 1;
         lastNum = n;
         try {
-          items.push({ ...(await bookletItem({ ...q, srcNum: n }, heading, meta, lessonNames, crop, token, (buf) => writeBuffer(uploadsDir, 'figures', buf, '.png'))), _order: order++ });
+          const savePng = (buf: Buffer, box?: Box) => {
+            const p = writeBuffer(uploadsDir, 'figures', buf, '.png');
+            if (box) rememberCrop(db, p, id, q.page, box);
+            return p;
+          };
+          items.push({ ...(await bookletItem({ ...q, srcNum: n }, heading, meta, lessonNames, crop, token, savePng)), _order: order++ });
         } catch (e) {
           items.push({ page: p, grade: meta.grade, lesson: meta.lesson, text: '', statements: [], options: [], cols: null, figure: null, answer: null, explanation: '', srcNum: n, warnings: ['خوندن این سؤال انجام نشد: ' + String((e as Error).message).slice(0, 120)], _order: order++ });
         }
@@ -346,14 +353,14 @@ async function bookletItem(
   lessonNames: string[],
   crop: (page: number, b: Box, dpi?: number, format?: 'png' | 'jpeg') => Promise<string>,
   token: (page: number, b: Box, unit?: number) => Promise<string>,
-  savePng?: (buf: Buffer) => string,
+  savePng?: (buf: Buffer, box?: Box) => string,
 ): Promise<ImportItem> {
   // formulas sit inside the sentence, scaled to the text; whole figures keep their own size
   const line = async (ps: StemPiece[]) => {
     const parts: string[] = [];
     for (const pc of ps) {
       if (pc.k === 'text') parts.push(pc.t);
-      else if (pc.k === 'png') parts.push(savePng ? (pc.h > 90 ? '\n' : '') + imgToken(savePng(pc.buf), pc.w, pc.h) + (pc.h > 90 ? '\n' : '') : '');
+      else if (pc.k === 'png') parts.push(savePng ? (pc.h > 90 ? '\n' : '') + imgToken(savePng(pc.buf, pc.box), pc.w, pc.h) + (pc.h > 90 ? '\n' : '') : '');
       else {
         const tall = (pc.box.y2 - pc.box.y) * (q.unit ?? PX_PER_PT) > 90;
         parts.push(tall ? '\n' + (await token(q.page, pc.box)) + '\n' : await token(q.page, pc.box, q.unit));
@@ -401,4 +408,9 @@ async function bookletItem(
     srcImage,
     heading,
   };
+}
+
+/** Remembers where a picture was cut from (PDF points), so it can be cut again from the PDF. */
+export function rememberCrop(db: DB, path: string, importId: number, page: number, b: Box) {
+  db.prepare('INSERT OR REPLACE INTO pdf_crops(path, import_id, page, x, y, x2, y2) VALUES (?,?,?,?,?,?,?)').run(path, importId, page, b.x, b.y, b.x2, b.y2);
 }

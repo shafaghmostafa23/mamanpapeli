@@ -28,13 +28,14 @@ import { FormulaError, saveFormula } from '../formula.ts';
 import { Q_SELECT, adminQuestionDTO, getSetting, lessonFields, lessonId, lessons, questionDTO, setSetting, type QuestionRow } from '../repo.ts';
 import { imageSize, readCapped, writeBuffer, removeUpload, extOf } from '../uploads.ts';
 import { readSheet } from '../sheets.ts';
+import fs from 'node:fs';
 import path from 'node:path';
 import { extractPdf, type ExtractedQuestion } from '../pdf.ts';
 import type { Config } from '../core.ts';
 import { engineOf, getOcrSettings } from '../ocr/config.ts';
-import { parsePageList, startOcrJob, type ImportItem, type ImportMeta } from '../ocr/jobs.ts';
+import { parsePageList, rememberCrop, startOcrJob, type ImportItem, type ImportMeta } from '../ocr/jobs.ts';
 import { bankKeys, normKey, suggestChapters } from '../ocr/lessons.ts';
-import { pageCount, PopplerMissing } from '../ocr/poppler.ts';
+import { pageCount, pageSize, renderPage, PopplerMissing } from '../ocr/poppler.ts';
 
 const optionSchema = z.union([z.string(), z.tuple([z.string(), z.string()])]);
 const questionSchema = z.object({
@@ -501,6 +502,55 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
   });
 
   /** Figure upload: PNG/JPG/WebP/SVG, width 600–1200px, ratio ≤ 2:1, ≤ 800KB. */
+  // ---------- cutting a PDF picture again ----------
+  const cropSource = (p: string) => {
+    const r = db.prepare('SELECT c.*, i.path pdf FROM pdf_crops c JOIN pdf_imports i ON i.id = c.import_id WHERE c.path = ?').get(p) as
+      | { import_id: number; page: number; x: number; y: number; x2: number; y2: number; pdf: string }
+      | undefined;
+    if (!r) return null;
+    const pdf = path.resolve(uploadsDir, r.pdf);
+    return fs.existsSync(pdf) ? { ...r, pdf } : null;
+  };
+  /** the area around a picture on its PDF page, to draw a new box on */
+  app.get('/crops/context', async (req) => {
+    full(req);
+    const p = String((req.query as { path?: string }).path ?? '');
+    const src = cropSource(p);
+    if (!src) throw notFound('این تصویر از PDF نیست یا فایل PDFش دیگه نیست.');
+    const size = await pageSize(src.pdf, src.page);
+    const bw = src.x2 - src.x, bh = src.y2 - src.y;
+    const padX = Math.max(60, bw * 0.6), padY = Math.max(36, bh * 0.8);
+    const ctx = { x: Math.max(0, src.x - padX), y: Math.max(0, src.y - padY), x2: Math.min(size.w, src.x2 + padX), y2: Math.min(size.h, src.y2 + padY) };
+    const dpi = 170, k = dpi / 72;
+    const png = await renderPage(src.pdf, src.page, { dpi, format: 'png', crop: { x: ctx.x * k, y: ctx.y * k, w: (ctx.x2 - ctx.x) * k, h: (ctx.y2 - ctx.y) * k } });
+    return { image: 'data:image/png;base64,' + png.toString('base64'), ctx, box: { x: src.x, y: src.y, x2: src.x2, y2: src.y2 }, page: { w: size.w, h: size.h } };
+  });
+  /** cuts the picture again with a new box (PDF points), at full quality */
+  app.post('/crops/recut', async (req) => {
+    full(req);
+    const b = z.object({ path: z.string(), box: z.object({ x: z.number(), y: z.number(), x2: z.number(), y2: z.number() }) }).parse(req.body);
+    const src = cropSource(b.path);
+    if (!src) throw notFound('این تصویر از PDF نیست یا فایل PDFش دیگه نیست.');
+    const size = await pageSize(src.pdf, src.page);
+    const box = { x: Math.max(0, Math.min(b.box.x, b.box.x2)), y: Math.max(0, Math.min(b.box.y, b.box.y2)), x2: Math.min(size.w, Math.max(b.box.x, b.box.x2)), y2: Math.min(size.h, Math.max(b.box.y, b.box.y2)) };
+    if (box.x2 - box.x < 2 || box.y2 - box.y < 2) throw bad('کادر خیلی کوچیکه.');
+    const k = 220 / 72;
+    const png = await renderPage(src.pdf, src.page, { dpi: 220, format: 'png', crop: { x: box.x * k, y: box.y * k, w: (box.x2 - box.x) * k, h: (box.y2 - box.y) * k } });
+    const np = writeBuffer(uploadsDir, 'figures', png, '.png');
+    rememberCrop(db, np, src.import_id, src.page, box);
+    return { path: np, url: '/uploads/' + np, box };
+  });
+  /** a picture cut in the browser (pictures with no PDF behind them can only be made smaller) */
+  app.post('/crops/upload', async (req) => {
+    full(req);
+    const f = await req.file();
+    if (!f || f.mimetype !== 'image/png') throw bad('فقط PNG.');
+    const buf = await readCapped(f, 3 * 1048576, 'حجم تصویر زیاده.');
+    if (!imageSize(buf)) throw bad('تصویر خونده نشد.');
+    const p = writeBuffer(uploadsDir, 'figures', buf, '.png');
+    return { path: p, url: '/uploads/' + p };
+  });
+
   app.post('/figures', async (req) => {
     full(req);
     const f = await req.file();
