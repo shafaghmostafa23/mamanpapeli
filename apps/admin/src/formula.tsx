@@ -6,7 +6,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MathfieldElement, convertLatexToMarkup } from 'mathlive';
 import 'mathlive/static.css';
 import { FORMULA_GROUPS, imgToken, imgTokens, type FormulaGroup, type FormulaSnippets, type FormulaSnippet } from '@mp/shared';
-import { ApiError, fileUrl, get, post, put } from './api';
+import { ApiError, fileUrl, get, post, put, upload } from './api';
 import { Dialog, Icon, btnGhost, btnPrimary, input, linkBtn } from './ui';
 import { CropDialog } from './crop';
 
@@ -176,7 +176,45 @@ export function FormulaDialog({ initial = '', crop, onSave, onClose }: { initial
 export function FormulaTools({ value, onChange, field, label }: { value: string; onChange: (v: string) => void; field?: React.RefObject<HTMLTextAreaElement | HTMLInputElement | null>; label?: string }) {
   const [open, setOpen] = useState<{ token?: string; tex?: string; crop?: string | null } | null>(null);
   const [crop, setCrop] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const pick = useRef<HTMLInputElement | null>(null);
   const toks = imgTokens(value);
+  // a picture from the admin's computer, placed at the caret like a formula
+  const addPicture = async (f: File | undefined) => {
+    if (!f) return;
+    setErr(null);
+    if (!/^image\/(png|jpeg|webp|gif|svg\+xml)$/.test(f.type)) return setErr('فقط عکس (PNG، JPG، WebP یا SVG).');
+    setBusy(true);
+    const src = URL.createObjectURL(f);
+    try {
+      const im = await new Promise<HTMLImageElement>((ok, no) => {
+        const x = new Image();
+        x.onload = () => ok(x);
+        x.onerror = () => no(new Error('img'));
+        x.src = src;
+      });
+      const nw = im.naturalWidth || 300, nh = im.naturalHeight || 150;
+      // stored as PNG, at most 1600 px wide
+      const k = Math.min(1, 1600 / nw);
+      const cv = document.createElement('canvas');
+      cv.width = Math.max(1, Math.round(nw * k));
+      cv.height = Math.max(1, Math.round(nh * k));
+      cv.getContext('2d')!.drawImage(im, 0, 0, cv.width, cv.height);
+      const blob = await new Promise<Blob>((ok, no) => cv.toBlob((b) => (b ? ok(b) : no(new Error('png'))), 'image/png'));
+      if (blob.size > 3 * 1048576) throw new ApiError(400, 'حجم عکس زیاده (حداکثر ۳ مگابایت).');
+      const r = await upload<{ path: string }>('/crops/upload', new File([blob], 'picture.png', { type: 'image/png' }));
+      // shown size in the question: as big as it is, but no wider than 320 and no taller than 200
+      const d = Math.min(1, 320 / nw, 200 / nh);
+      place(imgToken(r.path, Math.max(8, Math.round(nw * d)), Math.max(8, Math.round(nh * d))));
+    } catch (x) {
+      setErr(x instanceof ApiError ? x.message : 'عکس اضافه نشد.');
+    } finally {
+      URL.revokeObjectURL(src);
+      setBusy(false);
+      if (pick.current) pick.current.value = '';
+    }
+  };
   const place = (token: string) => {
     if (open?.token) return onChange(value.replace(open.token, token));
     const el = field?.current;
@@ -195,7 +233,10 @@ export function FormulaTools({ value, onChange, field, label }: { value: string;
           <ChipBtn icon="close" title="حذف" color="#9A2E48" onClick={() => onChange(value.replace(t.token, '').replace(/ {2,}/g, ' '))} />
         </span>
       ))}
-      <button onClick={() => setOpen({})} style={{ ...linkBtn, height: 28 }}><Icon name="functions" size={16} />فرمول جدید</button>
+      <button type="button" onClick={() => setOpen({})} style={{ ...linkBtn, height: 28 }}><Icon name="functions" size={16} />فرمول جدید</button>
+      <button type="button" onClick={() => pick.current?.click()} disabled={busy} style={{ ...linkBtn, height: 28, opacity: busy ? 0.5 : 1 }}><Icon name="add_photo_alternate" size={16} />{busy ? 'در حال آپلود…' : 'عکس جدید'}</button>
+      <input ref={pick} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" style={{ display: 'none' }} onChange={(e) => void addPicture(e.target.files?.[0])} />
+      {err ? <span style={{ color: '#9A2E48' }}>{err}</span> : null}
       {open ? <FormulaDialog initial={open.tex ?? ''} crop={open.crop} onClose={() => setOpen(null)} onSave={(tok) => (place(tok), setOpen(null))} /> : null}
       {crop ? (() => {
         const t = toks.find((x) => x.token === crop);

@@ -80,18 +80,20 @@ test('booklet page: questions, heading, options, statements, figure, formula', a
   const qs = bp!.questions;
   assert.deepEqual(qs.map((q) => q.srcNum), [1, 2, 3]);
   assert.ok(qs.every((q) => q.heading === 'فیزیک ۳'));
-  // 1: four options in one row
-  assert.deepEqual(qs[0]!.options.map((o) => o.text), ['۲', '۵', '۱۰', '۲۰']);
-  assert.match((qs[0]!.stem[0] as { t: string }).t, /^جسمی به جرم ۲ کیلوگرم/);
+  // 1: four options in one row; numbers stay pictures cut from the PDF (their order can't get mixed up)
+  assert.equal(qs[0]!.options.length, 4);
+  assert.ok(qs[0]!.options.every((o) => o.crop && !o.text));
+  assert.match((qs[0]!.stem[0] as { t: string }).t, /^جسمی به جرم$/);
+  assert.equal(qs[0]!.stem[1]!.k, 'crop');
   // 2: statements and a figure beside them
   assert.equal(qs[1]!.statements.length, 3);
   assert.match((qs[1]!.statements[0]![0] as { t: string }).t, /^نیروی وزن همیشه/);
   assert.ok(qs[1]!.figure && qs[1]!.hasImage);
   assert.deepEqual(qs[1]!.options.map((o) => o.text), ['یک', 'دو', 'سه', 'صفر']);
-  // 3: a typeset unit becomes a crop between two text runs; stacked options become fractions
+  // 3: a typeset unit becomes a crop between two text runs; stacked options stay pictures
   assert.ok(qs[2]!.hasFormula && !qs[2]!.hasImage);
-  assert.deepEqual(qs[2]!.stem.map((p) => p.k), ['text', 'crop', 'text']);
-  assert.deepEqual(qs[2]!.options.slice(0, 2).map((o) => o.frac), [['۱', '۲'], ['۳', '۴']]);
+  assert.ok(qs[2]!.stem.some((p) => p.k === 'crop') && qs[2]!.stem[0]!.k === 'text');
+  assert.ok(qs[2]!.options.slice(0, 2).every((o) => o.crop && !o.frac));
 });
 
 test('admin flow: import a text PDF with no OCR engine, stats, key, duplicates block approval', async () => {
@@ -126,10 +128,10 @@ test('admin flow: import a text PDF with no OCR engine, stats, key, duplicates b
     // OCR engine is «none» (the default): the text layer alone is enough
     assert.equal((await req('GET', '/settings/ocr', undefined, owner)).body.engine, 'none');
     const st = await run();
-    assert.deepEqual(st.stats, { total: 3, withImage: 1, withFormula: 1, both: 0, warnings: 0, duplicates: 0, textPages: 1, ocrPages: 0 });
+    assert.deepEqual(st.stats, { total: 3, withImage: 1, withFormula: 2, both: 0, warnings: 0, duplicates: 0, textPages: 1, ocrPages: 0 });
     assert.ok(st.items.every((q: { lesson: string; grade: string }) => q.lesson === 'فیزیک' && q.grade === 'دوازدهم'));
     const q3 = st.items[2];
-    assert.equal(textBlocks(q3.text).filter((b) => b.k === 'img').length, 1);
+    assert.ok(textBlocks(q3.text).filter((b) => b.k === 'img').length >= 1);
     const img = textBlocks(q3.text).find((b) => b.k === 'img') as { path: string };
     assert.ok(fs.existsSync(path.join(cfg.uploadsDir, img.path)), 'formula crop saved');
     assert.ok(st.items[1].figureUrl && fs.existsSync(path.join(cfg.uploadsDir, st.items[1].figure)));
@@ -149,7 +151,8 @@ test('admin flow: import a text PDF with no OCR engine, stats, key, duplicates b
     assert.equal(ok.body.created, 3);
     const saved = db.prepare("SELECT text, options, difficulty FROM questions WHERE pdf_import = ? ORDER BY id").all(st.id) as { text: string; options: string; difficulty: string }[];
     assert.match(saved[2]!.text, /\[\[img:figures\/[0-9a-f]+\.png\|\d+\|\d+\]\]/);
-    assert.deepEqual(JSON.parse(saved[2]!.options).slice(0, 2), [['۱', '۲'], ['۳', '۴']]);
+    // printed fractions are stored as pictures cut from the PDF
+    assert.ok(JSON.parse(saved[2]!.options).slice(0, 2).every((o: unknown) => typeof o === 'string' && /^\[\[img:/.test(o)));
 
     // the same PDF again: every question is flagged and approval is refused
     const again = await run();
@@ -164,7 +167,7 @@ test('admin flow: import a text PDF with no OCR engine, stats, key, duplicates b
     const payload = Buffer.concat([Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="engine"\r\n\r\ntext\r\n--${b}\r\nContent-Disposition: form-data; name="file"; filename="b.pdf"\r\nContent-Type: application/pdf\r\n\r\n`), fs.readFileSync(FIXTURE), Buffer.from(`\r\n--${b}--\r\n`)]);
     const lt = await app.inject({ method: 'POST', url: '/api/v1/admin/settings/ocr/test', payload, headers: { 'content-type': `multipart/form-data; boundary=${b}`, authorization: 'Bearer ' + owner } });
     assert.equal(lt.statusCode, 200, lt.body);
-    assert.deepEqual(lt.json().raw.booklet, { questions: 3, withImage: 1, withFormula: 1 });
+    assert.deepEqual(lt.json().raw.booklet, { questions: 3, withImage: 1, withFormula: 2 });
 
     // Mistral needs its own key; it's write-only like Farazin's
     const s0 = (await req('GET', '/settings/ocr', undefined, owner)).body;

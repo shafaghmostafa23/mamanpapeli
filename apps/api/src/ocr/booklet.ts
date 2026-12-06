@@ -354,15 +354,9 @@ function parseRegion(num: number, page: number, heading: string | null, words: T
       if (!ws.length) return o;
       const bs = bands(ws, H);
       if (bs.length === 1 && bs[0]!.stacked) {
-        const rows = [...ws].sort((a, b) => cy(a) - cy(b));
-        const mid = (cy(rows[0]!) + cy(rows[rows.length - 1]!)) / 2;
-        const num = rows.filter((w) => cy(w) < mid);
-        const den = rows.filter((w) => cy(w) >= mid);
-        const nt = textOf(num);
-        const dt = textOf(den);
+        // a printed fraction stays a picture, exactly as in the PDF
         q.hasFormula = true;
-        if (num.length && den.length && nt.length <= 6 && dt.length <= 6 && !/\s/.test(nt + dt)) o.frac = [nt, dt];
-        else o.crop = pad(union(ws), 2);
+        o.crop = pad(union(ws), 2);
         return o;
       }
       if (bs.some((b) => b.stacked)) {
@@ -456,6 +450,8 @@ export function splitFormulaBand(words: TLWord[], H: number): StemPiece[] {
 }
 
 const MATHY = /[A-Za-z\u0370-\u03FF→←↔⃗√∑∫∆×÷±≤≥∞=<>^_|°′″‘’'\u2032]/;
+/** numbers are kept as pictures cut from the PDF: their digits, slashes and brackets in RTL text get reordered as text */
+const DIGIT = /[0-9۰-۹٠-٩]/;
 
 /**
  * One visual line → its Persian text as text and every formula run (Latin letters, units, symbols,
@@ -471,7 +467,7 @@ export function inlineLine(words: TLWord[], H: number): StemPiece[] {
     else rows.push([w]);
   }
   const main = new Set(rows.reduce((a, b) => (b.length > a.length ? b : a), rows[0]!));
-  const isMath = (w: TLWord) => !main.has(w) || hgt(w) < H * 0.75 || !!w.script || (!isRtlWord(w.t) && MATHY.test(w.t));
+  const isMath = (w: TLWord) => !main.has(w) || hgt(w) < H * 0.75 || !!w.script || (!isRtlWord(w.t) && (MATHY.test(w.t) || DIGIT.test(w.t)));
   const seeds = words.filter(isMath);
   const regions: TLWord[][] = [];
   for (const w of seeds.sort((a, b) => a.x - b.x)) {
