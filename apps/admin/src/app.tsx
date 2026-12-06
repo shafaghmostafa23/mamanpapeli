@@ -1,7 +1,7 @@
 // Admin shell: auth, sidebar navigation (hash routes), header, toast and «پروفایل من».
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { type StaffDTO, type AccessArea, en, fa } from '@mp/shared';
-import { ApiError, fileUrl, get, getToken, patch, post, setToken, setUnauthorizedHandler, upload } from './api';
+import { ApiError, fileUrl, get, getToken, patch, post, put, setToken, setUnauthorizedHandler, upload } from './api';
 import { Avatar, Dialog, Icon, Labeled, Toast, btnGhost, btnPrimary, input, linkBtn } from './ui';
 
 export type Page = 'dash' | 'mentees' | 'students' | 'student' | 'comp' | 'bank' | 'app' | 'team';
@@ -149,6 +149,7 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
 function MeModal({ onClose }: { onClose: () => void }) {
   const { me, setMe, toast } = useAdmin();
   const [d, setD] = useState({ name: me.name, tg: me.tg, bale: me.bale });
+  const [pwd, setPwd] = useState({ old: '', next: '', confirm: '' });
   const [photo, setPhoto] = useState<File | null>(null);
   const [removePhoto, setRemove] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -157,6 +158,10 @@ function MeModal({ onClose }: { onClose: () => void }) {
   const save = async () => {
     if (!d.name.trim()) return setErr('اسم رو بنویس.');
     try {
+      if (pwd.old || pwd.next || pwd.confirm) {
+        const r = await put<{ token: string }>('/me/password', pwd);
+        setToken(r.token);
+      }
       let m = await patch<StaffDTO>('/me', { ...d, removePhoto });
       if (photo) m = await upload<StaffDTO>('/me/photo', photo);
       setMe(m);
@@ -193,6 +198,15 @@ function MeModal({ onClose }: { onClose: () => void }) {
         <Labeled text="آیدی بله"><input value={d.bale} onChange={(e) => setD({ ...d, bale: clean(e.target.value) })} style={{ ...input, direction: 'ltr', textAlign: 'left' }} /></Labeled>
       </div>
       <div style={{ fontSize: 12, color: '#857685', lineHeight: 1.8 }}>شاگردهات در اپ، بخش «منتور من»، عکس و اسمت رو می‌بینن و می‌تونن از داخل اپ، تلگرام یا بله بهت پیام بدن.</div>
+      <details>
+        <summary style={{ cursor: 'pointer', fontSize: 13.5, fontWeight: 700 }}>تغییر رمز عبور</summary>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>
+          <Labeled text="رمز فعلی"><input type="password" autoComplete="current-password" value={pwd.old} onChange={(e) => setPwd({ ...pwd, old: e.target.value })} style={input} /></Labeled>
+          <Labeled text="رمز جدید (حداقل ۸ کاراکتر)"><input type="password" autoComplete="new-password" value={pwd.next} onChange={(e) => setPwd({ ...pwd, next: e.target.value })} style={input} /></Labeled>
+          <Labeled text="تکرار رمز جدید"><input type="password" autoComplete="new-password" value={pwd.confirm} onChange={(e) => setPwd({ ...pwd, confirm: e.target.value })} style={input} /></Labeled>
+          <div style={{ fontSize: 12, color: '#857685' }}>با «ذخیره» رمز عوض می‌شه و از دستگاه‌های دیگه خارج می‌شی.</div>
+        </div>
+      </details>
     </Dialog>
   );
 }

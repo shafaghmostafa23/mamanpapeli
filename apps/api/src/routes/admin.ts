@@ -124,6 +124,17 @@ export default async function adminRoutes(app: FastifyInstance, { db, uploadsDir
       if (b.removePhoto) db.prepare('UPDATE staff SET photo = NULL WHERE id = ?').run(req.staff!.id);
       return staffDTO(getStaff(req.staff!.id));
     });
+    /** own password: the current one, then the new one twice; other devices are signed out */
+    r.put('/me/password', async (req) => {
+      const b = z.object({ old: z.string(), next: z.string(), confirm: z.string() }).parse(req.body);
+      const s = db.prepare('SELECT * FROM staff WHERE id = ?').get(req.staff!.id) as StaffRow;
+      if (!s.pass_hash || !(await bcrypt.compare(pw(b.old), s.pass_hash))) throw bad('رمز فعلی درست نیست.');
+      if (pw(b.next).length < 8) throw bad('رمز جدید حداقل ۸ کاراکتر باشه.');
+      if (b.next !== b.confirm) throw bad('تکرار رمز جدید یکی نیست.');
+      if (b.next === b.old) throw bad('رمز جدید با رمز فعلی یکیه.');
+      db.prepare('UPDATE staff SET pass_hash = ?, token_ver = token_ver + 1 WHERE id = ?').run(await bcrypt.hash(pw(b.next), 10), s.id);
+      return { token: sign(getStaff(s.id)) };
+    });
     r.post('/me/photo', async (req) => {
       const f = await req.file();
       if (!f || !f.mimetype.startsWith('image/')) throw bad('فقط تصویر');
