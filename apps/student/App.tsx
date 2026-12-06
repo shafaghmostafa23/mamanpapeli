@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { I18nManager, Platform, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
@@ -33,6 +33,7 @@ import {
   FilterSheet,
   FinishSheet,
   ForgotSheet,
+  InstallSheet,
   NavSheet,
   Prep,
   PtsInfoSheet,
@@ -42,6 +43,7 @@ import {
 } from './src/sheets/Sheets';
 import { emptyFilter, filterChips } from './src/filters';
 import { Sheet } from './src/ui/kit';
+import { markOffered, shouldAutoOffer } from './src/install';
 
 // RTL everywhere. Left/right style props stay physical (matching the CSS of the design);
 // flex rows and text follow the RTL direction.
@@ -62,6 +64,17 @@ function Root() {
   const [bpTarget, setBpTarget] = useState<'su' | 'ed'>('su');
   const [birthSu, setBirthSu] = useState<JDate | null>(null);
   const [birthEd, setBirthEd] = useState<JDate | null>(null);
+
+  // web: offer «add to home screen» / the Android app a little after reaching home (every few days)
+  const atHome = s.booted && !!s.me && s.screen === 'home' && !s.sheet;
+  useEffect(() => {
+    if (!atHome || !shouldAutoOffer()) return;
+    const t = setTimeout(() => {
+      markOffered();
+      set({ sheet: 'install' });
+    }, 2500);
+    return () => clearTimeout(t);
+  }, [atHome, set]);
 
   if (!s.booted) return <BusyOverlay msg="کمی صبر کن…" />;
 
@@ -115,6 +128,7 @@ function Root() {
         />
       ) : null}
       {sh === 'forgot' ? <ForgotSheet /> : null}
+      {sh === 'install' ? <InstallSheet /> : null}
       {sh === 'nav' && s.session ? <NavSheet /> : null}
       {sh === 'finish' && s.session ? <FinishSheet /> : null}
       {sh === 'timeup' && s.session ? <TimeUpSheet /> : null}

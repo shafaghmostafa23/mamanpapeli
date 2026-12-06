@@ -27,7 +27,7 @@ import { tr } from './i18n';
 export type Screen = BgKey;
 export type SheetKey =
   | null | 'builder' | 'prep' | 'filter' | 'birth' | 'forgot' | 'nav' | 'finish' | 'timeup'
-  | 'exLessons' | 'exMore' | 'ptsInfo' | 'compInfo' | 'compHistory';
+  | 'exLessons' | 'exMore' | 'ptsInfo' | 'compInfo' | 'compHistory' | 'install';
 
 export interface DateFilter { date: 'all' | '0' | '7' | '30' | 'custom'; cr: { from: JDate; to: JDate }; grades: string[]; lessons: string[] }
 
@@ -249,8 +249,7 @@ function useAppState() {
 
   // ---------- android back ----------
   useEffect(() => {
-    if (Platform.OS === 'web') return;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+    const onBack = () => {
       const st = ref.current;
       if (st.sheet && st.sheet !== 'timeup') {
         set({ sheet: null });
@@ -265,7 +264,14 @@ function useAppState() {
         return true;
       }
       return false;
-    });
+    };
+    if (Platform.OS === 'web') {
+      // the Android app (WebView) asks the page first; false = nothing to close, leave the app
+      const w = window as unknown as { __mpBack?: () => boolean };
+      w.__mpBack = onBack;
+      return () => void delete w.__mpBack;
+    }
+    const sub = BackHandler.addEventListener('hardwareBackPress', onBack);
     return () => sub.remove();
   }, [go, set]);
 

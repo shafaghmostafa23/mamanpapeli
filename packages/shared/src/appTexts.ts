@@ -1302,6 +1302,10 @@ export const APP_TEXTS: { page: string; text: string }[] = [
  },
  {
   "page": "profile",
+  "text": "نصب اپ روی گوشی"
+ },
+ {
+  "page": "profile",
   "text": "نمایش عکس ذخیره شد"
  },
  {
@@ -1434,6 +1438,10 @@ export const APP_TEXTS: { page: string; text: string }[] = [
  },
  {
   "page": "common",
+  "text": "(مربع با فلش رو به بالا) رو بزن. اگه نبود، اول"
+ },
+ {
+  "page": "common",
   "text": "آروم و بی‌استرس جواب بده"
  },
  {
@@ -1450,7 +1458,35 @@ export const APP_TEXTS: { page: string; text: string }[] = [
  },
  {
   "page": "common",
+  "text": "اشتراک‌گذاری"
+ },
+ {
+  "page": "common",
+  "text": "افزودن"
+ },
+ {
+  "page": "common",
+  "text": "افزودن به صفحه‌ی اصلی"
+ },
+ {
+  "page": "common",
+  "text": "بالای صفحه"
+ },
+ {
+  "page": "common",
+  "text": "بعد از دانلود، فایل رو باز کن و «نصب» رو بزن. اگه گوشی پرسید، اجازه‌ی «نصب از این منبع» رو بده."
+ },
+ {
+  "page": "common",
+  "text": "بعداً"
+ },
+ {
+  "page": "common",
   "text": "پاک کردن"
+ },
+ {
+  "page": "common",
+  "text": "پایین صفحه دکمه‌ی"
  },
  {
   "page": "common",
@@ -1482,6 +1518,10 @@ export const APP_TEXTS: { page: string; text: string }[] = [
  },
  {
   "page": "common",
+  "text": "دانلود اپ اندروید"
+ },
+ {
+  "page": "common",
   "text": "درس"
  },
  {
@@ -1498,7 +1538,19 @@ export const APP_TEXTS: { page: string; text: string }[] = [
  },
  {
   "page": "common",
+  "text": "دکمه‌ی اشتراک‌گذاری پایین صفحه‌ست"
+ },
+ {
+  "page": "common",
   "text": "رقابت"
+ },
+ {
+  "page": "common",
+  "text": "رو بزن."
+ },
+ {
+  "page": "common",
+  "text": "رو بزن. تموم! آیکون مامان پاپلی روی صفحه‌ی اصلیه."
  },
  {
   "page": "common",
@@ -1511,6 +1563,30 @@ export const APP_TEXTS: { page: string; text: string }[] = [
  {
   "page": "common",
   "text": "فیلتر آزمون‌ها"
+ },
+ {
+  "page": "common",
+  "text": "قدم"
+ },
+ {
+  "page": "common",
+  "text": "کپی لینک"
+ },
+ {
+  "page": "common",
+  "text": "لیست رو بکش بالا و"
+ },
+ {
+  "page": "common",
+  "text": "لینک کپی شد؛ توی Safari باز کن"
+ },
+ {
+  "page": "common",
+  "text": "مامان پاپلی رو نصب کن"
+ },
+ {
+  "page": "common",
+  "text": "مثل یه اپ واقعی، تمام‌صفحه و با یه لمس از صفحه‌ی اصلی گوشی باز می‌شه."
  },
  {
   "page": "common",
@@ -1530,11 +1606,23 @@ export const APP_TEXTS: { page: string; text: string }[] = [
  },
  {
   "page": "common",
+  "text": "نصب روی آیفون فقط از مرورگر Safari انجام می‌شه. لینک رو کپی کن، Safari رو باز کن و لینک رو اونجا بزن؛ بعد همین راهنما رو می‌بینی."
+ },
+ {
+  "page": "common",
   "text": "نمایش"
  },
  {
   "page": "common",
   "text": "نوع آزمون"
+ },
+ {
+  "page": "common",
+  "text": "یا"
+ },
+ {
+  "page": "common",
+  "text": "یا نصب سریع بدون دانلود"
  },
  {
   "page": "common",

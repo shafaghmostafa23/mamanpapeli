@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- plain framework theme (no AppCompat): the app is one full-screen WebView -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:colorAccent">@color/pink</item>
+        <item name="android:colorPrimary">@color/pink</item>
+    </style>
+    <color name="bg">#FFF9FC</color>
+    <color name="pink">#C23174</color>
+</resources>

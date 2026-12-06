@@ -30,6 +30,12 @@ echo "== 5/6 publish static files to $WWW"
 install -d -m 755 "$WWW/admin" "$WWW/student"
 rsync -a --delete apps/admin/dist/ "$WWW/admin/"
 rsync -a --delete apps/student/dist/ "$WWW/student/"
+# Android app (a WebView of the site) at /mamanpapeli.apk, signed with the key in ~/.mamanpapeli
+# (made on the first run; back up android.keystore + android.keystore.pass: updates need the same key)
+command -v aapt2 >/dev/null && [ -e /usr/lib/android-sdk/build-tools ] && [ -n "$(ls /usr/lib/android-sdk/platforms 2>/dev/null)" ] \
+  || apt-get install -y android-sdk-platform-23 aapt apksigner dalvik-exchange zipalign >/dev/null || true
+SITE_URL="${API_URL%/api/v1}/" bash apps/android/build.sh "$WWW/student/mamanpapeli.apk" 2>&1 | grep -E '^(built|new signing key|missing)' \
+  || echo "WARNING: Android app not built; the site works, but /mamanpapeli.apk is missing"
 chmod -R a+rX "$WWW"
 
 echo "== 6/6 backup DB, restart API"

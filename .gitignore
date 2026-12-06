@@ -8,8 +8,8 @@ web-build/
 !.env.example
 apps/api/data/
 apps/api/uploads/
-ios/
-android/
+apps/student/ios/
+apps/student/android/
 coverage/
 .DS_Store
 apps/api/ocr-test-out/

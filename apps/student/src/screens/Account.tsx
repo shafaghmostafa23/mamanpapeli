@@ -12,6 +12,7 @@ import { fileUrl } from '../api';
 import type { AvatarCrop } from '@mp/shared';
 import { Choice } from './Entry';
 import { tr } from '../i18n';
+import { installKind } from '../install';
 
 function Row({ hue, fg, icon, label, onPress, color = C.ink, last }: { hue: [number, number]; fg: string; icon: string; label: string; onPress: () => void; color?: string; last?: boolean }) {
   return (
@@ -203,6 +204,7 @@ export function Profile({ openHelp }: { openHelp: () => void }) {
           <Row hue={[172, 77]} fg={C.mintDeep} icon="key" label={tr('تغییر رمز عبور')} onPress={() => go('pw')} />
           <Row hue={[278, 80]} fg={C.lilacDeep} icon="notifications" label={tr('اعلان‌ها')} onPress={() => go('notifs', { notifReturn: 'profile' })} />
           <Row hue={[40, 92]} fg={C.vanillaInk} icon="help" label={tr('راهنمای اپ')} onPress={openHelp} />
+          {installKind() ? <Row hue={[330, 90]} fg={C.pink} icon="install_mobile" label={tr('نصب اپ روی گوشی')} onPress={() => set({ sheet: 'install' })} /> : null}
           <Row hue={[345, 92]} fg="#B23A55" icon="logout" label={tr('خروج از حساب')} color="#B23A55" onPress={() => void logout()} last />
         </Glass>
       </View>

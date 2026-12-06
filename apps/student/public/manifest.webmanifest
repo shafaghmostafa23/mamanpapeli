@@ -1,0 +1,19 @@
+{
+  "name": "مامان پاپلی",
+  "short_name": "مامان پاپلی",
+  "description": "آزمون‌ساز و رقابت هفتگی دانش‌آموزها",
+  "lang": "fa",
+  "dir": "rtl",
+  "id": "/",
+  "start_url": "/?source=homescreen",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FFF9FC",
+  "theme_color": "#FFF9FC",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

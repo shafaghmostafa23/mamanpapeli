@@ -28,6 +28,7 @@ import { Chip, CloseBtn, GhostBtn, Press, PrimaryBtn, Sheet, SheetTitle } from '
 import { DATE_RANGES, customRangeError, emptyFilter, passFilter } from '../filters';
 import { Logo } from '../screens/Entry';
 import { tr } from '../i18n';
+import { APK_URL, canPrompt, installKind, onInstallChange, promptInstall } from '../install';
 
 export function Backdrop({ onPress }: { onPress: () => void }) {
   const o = useRef(new Animated.Value(0)).current;
@@ -759,3 +760,74 @@ export function TabBar() {
   );
 }
 export { OPTION_LABELS };
+
+/**
+ * «Install the app»: on iPhone the steps for Safari's «Add to Home Screen»; on Android the app
+ * download (APK) and, when Chrome offers it, one-tap install.
+ */
+export function InstallSheet() {
+  const { set, toast } = useApp();
+  const kind = installKind();
+  const [, bump] = useState(0);
+  useEffect(() => onInstallChange(() => bump((n) => n + 1)), []);
+  const close = () => set({ sheet: null });
+  const step = (n: string, icon: string, body: React.ReactNode, hue: [number, number], fg: string) => (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 18, backgroundColor: '#fff', ...shadow(4, 16, 'rgb(110,60,100)', 0.06) }}>
+      <Tile3D size={42} radius={13} icon={icon} iconSize={22} hue={hue} fg={fg} />
+      <View style={{ flex: 1 }}>
+        <T s={11.5} w={700} c={C.faint}>{tr('قدم')} {n}</T>
+        <T s={13.5} lh={1.8}>{body}</T>
+      </View>
+    </View>
+  );
+  const B = ({ children }: { children: React.ReactNode }) => <T s={13.5} w={800}>{children}</T>;
+  const head = (
+    <>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <Logo kind="prep" />
+        <View style={{ flex: 1 }}>
+          <T s={19} w={800}>{tr('مامان پاپلی رو نصب کن')}</T>
+          <T s={12.5} c={C.body2} lh={1.8}>{tr('مثل یه اپ واقعی، تمام‌صفحه و با یه لمس از صفحه‌ی اصلی گوشی باز می‌شه.')}</T>
+        </View>
+      </View>
+    </>
+  );
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(location.origin + '/');
+      toast(tr('لینک کپی شد؛ توی Safari باز کن'));
+    } catch {
+      toast(location.origin);
+    }
+  };
+  return (
+    <Sheet pad={[8, 20, 34]} maxH="92%" scroll>
+      {head}
+      {kind === 'ios-safari' ? (
+        <View style={{ gap: 9, marginTop: 18 }}>
+          {step('۱', 'ios_share', <>{tr('پایین صفحه دکمه‌ی')} <B>{tr('اشتراک‌گذاری')}</B> {tr('(مربع با فلش رو به بالا) رو بزن. اگه نبود، اول')} <B>⋯</B> {tr('رو بزن.')}</>, [201, 92], '#1E88C7')}
+          {step('۲', 'add_box', <>{tr('لیست رو بکش بالا و')} <B>Add to Home Screen</B> {tr('یا')} <B>{tr('افزودن به صفحه‌ی اصلی')}</B> {tr('رو بزن.')}</>, [278, 80], C.lilacDeep)}
+          {step('۳', 'check_circle', <>{tr('بالای صفحه')} <B>Add</B> {tr('یا')} <B>{tr('افزودن')}</B> {tr('رو بزن. تموم! آیکون مامان پاپلی روی صفحه‌ی اصلیه.')}</>, [172, 77], C.mintDeep)}
+          <View style={{ alignItems: 'center', marginTop: 4 }}>
+            <Icon name="south" size={26} color={C.pink} />
+            <T s={11.5} c={C.text2}>{tr('دکمه‌ی اشتراک‌گذاری پایین صفحه‌ست')}</T>
+          </View>
+        </View>
+      ) : kind === 'ios-other' ? (
+        <View style={{ gap: 10, marginTop: 18 }}>
+          <T s={13.5} c={C.body2} lh={1.95}>{tr('نصب روی آیفون فقط از مرورگر Safari انجام می‌شه. لینک رو کپی کن، Safari رو باز کن و لینک رو اونجا بزن؛ بعد همین راهنما رو می‌بینی.')}</T>
+          <PrimaryBtn label={tr('کپی لینک')} icon="content_copy" onPress={() => void copy()} />
+        </View>
+      ) : (
+        <View style={{ gap: 10, marginTop: 18 }}>
+          <PrimaryBtn label={tr('دانلود اپ اندروید')} icon="android" onPress={() => void Linking.openURL(APK_URL)} />
+          <T s={12} c={C.text2} lh={1.9}>{tr('بعد از دانلود، فایل رو باز کن و «نصب» رو بزن. اگه گوشی پرسید، اجازه‌ی «نصب از این منبع» رو بده.')}</T>
+          {canPrompt() ? (
+            <GhostBtn label={tr('یا نصب سریع بدون دانلود')} onPress={() => void promptInstall().then((ok) => ok && close())} />
+          ) : null}
+        </View>
+      )}
+      <GhostBtn flat label={tr('بعداً')} h={48} onPress={close} style={{ marginTop: 12 }} />
+    </Sheet>
+  );
+}

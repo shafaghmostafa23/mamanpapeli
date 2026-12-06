@@ -34,6 +34,7 @@ send sentiment_satisfied signal_cellular_alt south speed stars target task_alt t
 undo verified visibility visibility_off wifi workspace_premium download upload search keyboard_arrow_down
 expand_less checklist zoom_in zoom_out crop restart_alt rate_review thumb_up thumb_down draw open_with
 pending neurology hourglass_empty emoji_objects school
+ios_share add_box install_mobile android content_copy phone_iphone
 """.split()))
 
 INSTANCES = [("MSR-300", 0, 300), ("MSR-400", 0, 400), ("MSR-500", 0, 500), ("MSR-700", 0, 700), ("MSR-F400", 1, 400), ("MSR-F500", 1, 500)]
