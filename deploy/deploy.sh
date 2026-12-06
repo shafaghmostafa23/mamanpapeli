@@ -8,8 +8,12 @@ WWW=${WWW:-/var/www/mamanpapeli}
 API_URL=${API_URL:-https://mamanpapeli.ir/api/v1}
 cd "$REPO"
 
-echo "== 1/6 code"
-git pull --ff-only
+if [ -z "${MP_DEPLOY_PULLED:-}" ]; then
+  echo "== 1/6 code"
+  git pull --ff-only
+  # run the freshly pulled version of this script (bash reads a script while running it)
+  MP_DEPLOY_PULLED=1 exec bash "$REPO/deploy/deploy.sh" "$@"
+fi
 
 echo "== 2/6 dependencies"
 pnpm install --frozen-lockfile
@@ -32,9 +36,9 @@ rsync -a --delete apps/admin/dist/ "$WWW/admin/"
 rsync -a --delete apps/student/dist/ "$WWW/student/"
 # Android app (a WebView of the site) at /mamanpapeli.apk, signed with the key in ~/.mamanpapeli
 # (made on the first run; back up android.keystore + android.keystore.pass: updates need the same key)
-command -v aapt2 >/dev/null && [ -e /usr/lib/android-sdk/build-tools ] && [ -n "$(ls /usr/lib/android-sdk/platforms 2>/dev/null)" ] \
-  || apt-get install -y android-sdk-platform-23 aapt apksigner dalvik-exchange zipalign >/dev/null || true
-SITE_URL="${API_URL%/api/v1}/" bash apps/android/build.sh "$WWW/student/mamanpapeli.apk" 2>&1 | grep -E '^(built|new signing key|missing)' \
+(command -v aapt2 && command -v zipalign && command -v apksigner && command -v zip) >/dev/null 2>&1 \
+  || apt-get install -y aapt zipalign apksigner zip >/dev/null 2>&1 || true
+SITE_URL="${API_URL%/api/v1}/" bash apps/android/build.sh "$WWW/student/mamanpapeli.apk" 2>&1 | grep -E '^(built|new signing key|missing|WARNING)' \
   || echo "WARNING: Android app not built; the site works, but /mamanpapeli.apk is missing"
 chmod -R a+rX "$WWW"
 

@@ -31,10 +31,27 @@ public class MainActivity extends Activity {
     private WebView web;
     private ValueCallback<Uri[]> pending;
     private boolean offline;
+    // set by build.sh as string resources (so the compiled code never changes with the address)
+    private String siteUrl, siteHost;
+
+    private String res(String name, String fallback) {
+        int id = getResources().getIdentifier(name, "string", getPackageName());
+        return id != 0 ? getString(id) : fallback;
+    }
+
+    private String version() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "1";
+        }
+    }
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        siteUrl = res("site_url", "https://mamanpapeli.ir/");
+        siteHost = res("site_host", "mamanpapeli.ir");
         web = new WebView(this);
         web.setBackgroundColor(0xFFFFF9FC);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
@@ -54,7 +71,7 @@ public class MainActivity extends Activity {
         s.setTextZoom(100); // the layout is made for one text size
         s.setAllowFileAccess(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        s.setUserAgentString(s.getUserAgentString() + " MamanPapeliApp/" + Config.VERSION);
+        s.setUserAgentString(s.getUserAgentString() + " MamanPapeliApp/" + version());
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
 
@@ -110,14 +127,14 @@ public class MainActivity extends Activity {
         else web.loadUrl(startUrl(getIntent()));
     }
 
-    private static boolean isOurs(Uri u) {
+    private boolean isOurs(Uri u) {
         String h = u.getHost();
-        return "https".equals(u.getScheme()) && h != null && (h.equals(Config.HOST) || h.equals("www." + Config.HOST));
+        return "https".equals(u.getScheme()) && h != null && (h.equals(siteHost) || h.equals("www." + siteHost));
     }
 
-    private static String startUrl(Intent i) {
+    private String startUrl(Intent i) {
         Uri d = i != null ? i.getData() : null;
-        return d != null && isOurs(d) ? d.toString() : Config.URL;
+        return d != null && isOurs(d) ? d.toString() : siteUrl;
     }
 
     private void openOutside(Uri u) {
@@ -138,8 +155,8 @@ public class MainActivity extends Activity {
             + "h1{font-size:19px;margin:0 0 8px}p{font-size:14px;color:#6E5F6F;margin:0 0 22px;line-height:1.8}"
             + "a{display:inline-block;background:#C23174;color:#fff;text-decoration:none;padding:13px 34px;border-radius:16px;font-size:15px}</style></head>"
             + "<body><h1>اینترنت وصل نیست</h1><p>اتصالت رو چک کن و دوباره امتحان کن.</p>"
-            + "<a href='" + Config.URL + "'>دوباره امتحان کن</a></body></html>";
-        web.loadDataWithBaseURL(Config.URL, html, "text/html", "utf-8", Config.URL);
+            + "<a href='" + siteUrl + "'>دوباره امتحان کن</a></body></html>";
+        web.loadDataWithBaseURL(siteUrl, html, "text/html", "utf-8", siteUrl);
     }
 
     @Override
