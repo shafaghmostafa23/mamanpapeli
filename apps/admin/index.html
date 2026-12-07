@@ -2,7 +2,8 @@
 <html lang="fa" dir="rtl">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#FAF6F9" />
     <title>پنل مامان پاپلی</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800&display=swap" />
@@ -18,6 +19,22 @@
       @keyframes adIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
       @keyframes adFade{from{opacity:0}to{opacity:1}}
       @keyframes adPop{from{opacity:0;transform:translate(-50%,-48%) scale(.97)}to{opacity:1;transform:translate(-50%,-50%) scale(1)}}
+      @keyframes adUp{from{transform:translateY(40px);opacity:.4}to{transform:none;opacity:1}}
+      .noscroll{scrollbar-width:none}.noscroll::-webkit-scrollbar{display:none}
+      /* phones: one column, bigger touch targets, nothing wider than the screen */
+      @media (max-width:760px){
+        html,body{overflow-x:hidden}
+        input,select,textarea{font-size:16px!important}
+        main [data-cols]{grid-template-columns:1fr!important}
+        main [data-cols2]{grid-template-columns:1fr 1fr!important}
+        [role=dialog] [data-cols]{grid-template-columns:1fr!important}
+        .mfoot>*{flex:1 1 auto;height:46px!important}
+        .mhide{display:none!important}
+        .mfull{width:100%!important;max-width:100%!important}
+        .mrow{flex-direction:row!important;overflow-x:auto;position:static!important}
+        .mrow>*{flex:none!important;white-space:nowrap}
+      }
+      @media (min-width:761px){.monly{display:none!important}}
       @keyframes adToast{from{opacity:0;transform:translate(-50%,8px)}to{opacity:1;transform:translate(-50%,0)}}
     </style>
   </head>

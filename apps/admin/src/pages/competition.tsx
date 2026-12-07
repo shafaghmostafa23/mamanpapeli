@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { fa, nf, pct, type CompWeek, type LeaderRow } from '@mp/shared';
 import { useAdmin } from '../app';
 import { fileUrl, get } from '../api';
-import { Avatar, Empty, Icon, card } from '../ui';
+import { Avatar, Empty, Icon, card, useMobile } from '../ui';
 
 const wrap: React.CSSProperties = { maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 18, animation: 'adIn .25s ease' };
 const MEDAL = ['#E0A82E', '#A9A4B5', '#C98A5A'];
@@ -11,6 +11,26 @@ interface Group { key: string; name: string; size: number }
 interface Hist { group: Group; current: { label: string; rows: LeaderRow[] }; weeks: CompWeek[] }
 
 function Board({ rows }: { rows: LeaderRow[] }) {
+  const mobile = useMobile();
+  if (rows.length && mobile)
+    return (
+      <div>
+        {rows.map((u, i) => (
+          <div key={u.studentId} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderTop: '1px solid rgba(42,31,45,.05)' }}>
+            <span style={{ flex: 'none', width: 28, height: 28, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 800, background: i < 3 ? MEDAL[i] : 'rgba(42,31,45,.06)', color: i < 3 ? '#fff' : '#4E4250' }}>{fa(i + 1)}</span>
+            <Avatar name={u.name} photo={fileUrl(u.avatarUrl)} crop={u.avatarCrop} i={u.studentId} size={34} font={13} />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 14.5, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{u.name}</div>
+              <div style={{ fontSize: 12, color: '#857685' }}>{fa(u.exams)} آزمون · دقت {pct(u.acc)} · {fa(u.secPerQ)} ثانیه برای هر سؤال</div>
+            </div>
+            <div style={{ textAlign: 'center' }}>
+              <div style={{ fontSize: 16, fontWeight: 800 }}>{nf(u.points.total)}</div>
+              <div style={{ fontSize: 11, color: '#857685' }}>امتیاز</div>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
   if (!rows.length) return <div style={{ padding: '14px 20px', fontSize: 13, color: '#857685' }}>کسی آزمون نداده.</div>;
   return (
     <div>
@@ -65,7 +85,7 @@ export function Competition() {
             <div style={{ fontSize: 12.5, color: '#857685' }}>{sub}</div>
           </div>
           {!isOpen ? (
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div className="mhide" style={{ display: 'flex', gap: 6 }}>
               {rows.slice(0, 3).map((u, i) => (
                 <span key={u.studentId} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12.5, fontWeight: 600, background: 'rgba(42,31,45,.04)', padding: '3px 10px 3px 4px', borderRadius: 12 }}>
                   <span style={{ width: 18, height: 18, borderRadius: '50%', background: MEDAL[i], color: '#fff', fontSize: 10.5, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{fa(i + 1)}</span>

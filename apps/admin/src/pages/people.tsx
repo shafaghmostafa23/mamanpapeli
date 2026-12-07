@@ -18,7 +18,7 @@ import {
 import { useAdmin } from '../app';
 import { RichStem, RichText } from './bank';
 import { ApiError, fileUrl, get, post, put } from '../api';
-import { Avatar, DateFilter, Dialog, Empty, FilterRow, Icon, Labeled, MultiFilter, Seg, btnGhost, btnPrimary, card, inDate, input, linkBtn, type DateVal } from '../ui';
+import { Avatar, DateFilter, Dialog, Empty, FilterRow, Icon, Labeled, MultiFilter, Seg, btnGhost, btnPrimary, card, inDate, input, linkBtn, type DateVal, useMobile } from '../ui';
 
 const wrap: React.CSSProperties = { maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 20, animation: 'adIn .25s ease' };
 
@@ -227,6 +227,7 @@ function useMentors() {
 
 export function Students() {
   const { setTitle, go, toast, fail, me, ownerish } = useAdmin();
+  const mobile = useMobile();
   const [rows, setRows] = useState<AdminStudentDTO[] | null>(null);
   const mentors = useMentors();
   const [q, setQ] = useState('');
@@ -267,6 +268,40 @@ export function Students() {
           <MultiFilter label="منتور" options={mentors.map((x) => x.name)} value={m} onChange={setM} />
         </FilterRow>
       </div>
+      {mobile ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {list.map((u) => (
+            <div key={u.id} style={{ ...card, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <button onClick={() => go('student', u.id, 'students')} style={{ display: 'flex', alignItems: 'center', gap: 12, border: 0, background: 'transparent', padding: 0, cursor: 'pointer', color: '#2A1F2D', textAlign: 'right' }}>
+                <Avatar name={u.name} photo={fileUrl(u.avatarUrl)} crop={u.avatarCrop} i={u.id} size={44} font={17} />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: 15.5 }}>{u.name}</div>
+                  <div style={{ fontSize: 12.5, color: '#857685' }}>{u.grade} · {u.field} · <span style={{ direction: 'ltr', unicodeBidi: 'embed' }}>{fa(u.phone)}</span></div>
+                </div>
+                <span style={{ display: 'flex', alignItems: 'center', fontSize: 12.5, fontWeight: 600, color: '#C23174' }}>جواب‌ها و پیام‌ها<Icon name="chevron_left" size={20} /></span>
+              </button>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 6 }}>
+                {[['آزمون', fa(u.exams)], ['میانگین', u.avgNeg == null ? '—' : pct(u.avgNeg)], ['عضویت', fmtDate(u.joinedAt)]].map(([k, v]) => (
+                  <div key={k} style={{ padding: '7px 8px', borderRadius: 12, background: '#FAF6F9', textAlign: 'center' }}>
+                    <div style={{ fontSize: 14, fontWeight: 700 }}>{v}</div>
+                    <div style={{ fontSize: 11.5, color: '#857685' }}>{k}</div>
+                  </div>
+                ))}
+              </div>
+              {staff ? (
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 13, color: '#6E5F6F', flex: 'none' }}>منتور:</span>
+                  <select value={String(u.mentorId ?? '')} onChange={(e) => assign(u, +e.target.value)} style={{ ...input, height: 42 }}>
+                    {u.mentorId == null ? <option value="">انتخاب منتور…</option> : null}
+                    {mentors.map((o) => <option key={o.id} value={o.id}>{o.name + ' · ' + o.role}</option>)}
+                  </select>
+                </label>
+              ) : <div style={{ fontSize: 13, color: '#6E5F6F' }}>منتور: <b>{u.mentorName ?? '—'}</b></div>}
+            </div>
+          ))}
+          {!list.length ? <div style={card}><Empty icon="school" text="دانش‌آموزی با این فیلتر پیدا نشد." /></div> : null}
+        </div>
+      ) : (
       <div style={{ ...card, overflow: 'hidden' }}>
         <div style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13.5 }}>
@@ -307,6 +342,7 @@ export function Students() {
         </div>
         {!list.length ? <Empty icon="school" text="دانش‌آموزی با این فیلتر پیدا نشد." /> : null}
       </div>
+      )}
     </div>
   );
 }
@@ -373,7 +409,7 @@ export function StudentPage() {
     );
   return (
     <div style={wrap}>
-      <button onClick={() => go(back)} style={{ ...linkBtn, alignSelf: 'flex-start', marginTop: -8 }}>
+      <button className="mhide" onClick={() => go(back)} style={{ ...linkBtn, alignSelf: 'flex-start', marginTop: -8 }}>
         <Icon name="chevron_right" size={20} />
         {BACK_LABEL[back] ?? 'داشبورد'}
       </button>

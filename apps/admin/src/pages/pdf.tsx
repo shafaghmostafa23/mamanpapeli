@@ -6,7 +6,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DIFFICULTIES, GRADES, OPTION_LABELS, fa, lessonKey, lessonLabel, splitLessonKey, type ImportRowError, type OptionValue } from '@mp/shared';
 import { useAdmin } from '../app';
 import { ApiError, fileUrl, get, post, upload } from '../api';
-import { Dialog, Icon, Labeled, MultiFilter, btnGhost, btnPrimary, input, linkBtn } from '../ui';
+import { Dialog, Icon, Labeled, MultiFilter, btnGhost, btnPrimary, input, linkBtn, useMobile } from '../ui';
 import { GuideTable, QPreview, download } from './bank';
 import { FormulaTools } from '../formula';
 import { CropDialog } from '../crop';
@@ -326,7 +326,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, o
             <Labeled text="متن سؤال (فرمول‌ها به‌صورت [[img:…]] می‌مونن؛ برای ویرایششون روی تکه‌ی فرمول پایین بزن)"><textarea ref={stemRef} value={q.text} onChange={(e) => upd(i, { text: e.target.value })} style={area} /></Labeled>
             <FormulaTools label="فرمول‌های متن:" value={q.text} onChange={(v) => upd(i, { text: v })} field={stemRef} />
             <Labeled text="گزاره‌ها (هر خط یکی؛ خالی = ندارد)"><textarea value={q.statements.join('\n')} onChange={(e) => upd(i, { statements: e.target.value.split('\n') })} style={{ ...area, minHeight: 44 }} /></Labeled>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+            <div data-cols style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
               {[0, 1, 2, 3].map((j) => {
                 const setOpt = (v: string) => upd(i, { options: [0, 1, 2, 3].map((k) => (k === j ? v : q.options[k] != null ? optText(q.options[k]!) : '')) });
                 const cur = q.options[j] != null ? optText(q.options[j]!) : '';
@@ -345,7 +345,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, o
               {q.figure ? <button onClick={() => upd(i, { figure: null, figureUrl: null, hasImage: q.options.some((o) => typeof o === 'string' && o.includes('[[img:')) })} style={{ ...linkBtn, height: 26, color: '#9A2E48' }}>حذف شکل</button> : null}
               <span style={{ color: '#857685' }}>کسر رو مثل ۲/۲۰ بنویس.</span>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 6 }}>
+            <div data-cols style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 6 }}>
               <Labeled text="منبع (از فایل؛ خالی = در اپ نمایش داده نمی‌شه)"><input value={q.source ?? ''} onChange={(e) => upd(i, { source: e.target.value })} maxLength={60} style={{ ...input, height: 34, fontSize: 13 }} /></Labeled>
               <Labeled text="سال"><input value={q.year ? fa(q.year) : ''} onChange={(e) => upd(i, { year: e.target.value.replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/\D/g, '').slice(0, 4) })} inputMode="numeric" style={{ ...input, height: 34, fontSize: 13 }} /></Labeled>
             </div>

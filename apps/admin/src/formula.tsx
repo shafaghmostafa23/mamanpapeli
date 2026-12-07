@@ -5,7 +5,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MathfieldElement, convertLatexToMarkup } from 'mathlive';
 import 'mathlive/static.css';
-import { FORMULA_GROUPS, imgToken, imgTokens, type FormulaGroup, type FormulaSnippets, type FormulaSnippet } from '@mp/shared';
+import { FORMULA_GROUPS, fa, imgToken, imgTokens, type FormulaGroup, type FormulaSnippets, type FormulaSnippet } from '@mp/shared';
 import { ApiError, fileUrl, get, post, put, upload } from './api';
 import { Dialog, Icon, btnGhost, btnPrimary, input, linkBtn } from './ui';
 import { CropDialog } from './crop';
@@ -226,17 +226,27 @@ export function FormulaTools({ value, onChange, field, label }: { value: string;
     <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', fontSize: 12 }}>
       {label ? <span style={{ color: '#857685' }}>{label}</span> : null}
       {toks.map((t, k) => (
-        <span key={k} style={{ height: 36, padding: '2px 4px 2px 8px', borderRadius: 9, background: '#fff', boxShadow: `inset 0 0 0 1px ${t.tex ? 'rgba(46,132,120,.45)' : 'rgba(42,31,45,.15)'}`, display: 'inline-flex', alignItems: 'center', gap: 2 }}>
-          <img src={fileUrl('/uploads/' + t.path) ?? ''} alt="" style={{ maxHeight: 28, maxWidth: 140 }} />
-          {!t.tex ? <ChipBtn icon="crop" title="کراپ" onClick={() => setCrop(t.token)} /> : null}
-          <ChipBtn icon={t.tex ? 'edit' : 'functions'} title={t.tex ? 'ویرایش فرمول' : 'نوشتن به‌صورت فرمول'} color={t.tex ? '#2E8478' : undefined} onClick={() => setOpen({ token: t.token, tex: t.tex, crop: t.tex ? null : fileUrl('/uploads/' + t.path) })} />
-          <ChipBtn icon="close" title="حذف" color="#9A2E48" onClick={() => onChange(value.replace(t.token, '').replace(/ {2,}/g, ' '))} />
+        <span key={k} style={{ padding: '6px 8px', borderRadius: 12, background: '#fff', boxShadow: `inset 0 0 0 1px ${t.tex ? 'rgba(46,132,120,.45)' : 'rgba(42,31,45,.15)'}`, display: 'inline-flex', flexDirection: 'column', alignItems: 'stretch', gap: 6, maxWidth: '100%' }}>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span style={{ fontSize: 11, fontWeight: 700, color: t.tex ? '#2E8478' : '#857685', whiteSpace: 'nowrap' }}>{t.tex ? 'فرمول' : 'عکس'} {fa(k + 1)}</span>
+            <img src={fileUrl('/uploads/' + t.path) ?? ''} alt="" style={{ maxHeight: 30, maxWidth: 160, minWidth: 0 }} />
+          </span>
+          <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+            {!t.tex ? <ChipBtn icon="crop" title="کراپ" onClick={() => setCrop(t.token)} /> : null}
+            <ChipBtn icon={t.tex ? 'edit' : 'functions'} title={t.tex ? 'ویرایش فرمول' : 'تبدیل به فرمول'} color={t.tex ? '#2E8478' : undefined} onClick={() => setOpen({ token: t.token, tex: t.tex, crop: t.tex ? null : fileUrl('/uploads/' + t.path) })} />
+            <ChipBtn icon="delete" title="حذف" color="#9A2E48" onClick={() => onChange(value.replace(t.token, '').replace(/ {2,}/g, ' '))} />
+          </span>
         </span>
       ))}
-      <button type="button" onClick={() => setOpen({})} style={{ ...linkBtn, height: 28 }}><Icon name="functions" size={16} />فرمول جدید</button>
-      <button type="button" onClick={() => pick.current?.click()} disabled={busy} style={{ ...linkBtn, height: 28, opacity: busy ? 0.5 : 1 }}><Icon name="add_photo_alternate" size={16} />{busy ? 'در حال آپلود…' : 'عکس جدید'}</button>
+      <button type="button" onClick={() => setOpen({})} style={{ ...linkBtn, height: 28 }}><Icon name="functions" size={16} />افزودن فرمول</button>
+      <button type="button" onClick={() => pick.current?.click()} disabled={busy} style={{ ...linkBtn, height: 28, opacity: busy ? 0.5 : 1 }}><Icon name="add_photo_alternate" size={16} />{busy ? 'در حال آپلود…' : 'افزودن عکس'}</button>
       <input ref={pick} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml" style={{ display: 'none' }} onChange={(e) => void addPicture(e.target.files?.[0])} />
       {err ? <span style={{ color: '#9A2E48' }}>{err}</span> : null}
+      {toks.length ? (
+        <div style={{ width: '100%', fontSize: 11.5, color: '#857685', lineHeight: 1.8 }}>
+          «کراپ» = عکس رو دوباره از PDF ببُر (کوچیک‌تر یا بزرگ‌ترش کن) · «تبدیل به فرمول» = به‌جای عکس، فرمول تایپ‌شده بذار · «حذف» = از متن برش دار
+        </div>
+      ) : null}
       {open ? <FormulaDialog initial={open.tex ?? ''} crop={open.crop} onClose={() => setOpen(null)} onSave={(tok) => (place(tok), setOpen(null))} /> : null}
       {crop ? (() => {
         const t = toks.find((x) => x.token === crop);
@@ -253,10 +263,11 @@ export function FormulaTools({ value, onChange, field, label }: { value: string;
   );
 }
 
-function ChipBtn({ icon, title, onClick, color = '#857685' }: { icon: string; title: string; onClick: () => void; color?: string }) {
+/** a small button with its icon and its name (never an icon alone) */
+function ChipBtn({ icon, title, onClick, color = '#4E4250' }: { icon: string; title: string; onClick: () => void; color?: string }) {
   return (
-    <button type="button" title={title} aria-label={title} onClick={onClick} style={{ width: 26, height: 26, borderRadius: 7, border: 0, background: 'transparent', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}>
-      <Icon name={icon} size={16} color={color} />
+    <button type="button" title={title} aria-label={title} onClick={onClick} style={{ height: 28, borderRadius: 8, border: 0, background: 'rgba(42,31,45,.05)', color, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3, padding: '0 8px', fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap' }}>
+      <Icon name={icon} size={15} color={color} />{title}
     </button>
   );
 }

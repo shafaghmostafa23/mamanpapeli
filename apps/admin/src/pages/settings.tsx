@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ASSET_SLOTS, fa, type AccessArea, type AccessLevel, type AssetSlotDTO, type StaffDTO, type StudentScope } from '@mp/shared';
 import { useAdmin } from '../app';
 import { ApiError, del, fileUrl, get, post, put, upload } from '../api';
-import { Avatar, Dialog, Icon, Labeled, Seg, btnGhost, btnPrimary, card, input, linkBtn } from '../ui';
+import { Avatar, Dialog, Icon, Labeled, Seg, btnGhost, btnPrimary, card, input, linkBtn, useMobile } from '../ui';
 import { TextStudio } from './texts';
 import { OcrSettings } from './ocr';
 
@@ -42,6 +42,7 @@ const LOGO_RULES = ['ابعاد مربع: ۱۰۲۴×۱۰۲۴ پیکسل (حدا�
 
 export function AppExperience() {
   const { setTitle, acc, toast, fail } = useAdmin();
+  const mobile = useMobile();
   const [scr, setScr] = useState('onb');
   const [slots, setSlots] = useState<AssetSlotDTO[] | null>(null);
   const [active, setActive] = useState<Record<string, number>>({});
@@ -89,8 +90,25 @@ export function AppExperience() {
   return (
     <div style={wrap}>
       {acc('app') === 'view' ? <RO /> : null}
-      <div style={{ display: 'grid', gridTemplateColumns: '240px minmax(0,1fr)', gap: 20, alignItems: 'start' }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, position: 'sticky', top: 20 }}>
+      {mobile ? (
+        // phone: the app's screens as a row of chips to scroll sideways
+        <div>
+          <div style={{ fontSize: 12.5, color: '#857685', paddingBottom: 6 }}>کدوم صفحه‌ی اپ رو می‌خوای عوض کنی؟</div>
+          <div className="noscroll" style={{ display: 'flex', gap: 8, overflowX: 'auto', margin: '0 -14px', padding: '2px 14px 4px' }}>
+            {SCR.map(([k, l], i) => {
+              const on = scr === k;
+              return (
+                <button key={k} onClick={() => setScr(k)} style={{ flex: 'none', height: 40, padding: '0 14px', borderRadius: 20, border: 0, background: on ? '#C23174' : '#fff', color: on ? '#fff' : '#2A1F2D', boxShadow: on ? 'none' : '0 0 0 1px rgba(42,31,45,.1)', fontSize: 14, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: 12, opacity: 0.7 }}>{fa(i + 1)}</span>{l}
+                  {dirtyOf(k) ? <span title="ذخیره نشده" style={{ width: 7, height: 7, borderRadius: '50%', background: '#E0A82E' }} /> : null}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+      <div data-cols style={{ display: 'grid', gridTemplateColumns: '240px minmax(0,1fr)', gap: 20, alignItems: 'start' }}>
+        <div className="mhide" style={{ display: 'flex', flexDirection: 'column', gap: 2, position: 'sticky', top: 20 }}>
           <div style={{ fontSize: 12, color: '#857685', padding: '0 12px 8px' }}>به ترتیب مسیر دانش‌آموز</div>
           {SCR.map(([k, l, w], i) => {
             const on = scr === k;
@@ -153,8 +171,8 @@ export function AppExperience() {
                             <button onClick={() => canApp && setActive({ ...active, [sl.id]: it.id })} style={{ position: 'relative', width: '100%', aspectRatio: sl.ratio, border: 0, borderRadius: 12, background: img ? `center / cover no-repeat url(${img})` : `repeating-linear-gradient(135deg,${SLOT_COLOR[sl.id]} 0 8px,#fff 8px 16px)`, boxShadow: on ? '0 0 0 2.5px #C23174' : '0 0 0 1px rgba(42,31,45,.1)', cursor: 'pointer', transition: 'box-shadow .15s' }}>
                               {on ? <span style={{ position: 'absolute', top: 6, right: 6, width: 22, height: 22, borderRadius: '50%', background: '#C23174', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="check" size={15} w={700} /></span> : null}
                               {!it.isDefault && canApp ? (
-                                <span onClick={(e) => (e.stopPropagation(), setDelT({ slot: sl.id, id: it.id, name: it.name }))} title="حذف از سرور" style={{ position: 'absolute', bottom: 6, left: 6, width: 26, height: 26, borderRadius: '50%', background: 'rgba(255,255,255,.92)', color: '#9A2E48', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 1px 4px rgba(42,31,45,.15)' }}>
-                                  <Icon name="delete" size={16} />
+                                <span onClick={(e) => (e.stopPropagation(), setDelT({ slot: sl.id, id: it.id, name: it.name }))} title="حذف از سرور" style={{ position: 'absolute', bottom: 6, left: 6, height: 26, padding: '0 8px', gap: 2, fontSize: 12, fontWeight: 700, borderRadius: 13, background: 'rgba(255,255,255,.92)', color: '#9A2E48', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 1px 4px rgba(42,31,45,.15)' }}>
+                                  <Icon name="delete" size={15} />حذف
                                 </span>
                               ) : null}
                             </button>
@@ -203,7 +221,7 @@ export function AppExperience() {
           ) : (
             <div style={{ ...card, padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: 14 }}>
               <div style={{ fontSize: 13, color: '#6E5F6F' }}>وقتی دانش‌آموز «رمز عبورت رو فراموش کردی؟» رو می‌زنه، یه باتم‌شیت با این دو دکمه باز می‌شه.</div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div data-cols style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 {(['tg', 'bale'] as const).map((k) => (
                   <label key={k} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     <span style={{ fontSize: 12.5, color: '#6E5F6F' }}>{k === 'tg' ? 'آیدی تلگرام' : 'آیدی بله'}</span>
@@ -308,6 +326,7 @@ function AccessEditor({ d, setD, roles }: { d: Draft; setD: (d: Draft) => void; 
 
 export function Team() {
   const { setTitle, acc, toast, fail, me, ownerish } = useAdmin();
+  const mobile = useMobile();
   const [members, setMembers] = useState<Member[] | null>(null);
   const [inv, setInv] = useState<(Draft & { phone: string }) | null>(null);
   const [edit, setEdit] = useState<(Draft & { m: Member }) | null>(null);
@@ -339,6 +358,37 @@ export function Team() {
             </button>
           ) : null}
         </div>
+        {mobile ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {members.map((m) => {
+              const canEdit = canTeam && m.role !== 'Owner' && !(m.role === 'Super Admin' && me.role !== 'Owner');
+              return (
+                <div key={m.id} style={{ ...card, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <Avatar name={m.name || '؟'} photo={fileUrl(m.photoUrl)} i={m.id} size={44} font={17} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 700, fontSize: 15.5, color: m.name ? '#2A1F2D' : '#857685' }}>{m.name || 'در انتظار ثبت‌نام'}</div>
+                      <div style={{ fontSize: 12.5, color: '#857685', direction: 'ltr', textAlign: 'right' }}>{fa(m.phone)}</div>
+                    </div>
+                    <span style={{ height: 24, padding: '0 10px', borderRadius: 12, background: RB[m.role]![0], color: RB[m.role]![1], fontSize: 12, fontWeight: 600, display: 'inline-flex', alignItems: 'center' }}>{m.role}</span>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '8px 10px', borderRadius: 12, background: '#FAF6F9', fontSize: 13 }}>
+                    {([['bank', 'بانک سؤال'], ['app', 'تجربه‌ی اپ'], ['team', 'تیم و تنظیمات']] as [AccessArea, string][]).map(([k, l]) => (
+                      <div key={k} style={{ display: 'flex' }}><span style={{ flex: 1, color: '#6E5F6F' }}>{l}</span><b style={{ color: a3(m, k)[1] }}>{a3(m, k)[0]}</b></div>
+                    ))}
+                    <div style={{ display: 'flex' }}><span style={{ flex: 1, color: '#6E5F6F' }}>دانش‌آموزهایی که می‌بینه</span><b>{m.role === 'Owner' || m.scope === 'all' ? 'همه' : 'فقط شاگردای خودش'}</b></div>
+                    <div style={{ display: 'flex' }}><span style={{ flex: 1, color: '#6E5F6F' }}>تعداد شاگرد</span><b>{fa(m.students)}</b></div>
+                  </div>
+                  {canEdit ? (
+                    <button onClick={() => (setErr(null), setEdit({ m, role: m.role, access: { ...m.access }, scope: m.scope }))} style={{ ...btnGhost, height: 44 }}>
+                      <Icon name="manage_accounts" size={19} />ویرایش نقش و دسترسی
+                    </button>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
         <div style={{ ...card, overflow: 'hidden' }}>
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13.5 }}>
@@ -377,6 +427,7 @@ export function Team() {
             </table>
           </div>
         </div>
+        )}
         {ownerish ? <OcrSettings /> : null}
       </div>
       {inv ? (

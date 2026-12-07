@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { fa } from '@mp/shared';
 import { useAdmin } from '../app';
 import { ApiError, del, get, put, upload } from '../api';
-import { Icon, Labeled, SegFull, btnGhost, btnPrimary, card, input, linkBtn } from '../ui';
+import { Icon, Labeled, SegFull, btnGhost, btnPrimary, card, input, linkBtn, useMobile } from '../ui';
 
 type Engine = 'none' | 'sample' | 'farazin' | 'tesseract' | 'mistral';
 type Provider = 'farazin' | 'mistral';
@@ -171,7 +171,7 @@ export function OcrSettings() {
         <div style={{ fontSize: 12, color: '#857685', lineHeight: 1.8 }}>کلید رمزگذاری‌شده روی سرور نگه داشته می‌شه و هیچ‌وقت دوباره نمایش داده نمی‌شه؛ فقط در هدر X-API-Key به فرازین فرستاده می‌شه.</div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 12 }}>
+      <div data-cols style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 12 }}>
         <Labeled text="آدرس سرویس (endpoint)"><input value={draft.endpoint} onChange={(e) => setDraft({ ...draft, endpoint: e.target.value })} style={{ ...input, direction: 'ltr', textAlign: 'left' }} /></Labeled>
         <Labeled text="فرمت عکس در درخواست">
           <select value={draft.imageFormat} onChange={(e) => setDraft({ ...draft, imageFormat: e.target.value as OcrDTO['imageFormat'] })} style={sel}>
@@ -181,7 +181,7 @@ export function OcrSettings() {
           </select>
         </Labeled>
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 12 }}>
+      <div data-cols style={{ display: 'grid', gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 12 }}>
         <Labeled text="کیفیت (DPI)"><input value={fa(draft.dpi)} onChange={(e) => setDraft({ ...draft, dpi: n(e.target.value) })} inputMode="numeric" style={input} /></Labeled>
         <Labeled text="حداکثر صفحه در هر بار"><input value={fa(draft.maxPages)} onChange={(e) => setDraft({ ...draft, maxPages: n(e.target.value) })} inputMode="numeric" style={input} /></Labeled>
         <Labeled text="درخواست هم‌زمان"><select value={draft.concurrency} onChange={(e) => setDraft({ ...draft, concurrency: Number(e.target.value) })} style={sel}>{[1, 2, 3, 4].map((x) => <option key={x} value={x}>{fa(x)}</option>)}</select></Labeled>
@@ -237,7 +237,7 @@ export function OcrSettings() {
                 {test.compare.latin.missing.length ? <div>لاتین/فرمول جاافتاده: <span style={{ direction: 'ltr', display: 'inline-block' }}>{test.compare.latin.missing.join(' ')}</span></div> : null}
               </div>
             ) : null}
-            <div style={{ display: 'grid', gridTemplateColumns: test.textLayer ? '1fr 1fr' : '1fr', gap: 10 }}>
+            <div data-cols style={{ display: 'grid', gridTemplateColumns: test.textLayer ? '1fr 1fr' : '1fr', gap: 10 }}>
               <Labeled text="خروجی OCR"><textarea readOnly value={test.text} style={{ ...input, height: 260, padding: 10, lineHeight: 1.9, resize: 'vertical' }} /></Labeled>
               {test.textLayer ? <Labeled text="متن داخل PDF"><textarea readOnly value={test.textLayer} style={{ ...input, height: 260, padding: 10, lineHeight: 1.9, resize: 'vertical' }} /></Labeled> : null}
             </div>

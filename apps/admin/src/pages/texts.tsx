@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { APP_TEXTS, APP_TEXT_PAGES, SLOT_GROUP_PAGE, TEXT_SLOTS, fa } from '@mp/shared';
 import { useAdmin } from '../app';
 import { get, put } from '../api';
-import { Icon, btnGhost, btnPrimary, card, input } from '../ui';
+import { Icon, btnGhost, btnPrimary, card, input, useMobile } from '../ui';
 
 /** Texts that only show in one user state: the preview switches to it when you edit them. */
 const STATE_OF: Record<string, ['exams' | 'mentor', 'has' | 'none']> = {
@@ -149,9 +149,9 @@ export function TextStudio({ canApp, onBack }: { canApp: boolean; onBack: () => 
         ) : null}
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '210px minmax(0,1fr) 340px', gap: 16, alignItems: 'start' }}>
+      <div data-cols style={{ display: 'grid', gridTemplateColumns: '210px minmax(0,1fr) 340px', gap: 16, alignItems: 'start' }}>
         {/* pages */}
-        <div style={{ ...card, padding: 6, display: 'flex', flexDirection: 'column', gap: 2, position: 'sticky', top: 84 }}>
+        <div className="mrow noscroll" style={{ ...card, padding: 6, display: 'flex', flexDirection: 'column', gap: 2, position: 'sticky', top: 84 }}>
           {APP_TEXT_PAGES.map((p) => {
             const its = byPage[p.id] ?? [];
             if (!its.length) return null;
@@ -204,7 +204,7 @@ export function TextStudio({ canApp, onBack }: { canApp: boolean; onBack: () => 
                   {stateOf(it.key) ? <span title="فقط در این حالت دیده می‌شه" style={{ fontSize: 11, fontWeight: 600, color: '#2F5D8A', background: 'rgba(170,200,240,.3)', padding: '2px 8px', borderRadius: 7, whiteSpace: 'nowrap' }}>{STATE_LABEL[stateOf(it.key)!.join(':')]}</span> : null}
                   {dirty ? <span style={{ fontSize: 11, fontWeight: 700, color: '#7A520D', background: 'rgba(254,236,200,.85)', padding: '2px 8px', borderRadius: 7 }}>ذخیره نشده</span> : ch ? <span style={{ fontSize: 11, fontWeight: 700, color: '#A52862', background: 'rgba(194,49,116,.1)', padding: '2px 8px', borderRadius: 7 }}>تغییرکرده</span> : null}
                   {ch && canApp ? (
-                    <button title="برگشت به متن اصلی" onClick={() => setVal({ ...val, [it.key]: '' })} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: '#857685', display: 'flex' }}><Icon name="restart_alt" size={18} /></button>
+                    <button title="برگشت به متن اصلی" onClick={() => setVal({ ...val, [it.key]: '' })} style={{ border: 0, borderRadius: 8, height: 26, padding: '0 8px', background: 'rgba(42,31,45,.05)', cursor: 'pointer', color: '#4E4250', display: 'flex', alignItems: 'center', gap: 3, fontSize: 12, fontWeight: 600 }}><Icon name="restart_alt" size={16} />برگشت به متن اصلی</button>
                   ) : null}
                 </div>
                 {it.long ? <textarea {...common} rows={Math.min(5, Math.ceil(shown.length / 60) + 1)} style={{ ...input, height: 'auto', padding: '9px 12px', lineHeight: 1.9, resize: 'vertical' }} /> : <input {...common} style={input} />}
@@ -221,7 +221,7 @@ export function TextStudio({ canApp, onBack }: { canApp: boolean; onBack: () => 
         </div>
 
         {/* live preview */}
-        <div style={{ position: 'sticky', top: 84, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+        <div className="mhide" style={{ position: 'sticky', top: 84, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
           <div style={{ fontSize: 12.5, color: '#6E5F6F', display: 'flex', alignItems: 'center', gap: 6 }}>
             <span style={{ width: 8, height: 8, borderRadius: '50%', background: preview ? '#2E8478' : '#E0A82E' }} />
             {preview ? 'پیش‌نمایش زنده · تغییرها همین‌جا دیده می‌شن' : 'پیش‌نمایش در حال بارگذاری…'}

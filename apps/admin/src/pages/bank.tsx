@@ -28,7 +28,7 @@ import {
 } from '@mp/shared';
 import { useAdmin } from '../app';
 import { ApiError, fileUrl, get, post, put, upload } from '../api';
-import { DateFilter, Dialog, Empty, FilterRow, Icon, Labeled, MultiFilter, Seg, btnGhost, btnPrimary, card, input, linkBtn, type DateVal } from '../ui';
+import { DateFilter, Dialog, Empty, FilterRow, Icon, Labeled, MultiFilter, Seg, btnGhost, btnPrimary, card, input, linkBtn, type DateVal, useMobile } from '../ui';
 import { PdfModal } from './pdf';
 import { FormulaTools } from '../formula';
 
@@ -166,6 +166,7 @@ export function Bank() {
 }
 
 function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank: boolean; onChanged: () => void }) {
+  const mobile = useMobile();
   const { toast, fail } = useAdmin();
   const [f, setF] = useState({ d: 'all' as DateVal, k: 'all' as 'all' | 'mcq' | 'desc', g: [] as string[], l: [] as string[], c: [] as string[], s: [] as string[], y: [] as string[], df: [] as string[] });
   const [q, setQ] = useState('');
@@ -223,7 +224,7 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-        <div style={{ position: 'relative', width: 220 }}>
+        <div className="mfull" style={{ position: 'relative', width: 220 }}>
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجو در متن سؤال" style={{ ...input, height: 32, borderRadius: 14, paddingRight: 34, fontSize: 13 }} />
           <span style={{ position: 'absolute', right: 10, top: 7 }}><Icon name="search" size={18} color="#857685" /></span>
         </div>
@@ -239,7 +240,7 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
         </FilterRow>
         <div style={{ flex: 1 }} />
         {canBank ? (
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div data-cols2 className="mfull" style={{ display: 'flex', gap: 8, ...(mobile ? { display: 'grid', order: -1 } : {}) }}>
             <button onClick={() => setModal('pdf')} style={btnGhost}><Icon name="picture_as_pdf" size={18} />ورود از PDF</button>
             <button onClick={() => setModal('xl')} style={btnGhost}><Icon name="upload_file" size={18} />ورود از اکسل</button>
             <button onClick={() => setModal('desc')} style={btnGhost}><Icon name="edit_note" size={18} />سؤال تشریحی</button>
@@ -435,7 +436,7 @@ function DescModal({ struct, onClose, onDone }: { struct: StructData; onClose: (
       footer={<><button onClick={onClose} style={btnGhost}>انصراف</button><button onClick={commit} disabled={busy} style={{ ...btnPrimary, opacity: busy || !filled.length ? 0.5 : 1 }}>{busy ? 'در حال ثبت…' : 'افزودن ' + fa(filled.length) + ' سؤال'}</button></>}
     >
       <div style={{ fontSize: 13, fontWeight: 700 }}>۱. این سؤال‌ها مال کجان؟</div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 10 }}>
+      <div data-cols style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 10 }}>
         <Labeled text="مقطع"><select value={m.grade} onChange={(e) => setM({ ...m, grade: e.target.value, chapterId: '', topicId: '' })} style={sel}>{GRADES.map((g) => <option key={g}>{g}</option>)}</select></Labeled>
         <Labeled text="درس"><select value={m.lesson} onChange={(e) => setM({ ...m, lesson: e.target.value, chapterId: '', topicId: '' })} style={sel}>{struct.lessons.map((l) => <option key={l}>{l}</option>)}</select></Labeled>
         <Labeled text="فصل (اختیاری)">
@@ -464,11 +465,11 @@ function DescModal({ struct, onClose, onDone }: { struct: StructData; onClose: (
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         {rows.map((r, i) => (
-          <div key={i} style={{ display: 'grid', gridTemplateColumns: '36px 1fr 1fr 28px', gap: 8, alignItems: 'start', padding: 8, borderRadius: 12, background: '#FAF6F9' }}>
+          <div data-cols key={i} style={{ display: 'grid', gridTemplateColumns: '36px 1fr 1fr 56px', gap: 8, alignItems: 'start', padding: 8, borderRadius: 12, background: '#FAF6F9' }}>
             <span style={{ fontSize: 13, fontWeight: 700, color: '#857685', paddingTop: 10, textAlign: 'center' }}>{fa(r.num ?? i + 1)}</span>
             <textarea aria-label={'سؤال ' + (i + 1)} value={r.text} onChange={(e) => upd(i, { text: e.target.value })} placeholder="سؤال" style={area} />
             <textarea aria-label={'جواب ' + (i + 1)} value={r.answer} onChange={(e) => upd(i, { answer: e.target.value })} placeholder="جواب" style={area} />
-            <button aria-label={'حذف ردیف ' + (i + 1)} onClick={() => setRows(rows.length > 1 ? rows.filter((_, j) => j !== i) : [{ num: 1, text: '', answer: '' }])} style={{ border: 0, background: 'transparent', color: '#9A2E48', cursor: 'pointer', paddingTop: 10 }}><Icon name="close" size={18} /></button>
+            <button aria-label={'حذف ردیف ' + (i + 1)} onClick={() => setRows(rows.length > 1 ? rows.filter((_, j) => j !== i) : [{ num: 1, text: '', answer: '' }])} style={{ border: 0, borderRadius: 8, height: 30, marginTop: 6, padding: '0 6px', background: 'rgba(154,46,72,.07)', color: '#9A2E48', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 2, fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', justifySelf: 'start' }}><Icon name="delete" size={15} />حذف</button>
           </div>
         ))}
         <button onClick={() => setRows([...rows, { num: Math.max(0, ...rows.map((r, j) => r.num ?? j + 1)) + 1, text: '', answer: '' }])} style={{ ...linkBtn, alignSelf: 'flex-start' }}><Icon name="add" size={18} />افزودن سؤال</button>
@@ -531,7 +532,7 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
           <Labeled text="نوع سؤال *">
             <Seg items={[['mcq', 'تستی (چهارگزینه‌ای)'], ['desc', 'تشریحی']]} value={a.kind} onChange={(kind) => upd({ kind })} />
           </Labeled>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <div data-cols style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <Labeled text="مقطع *"><select value={a.grade} onChange={(e) => upd({ grade: e.target.value, chapterId: '', topicId: '' })} style={sel}>{GRADES.map((g) => <option key={g}>{g}</option>)}</select></Labeled>
             <Labeled text="درس *"><select value={a.lesson} onChange={(e) => upd({ lesson: e.target.value, chapterId: '', topicId: '' })} style={sel}>{struct.lessons.map((l) => <option key={l}>{l}</option>)}</select></Labeled>
             <Labeled text="فصل (اختیاری)">
@@ -554,7 +555,7 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px', borderRadius: 14, background: '#FAF6F9' }}>
             <div style={{ fontSize: 13, fontWeight: 700 }}>مشخصات تکمیلی</div>
             <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8 }}>برای فیلتر کردن سؤال‌ها در بانک و ساخت آزمون در اپ استفاده می‌شه.</div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 10 }}>
+            <div data-cols style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 10 }}>
               <Labeled text="منبع سؤال (اختیاری)"><select value={a.src} onChange={(e) => upd({ src: e.target.value })} style={sel}><option value="">— انتخاب نشده —</option>{QUESTION_SOURCES.map((v) => <option key={v}>{v}</option>)}</select></Labeled>
               <Labeled text="سال طراحی (اختیاری)"><select value={a.year} onChange={(e) => upd({ year: e.target.value })} style={sel}><option value="">— انتخاب نشده —</option>{YEARS.map((v) => <option key={v} value={v}>{fa(v)}</option>)}</select></Labeled>
               <Labeled text="سطح دشواری (اختیاری)"><select value={a.diff} onChange={(e) => upd({ diff: e.target.value })} style={sel}><option value="">— نامشخص —</option>{DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}</select></Labeled>
@@ -727,15 +728,15 @@ export function ExcelModal({ kind, mode = 'all', fields = [], onClose, onDone }:
   );
 }
 
-/** ▲ ▼ and delete, shown next to a lesson / chapter / topic. */
+/** Rename, move up / down and delete, under the selected lesson / chapter / topic, each with its name. */
 function ItemTools({ first, last, onMove, onDelete, onRename, label }: { first: boolean; last: boolean; onMove: (d: -1 | 1) => void; onDelete: () => void; onRename?: () => void; label: string }) {
-  const b: React.CSSProperties = { width: 26, height: 26, border: 0, borderRadius: 8, background: 'rgba(42,31,45,.05)', color: '#6E5F6F', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 };
+  const b: React.CSSProperties = { height: 30, border: 0, borderRadius: 9, background: '#fff', boxShadow: '0 0 0 1px rgba(42,31,45,.1)', color: '#4E4250', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3, padding: '0 9px', fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap' };
   return (
-    <span style={{ display: 'inline-flex', gap: 4, flex: 'none' }} onClick={(e) => e.stopPropagation()}>
-      {onRename ? <button aria-label={'ویرایش اسم ' + label} onClick={onRename} style={b}><Icon name="edit" size={15} /></button> : null}
-      <button aria-label={'بالا بردن ' + label} disabled={first} onClick={() => onMove(-1)} style={{ ...b, opacity: first ? 0.3 : 1 }}><Icon name="arrow_upward" size={15} /></button>
-      <button aria-label={'پایین بردن ' + label} disabled={last} onClick={() => onMove(1)} style={{ ...b, opacity: last ? 0.3 : 1 }}><Icon name="arrow_downward" size={15} /></button>
-      <button aria-label={'حذف ' + label} onClick={onDelete} style={{ ...b, color: '#9A2E48', background: 'rgba(154,46,72,.07)' }}><Icon name="delete" size={15} /></button>
+    <span style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }} onClick={(e) => e.stopPropagation()}>
+      {onRename ? <button aria-label={'ویرایش اسم ' + label} onClick={onRename} style={b}><Icon name="edit" size={15} />تغییر اسم</button> : null}
+      <button aria-label={'بالا بردن ' + label} disabled={first} onClick={() => onMove(-1)} style={{ ...b, opacity: first ? 0.35 : 1 }}><Icon name="arrow_upward" size={15} />بالاتر</button>
+      <button aria-label={'پایین بردن ' + label} disabled={last} onClick={() => onMove(1)} style={{ ...b, opacity: last ? 0.35 : 1 }}><Icon name="arrow_downward" size={15} />پایین‌تر</button>
+      <button aria-label={'حذف ' + label} onClick={onDelete} style={{ ...b, color: '#9A2E48', boxShadow: '0 0 0 1px rgba(154,46,72,.25)' }}><Icon name="delete" size={15} />حذف</button>
     </span>
   );
 }
@@ -880,19 +881,28 @@ function TaxonomyPanel({ struct, canBank, onChanged }: { struct: StructData; can
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <div style={{ fontSize: 13, fontWeight: 700 }}>رشته‌ها</div>
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-          {t.fields.map((f, i) => (
-            <span key={f} style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
-              {canBank && i > 0 ? <button aria-label={'جابه‌جایی ' + f + ' به راست'} onClick={() => moveField(f, -1)} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: '#857685', display: 'flex', padding: 0 }}><Icon name="chevron_right" size={16} /></button> : null}
-              {chip(f, true, undefined, t.fields.length > 1 ? () => setT({ ...t, fields: t.fields.filter((x) => x !== f) }) : undefined)}
-              {canBank && struct.taxonomy.fields.includes(f) ? <button aria-label={'ویرایش اسم ' + f} onClick={() => ops.rename({ kind: 'field', name: f })} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: '#857685', display: 'flex', padding: 0 }}><Icon name="edit" size={15} /></button> : null}
-              {canBank && i < t.fields.length - 1 ? <button aria-label={'جابه‌جایی ' + f + ' به چپ'} onClick={() => moveField(f, 1)} style={{ border: 0, background: 'transparent', cursor: 'pointer', color: '#857685', display: 'flex', padding: 0 }}><Icon name="chevron_left" size={16} /></button> : null}
-            </span>
-          ))}
+        <div style={{ fontSize: 12, color: '#857685', marginTop: -4 }}>ترتیب همین‌جا ترتیب نمایش رشته‌ها توی اپه.</div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {t.fields.map((f, i) => {
+            const tb: React.CSSProperties = { height: 30, border: 0, borderRadius: 9, background: '#fff', boxShadow: '0 0 0 1px rgba(42,31,45,.1)', color: '#4E4250', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 3, padding: '0 9px', fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap' };
+            return (
+              <div key={f} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '8px 10px', borderRadius: 12, background: 'rgba(194,49,116,.05)' }}>
+                <span style={{ flex: 1, minWidth: 90, fontSize: 14.5, fontWeight: 700, color: '#A52862' }}>{fa(i + 1)}. {f}</span>
+                {canBank ? (
+                  <span style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                    {struct.taxonomy.fields.includes(f) ? <button aria-label={'ویرایش اسم ' + f} onClick={() => ops.rename({ kind: 'field', name: f })} style={tb}><Icon name="edit" size={15} />تغییر اسم</button> : null}
+                    <button aria-label={'جابه‌جایی ' + f + ' به راست'} disabled={i === 0} onClick={() => moveField(f, -1)} style={{ ...tb, opacity: i === 0 ? 0.35 : 1 }}><Icon name="arrow_upward" size={15} />بالاتر</button>
+                    <button aria-label={'جابه‌جایی ' + f + ' به چپ'} disabled={i === t.fields.length - 1} onClick={() => moveField(f, 1)} style={{ ...tb, opacity: i === t.fields.length - 1 ? 0.35 : 1 }}><Icon name="arrow_downward" size={15} />پایین‌تر</button>
+                    {t.fields.length > 1 ? <button aria-label={'حذف ' + f} onClick={() => setT({ ...t, fields: t.fields.filter((x) => x !== f) })} style={{ ...tb, color: '#9A2E48', boxShadow: '0 0 0 1px rgba(154,46,72,.25)' }}><Icon name="delete" size={15} />حذف</button> : null}
+                  </span>
+                ) : null}
+              </div>
+            );
+          })}
           {canBank ? (
-            <span style={{ display: 'inline-flex', gap: 6 }}>
-              <input value={nf} onChange={(e) => setNf(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addField()} placeholder="رشته‌ی جدید" maxLength={30} style={{ ...input, height: 30, width: 130, fontSize: 13 }} />
-              <button onClick={addField} style={{ ...btnGhost, height: 30, padding: '0 10px' }}><Icon name="add" size={16} />افزودن</button>
+            <span style={{ display: 'flex', gap: 6 }}>
+              <input value={nf} onChange={(e) => setNf(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addField()} placeholder="اسم رشته‌ی جدید (مثلاً انسانی)" maxLength={30} style={{ ...input, height: 40 }} />
+              <button onClick={addField} style={{ ...btnGhost, height: 40, padding: '0 14px' }}><Icon name="add" size={17} />افزودن رشته</button>
             </span>
           ) : null}
         </div>
@@ -914,17 +924,21 @@ function TaxonomyPanel({ struct, canBank, onChanged }: { struct: StructData; can
           <button onClick={() => setT(struct.taxonomy)} style={btnGhost}>انصراف</button>
         </div>
       ) : null}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 0, borderRadius: 14, boxShadow: 'inset 0 0 0 1px rgba(42,31,45,.08)', overflow: 'hidden' }}>
+      <div>
+        <div style={{ fontSize: 13, fontWeight: 700 }}>درس‌ها و رشته‌هاشون</div>
+        <div style={{ fontSize: 12, color: '#857685', lineHeight: 1.8 }}>روی اسم رشته‌ها بزن تا تیک بخوره: این درس فقط برای رشته‌های تیک‌خورده نشون داده می‌شه. بدون تیک = برای همه‌ی رشته‌ها.</div>
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 0, borderRadius: 14, boxShadow: 'inset 0 0 0 1px rgba(42,31,45,.08)', overflow: 'hidden', marginTop: -8 }}>
         {struct.lessons.map((l, li) => {
           const lf = struct.lessonFields[l] ?? [];
           return (
-            <div key={l} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderBottom: '1px solid rgba(42,31,45,.06)', flexWrap: 'wrap' }}>
-              {canBank ? <ItemTools label={l} first={li === 0} last={li === struct.lessons.length - 1} onMove={(d) => ops.move('lesson', d, undefined, l)} onRename={() => ops.rename({ kind: 'lesson', name: l })} onDelete={() => ops.ask({ kind: 'lesson', name: l, questions: lessonQuestions(l) })} /> : null}
-              <div style={{ width: 140, fontSize: 14, fontWeight: 700 }}>{l}</div>
+            <div key={l} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 14px', borderBottom: '1px solid rgba(42,31,45,.06)', flexWrap: 'wrap' }}>
+              <div style={{ width: 140, fontSize: 14.5, fontWeight: 700 }}>{l}</div>
               <div style={{ flex: 1, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                 {struct.taxonomy.fields.map((f) => chip(f, lf.includes(f), () => setLessonFields(l, lf.includes(f) ? lf.filter((x) => x !== f) : [...lf, f])))}
                 {!lf.length ? <span style={{ fontSize: 12, color: '#857685' }}>برای همه‌ی رشته‌ها</span> : null}
               </div>
+              {canBank ? <div style={{ width: '100%' }}><ItemTools label={l} first={li === 0} last={li === struct.lessons.length - 1} onMove={(d) => ops.move('lesson', d, undefined, l)} onRename={() => ops.rename({ kind: 'lesson', name: l })} onDelete={() => ops.ask({ kind: 'lesson', name: l, questions: lessonQuestions(l) })} /></div> : null}
             </div>
           );
         })}
@@ -945,6 +959,7 @@ function Structure({ struct, canBank, onChanged }: { struct: StructData; canBank
   const [g, setG] = useState('یازدهم');
   const [l, setL] = useState(struct.lessons[0] ?? '');
   const [c, setC] = useState<number | null>(null);
+  const mobile = useMobile();
   const [adding, setAdding] = useState<null | 'c' | 't'>(null);
   const [val, setVal] = useState('');
   const [xl, setXl] = useState<null | 'field' | 'all'>(null);
@@ -966,20 +981,26 @@ function Structure({ struct, canBank, onChanged }: { struct: StructData; canBank
       fail(e);
     }
   };
+  // the tools show under the selected lesson / chapter (topics can't be selected: theirs always show)
   const item = (key: string | number, label: string, sub: string, on: boolean, onClick?: () => void, tools?: React.ReactNode) => (
-    <div key={key} className="hov" onClick={onClick} role={onClick ? 'button' : undefined} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '9px 10px', borderRadius: 10, background: on ? 'rgba(194,49,116,.08)' : 'transparent', color: on ? '#A52862' : '#2A1F2D', cursor: onClick ? 'pointer' : 'default', textAlign: 'right' }}>
-      <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
-        <span style={{ fontSize: 14, fontWeight: 600 }}>{label}</span>
-        <span style={{ fontSize: 11.5, color: '#857685' }}>{sub}</span>
+    <div key={key} className="hov" onClick={onClick} role={onClick ? 'button' : undefined} style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: mobile ? '12px 12px' : '9px 10px', borderRadius: 12, background: on ? 'rgba(194,49,116,.08)' : 'transparent', boxShadow: on ? 'inset 0 0 0 1px rgba(194,49,116,.18)' : 'none', color: on ? '#A52862' : '#2A1F2D', cursor: onClick ? 'pointer' : 'default', textAlign: 'right' }}>
+      <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+          <span style={{ fontSize: 14.5, fontWeight: 600 }}>{label}</span>
+          <span style={{ fontSize: 11.5, color: '#857685' }}>{sub}</span>
+        </span>
+        {onClick ? <Icon name="chevron_left" size={18} color={on ? '#C23174' : '#B9AEBA'} /> : null}
       </span>
-      {canBank ? tools : null}
+      {canBank && (on || !onClick) ? tools : null}
     </div>
   );
+  const toCol = (k: 'c' | 't') => mobile && setTimeout(() => document.querySelector(`[data-col=${k}]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
   const col = (title: string, sub: string, items: React.ReactNode[], empty: string, k: 'l' | 'c' | 't') => (
-    <div style={{ ...card, padding: 8, display: 'flex', flexDirection: 'column', gap: 2, minHeight: 360 }}>
+    <div data-col={k} style={{ ...card, padding: 8, display: 'flex', flexDirection: 'column', gap: 2, minHeight: mobile ? 0 : 360, scrollMarginTop: 76 }}>
       <div style={{ padding: '8px 10px 10px' }}>
         <div style={{ fontSize: 12, color: '#857685' }}>{sub}</div>
-        <div style={{ fontSize: 15, fontWeight: 700 }}>{title}</div>
+        <div style={{ fontSize: 15, fontWeight: 700 }}>{mobile ? { l: '۱. ', c: '۲. ', t: '۳. ' }[k] : ''}{title}</div>
+        {canBank && k !== 't' ? <div style={{ fontSize: 11.5, color: '#857685', marginTop: 2 }}>روی هر {title} بزن تا {k === 'l' ? 'فصل‌هاش' : 'موضوع‌هاش'} بیاد و دکمه‌های تغییر اسم، جابه‌جایی و حذفش رو ببینی.</div> : null}
       </div>
       {items}
       {!items.length ? <div style={{ padding: '16px 10px', fontSize: 13, color: '#857685' }}>{empty}</div> : null}
@@ -1007,14 +1028,14 @@ function Structure({ struct, canBank, onChanged }: { struct: StructData; canBank
           </>
         ) : null}
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 14 }}>
+      <div data-cols style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 14 }}>
         {col('درس', g, struct.lessons.map((x, i) => {
           const n = struct.tree.find((t) => t.grade === g && t.lesson === x);
           const all = struct.tree.filter((t) => t.lesson === x).reduce((a, t) => a + t.questions, 0);
-          return item(x, x, fa(n?.chapters.length ?? 0) + ' فصل · ' + fa(n?.questions ?? 0) + ' سؤال', l === x, () => (setL(x), setC(null), setAdding(null)),
+          return item(x, x, fa(n?.chapters.length ?? 0) + ' فصل · ' + fa(n?.questions ?? 0) + ' سؤال', l === x, () => (setL(x), setC(null), setAdding(null), toCol('c')),
             <ItemTools label={x + ' ' + g} first={i === 0} last={i === struct.lessons.length - 1} onMove={(d) => ops.move('lesson', d, undefined, x)} onRename={() => ops.rename({ kind: 'lesson', name: x })} onDelete={() => ops.ask({ kind: 'lesson', name: x, grade: g, questions: n?.questions ?? 0 })} />);
         }), '', 'l')}
-        {col('فصل', l, (node?.chapters ?? []).map((x, i, arr) => item(x.id, x.name, fa(x.topics.length) + ' موضوع · ' + fa(x.questions) + ' سؤال', c === x.id, () => (setC(x.id), setAdding(null)),
+        {col('فصل', l, (node?.chapters ?? []).map((x, i, arr) => item(x.id, x.name, fa(x.topics.length) + ' موضوع · ' + fa(x.questions) + ' سؤال', c === x.id, () => (setC(x.id), setAdding(null), toCol('t')),
           <ItemTools label={x.name} first={i === 0} last={i === arr.length - 1} onMove={(d) => ops.move('chapter', d, x.id)} onRename={() => ops.rename({ kind: 'chapter', id: x.id, name: x.name })} onDelete={() => ops.ask({ kind: 'chapter', id: x.id, name: x.name, questions: x.questions })} />)), 'فصلی تعریف نشده', 'c')}
         {col('موضوع', cur?.name ?? '', (cur?.topics ?? []).map((t, i, arr) => item(t.id, t.name, fa(t.questions) + ' سؤال', false, undefined,
           <ItemTools label={t.name} first={i === 0} last={i === arr.length - 1} onMove={(d) => ops.move('topic', d, t.id)} onRename={() => ops.rename({ kind: 'topic', id: t.id, name: t.name })} onDelete={() => ops.ask({ kind: 'topic', id: t.id, name: t.name, questions: t.questions })} />)), cur ? 'موضوعی تعریف نشده' : 'یه فصل انتخاب کن', 't')}
@@ -1063,11 +1084,11 @@ function Scoring({ canBank, lessons }: { canBank: boolean; lessons: string[] }) 
         <div style={{ fontSize: 17, fontWeight: 700, letterSpacing: -0.2 }}>زمان و امتیاز هر سؤال به تفکیک درس</div>
         <div style={{ fontSize: 13, color: '#6E5F6F', marginBottom: 10 }}>زمان آزمون = جمع زمان سؤال‌ها بر اساس درس هر سؤال. امتیاز دقت = پاسخ‌های درست × عدد ستون دقت. امتیاز سرعت = پاسخ‌های درست × عدد ستون سرعت × ضریب سرعت (اگه آزمون در نصف زمان استاندارد یا کمتر تموم بشه کامل، و اگه به زمان استاندارد برسه صفر). امتیاز کل = دقت + سرعت؛ توی کارنامه، عملکرد، پروفایل و لیدربورد اپ نمایش داده می‌شه.</div>
         {d.lessons.map((r) => (
-          <div key={r.name} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '10px 0', borderTop: '1px solid rgba(42,31,45,.07)' }}>
-            <span style={{ flex: 1, fontSize: 14, fontWeight: 500 }}>{r.name}</span>
+          <div key={r.name} style={{ display: 'flex', alignItems: 'center', gap: 14, rowGap: 8, flexWrap: 'wrap', padding: '10px 0', borderTop: '1px solid rgba(42,31,45,.07)' }}>
+            <span style={{ flex: 1, minWidth: 150, fontSize: 14, fontWeight: 600 }}>{r.name}</span>
             <span style={{ fontSize: 12, color: '#857685' }}>آزمون ۲۰ سؤالی: {mmss(r.seconds * 20)}</span>
             {([['accPts', 'دقت', 1000], ['spdPts', 'سرعت', 1000], ['seconds', 'ثانیه', 600]] as const).map(([k, lb, mx]) => (
-              <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 6, width: 130 }}>
+              <div key={k} style={{ display: 'flex', alignItems: 'center', gap: 6, width: 130, flex: '1 1 90px', maxWidth: 160 }}>
                 <input value={fa(r[k])} disabled={!canBank} onChange={(e) => setL(r.name, { [k]: Math.min(mx, num(e.target.value)) })} inputMode="numeric" style={smallIn} />
                 <span style={{ fontSize: 12.5, color: '#857685', whiteSpace: 'nowrap' }}>{lb}</span>
               </div>

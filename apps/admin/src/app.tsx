@@ -2,7 +2,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { type StaffDTO, type AccessArea, en, fa } from '@mp/shared';
 import { ApiError, fileUrl, get, getToken, patch, post, put, setToken, setUnauthorizedHandler, upload } from './api';
-import { Avatar, Dialog, Icon, Labeled, Toast, btnGhost, btnPrimary, input, linkBtn } from './ui';
+import { Avatar, Dialog, Icon, Labeled, Toast, btnGhost, btnPrimary, input, linkBtn, useMobile } from './ui';
 
 export type Page = 'dash' | 'mentees' | 'students' | 'student' | 'comp' | 'bank' | 'app' | 'team';
 
@@ -48,6 +48,8 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
   const [title, setTitleS] = useState<[string, string]>(['', '']);
   const [badges, setBadges] = useState({ requests: 0, unread: 0 });
   const [meOpen, setMeOpen] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const mobile = useMobile();
   const tt = useRef<number>(undefined);
 
   const toast = useCallback((m: string) => {
@@ -98,6 +100,94 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
   const curNav = page === 'student' ? back : page;
   const P = pages[page];
   const ctx: Ctx = { me, setMe, page, param: route.param, back, go, toast, fail, acc, ownerish, setTitle, badges, refreshBadges };
+
+  const navItems = NAV.filter(([k]) => allowed[k]);
+  const badgeOf = (k: Page) => (k === 'dash' ? badges.requests : k === 'mentees' ? badges.unread : 0);
+  const Badge = ({ n, small }: { n: number; small?: boolean }) =>
+    n > 0 ? <span style={{ minWidth: small ? 17 : 20, height: small ? 17 : 20, padding: '0 5px', borderRadius: 10, background: '#C23174', color: '#fff', fontSize: small ? 10.5 : 11.5, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{fa(n)}</span> : null;
+
+  if (mobile) {
+    // phone: title bar on top, the main pages as labelled tabs at the bottom, the rest in «منو»
+    const TABS: Page[] = ['dash', 'mentees', 'students', 'bank'];
+    const tabs = navItems.filter(([k]) => TABS.includes(k)).slice(0, 4);
+    const inMenu = !tabs.some(([k]) => k === curNav);
+    const SHORT: Partial<Record<Page, string>> = { mentees: 'شاگردام', students: 'دانش‌آموزا', bank: 'سؤال‌ها' };
+    return (
+      <AdminCtx.Provider value={ctx}>
+        <div dir="rtl" style={{ minHeight: '100dvh', background: '#FAF6F9' }}>
+          <header style={{ position: 'sticky', top: 0, zIndex: 40, display: 'flex', alignItems: 'center', gap: 10, padding: 'calc(10px + env(safe-area-inset-top)) 14px 10px', background: 'rgba(250,246,249,.92)', backdropFilter: 'blur(14px)', borderBottom: '1px solid rgba(42,31,45,.06)' }}>
+            {page === 'student' ? (
+              <button onClick={() => go(back)} aria-label="برگشت" style={{ flex: 'none', height: 38, padding: '0 10px 0 6px', borderRadius: 12, border: 0, background: '#fff', boxShadow: '0 0 0 1px rgba(42,31,45,.08)', display: 'flex', alignItems: 'center', gap: 2, fontSize: 13, fontWeight: 600, color: '#2A1F2D' }}>
+                <Icon name="chevron_right" size={22} />برگشت
+              </button>
+            ) : (
+              <div style={{ flex: 'none', width: 34, height: 34, borderRadius: 10, background: `url(${import.meta.env.BASE_URL}brand-sheet.png) no-repeat`, backgroundSize: '147px auto', backgroundPosition: '-102.6px -12.2px' }} />
+            )}
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 18, fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{title[0]}</div>
+              {title[1] ? <div style={{ fontSize: 12, color: '#6E5F6F', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{title[1]}</div> : null}
+            </div>
+            <button onClick={() => setMeOpen(true)} aria-label="پروفایل من" style={{ flex: 'none', border: 0, background: 'transparent', padding: 0 }}>
+              <Avatar name={me.name} photo={fileUrl(me.photoUrl)} i={me.id} size={36} font={14} />
+            </button>
+          </header>
+          <main style={{ minWidth: 0, padding: '14px 14px calc(96px + env(safe-area-inset-bottom))' }}>
+            <P key={page + (route.param ?? '')} />
+          </main>
+          <nav style={{ position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 45, display: 'grid', gridTemplateColumns: `repeat(${tabs.length + 1},1fr)`, padding: '6px 6px calc(6px + env(safe-area-inset-bottom))', background: 'rgba(255,255,255,.96)', backdropFilter: 'blur(14px)', borderTop: '1px solid rgba(42,31,45,.08)' }}>
+            {[...tabs.map(([k, l, ic]) => [k, SHORT[k] ?? l, ic] as const), ['__menu', 'منو', 'menu'] as const].map(([k, l, ic]) => {
+              const a = k === '__menu' ? inMenu || menu : curNav === k && !menu;
+              const n = k === '__menu' ? navItems.filter(([x]) => !tabs.some(([t]) => t === x)).reduce((s2, [x]) => s2 + badgeOf(x), 0) : badgeOf(k as Page);
+              return (
+                <button key={k} onClick={() => (k === '__menu' ? setMenu(true) : (setMenu(false), go(k as Page)))} style={{ position: 'relative', height: 54, border: 0, borderRadius: 14, background: 'transparent', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 2, color: a ? '#A52862' : '#6E5F6F', cursor: 'pointer' }}>
+                  <span style={{ width: 52, height: 28, borderRadius: 14, display: 'flex', alignItems: 'center', justifyContent: 'center', background: a ? 'rgba(194,49,116,.12)' : 'transparent' }}>
+                    <Icon name={ic} size={22} color={a ? '#C23174' : '#6E5F6F'} fill={a ? 1 : 0} />
+                  </span>
+                  <span style={{ fontSize: 11.5, fontWeight: a ? 700 : 500 }}>{l}</span>
+                  {n > 0 ? <span style={{ position: 'absolute', top: 2, left: '50%', marginLeft: 6 }}><Badge n={n} small /></span> : null}
+                </button>
+              );
+            })}
+          </nav>
+          {menu ? (
+            <>
+              <div onClick={() => setMenu(false)} style={{ position: 'fixed', inset: 0, zIndex: 60, background: 'rgba(42,31,45,.32)', animation: 'adFade .2s ease' }} />
+              <div style={{ position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 61, background: '#fff', borderRadius: '22px 22px 0 0', padding: '16px 14px calc(16px + env(safe-area-inset-bottom))', display: 'flex', flexDirection: 'column', gap: 4, animation: 'adUp .22s ease', maxHeight: '85dvh', overflowY: 'auto' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '2px 6px 10px' }}>
+                  <div style={{ flex: 1, fontSize: 17, fontWeight: 800 }}>همه‌ی بخش‌ها</div>
+                  <button onClick={() => setMenu(false)} aria-label="بستن" style={{ width: 38, height: 38, borderRadius: '50%', border: 0, background: 'rgba(42,31,45,.06)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="close" size={20} /></button>
+                </div>
+                {navItems.map(([k, l, ic]) => {
+                  const a = curNav === k;
+                  return (
+                    <button key={k} onClick={() => (setMenu(false), go(k))} style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 52, padding: '0 12px', border: 0, borderRadius: 14, background: a ? 'rgba(194,49,116,.09)' : 'transparent', color: a ? '#A52862' : '#2A1F2D', textAlign: 'right', cursor: 'pointer' }}>
+                      <Icon name={ic} size={23} color={a ? '#C23174' : '#6E5F6F'} fill={a ? 1 : 0} />
+                      <span style={{ flex: 1, fontSize: 15.5, fontWeight: a ? 700 : 500 }}>{l}</span>
+                      <Badge n={badgeOf(k)} />
+                      <Icon name="chevron_left" size={20} color="#A598A6" />
+                    </button>
+                  );
+                })}
+                <div style={{ height: 1, background: 'rgba(42,31,45,.07)', margin: '8px 4px' }} />
+                <button onClick={() => (setMenu(false), setMeOpen(true))} style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 56, padding: '0 10px', border: 0, borderRadius: 14, background: 'transparent', textAlign: 'right', color: '#2A1F2D' }}>
+                  <Avatar name={me.name} photo={fileUrl(me.photoUrl)} i={me.id} size={38} font={15} />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 15, fontWeight: 600 }}>{me.name}</div>
+                    <div style={{ fontSize: 12.5, color: '#857685' }}>پروفایل من · عکس، آیدی‌ها و رمز عبور</div>
+                  </div>
+                </button>
+                <button onClick={logout} style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 50, padding: '0 12px', border: 0, borderRadius: 14, background: 'rgba(154,46,72,.06)', color: '#9A2E48', fontSize: 15, fontWeight: 600 }}>
+                  <Icon name="logout" size={22} />خروج از پنل
+                </button>
+              </div>
+            </>
+          ) : null}
+        </div>
+        {meOpen ? <MeModal onClose={() => setMeOpen(false)} /> : null}
+        {toastMsg ? <Toast msg={toastMsg} /> : null}
+      </AdminCtx.Provider>
+    );
+  }
 
   return (
     <AdminCtx.Provider value={ctx}>
@@ -193,7 +283,7 @@ function MeModal({ onClose }: { onClose: () => void }) {
         </div>
       </div>
       <Labeled text="نام"><input value={d.name} onChange={(e) => setD({ ...d, name: e.target.value })} style={input} /></Labeled>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+      <div data-cols style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
         <Labeled text="آیدی تلگرام"><input value={d.tg} onChange={(e) => setD({ ...d, tg: clean(e.target.value) })} style={{ ...input, direction: 'ltr', textAlign: 'left' }} /></Labeled>
         <Labeled text="آیدی بله"><input value={d.bale} onChange={(e) => setD({ ...d, bale: clean(e.target.value) })} style={{ ...input, direction: 'ltr', textAlign: 'left' }} /></Labeled>
       </div>

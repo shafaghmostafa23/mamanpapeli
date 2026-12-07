@@ -3,6 +3,20 @@ import React, { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { MONTHS, daysAgo, fa, j2g, toJalali, type JDate, type AvatarCrop } from '@mp/shared';
 
+/** phone-sized screen (the panel switches to a one-column layout with a bottom tab bar) */
+export const MOBILE_Q = '(max-width: 760px)';
+export const isMobileNow = () => typeof window !== 'undefined' && window.matchMedia(MOBILE_Q).matches;
+export function useMobile(): boolean {
+  const [m, setM] = useState(isMobileNow);
+  useEffect(() => {
+    const q = window.matchMedia(MOBILE_Q);
+    const h = () => setM(q.matches);
+    q.addEventListener('change', h);
+    return () => q.removeEventListener('change', h);
+  }, []);
+  return m;
+}
+
 export const card: CSSProperties = {
   background: '#fff',
   borderRadius: 20,
@@ -79,7 +93,7 @@ export function Avatar({ name, photo, crop, i = 0, size = 38, font = 15 }: { nam
 
 export function Seg<K extends string>({ items, value, onChange }: { items: [K, string][]; value: K; onChange: (k: K) => void }) {
   return (
-    <div style={{ display: 'inline-flex', background: 'rgba(194,49,116,.07)', borderRadius: 12, padding: 3, gap: 2 }}>
+    <div className="noscroll" style={{ display: 'inline-flex', maxWidth: '100%', overflowX: 'auto', background: 'rgba(194,49,116,.07)', borderRadius: 12, padding: 3, gap: 2 }}>
       {items.map(([k, l]) => {
         const on = k === value;
         return (
@@ -123,7 +137,8 @@ function useOutside(open: boolean, close: () => void) {
   useEffect(() => {
     if (!open) return;
     const h = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) close();
+      const t = e.target as HTMLElement;
+      if (ref.current && !ref.current.contains(t) && !t.closest?.('[data-pop]')) close();
     };
     document.addEventListener('mousedown', h);
     return () => document.removeEventListener('mousedown', h);
@@ -143,10 +158,29 @@ function FilterBtn({ label, value, on, onClick }: { label: string; value: string
     </button>
   );
 }
-const pop: CSSProperties = { position: 'absolute', top: 38, right: 0, zIndex: 30, minWidth: 250, maxHeight: 340, overflow: 'auto', background: '#fff', borderRadius: 14, boxShadow: '0 18px 50px rgba(42,31,45,.16),0 0 0 .5px rgba(42,31,45,.08)', padding: 6, animation: 'adIn .15s ease' };
+const popDesk: CSSProperties = { position: 'absolute', top: 38, right: 0, zIndex: 30, minWidth: 250, maxHeight: 340, overflow: 'auto', background: '#fff', borderRadius: 14, boxShadow: '0 18px 50px rgba(42,31,45,.16),0 0 0 .5px rgba(42,31,45,.08)', padding: 6, animation: 'adIn .15s ease' };
+const popMob: CSSProperties = { position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 120, maxHeight: '70vh', overflow: 'auto', background: '#fff', borderRadius: '22px 22px 0 0', boxShadow: '0 -10px 40px rgba(42,31,45,.2)', padding: '10px 12px calc(16px + env(safe-area-inset-bottom))', animation: 'adUp .22s ease' };
+/** a filter's list of choices: under the button on a computer, a sheet from the bottom on a phone */
+function Pop({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+  const m = useMobile();
+  if (!m) return <div style={popDesk}>{children}</div>;
+  return createPortal(
+    <>
+      <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 119, background: 'rgba(42,31,45,.32)', animation: 'adFade .2s ease' }} />
+      <div dir="rtl" data-pop style={popMob}>
+        <div style={{ display: 'flex', alignItems: 'center', padding: '4px 6px 10px' }}>
+          <div style={{ flex: 1, fontSize: 16, fontWeight: 700 }}>{title}</div>
+          <button onClick={onClose} style={{ ...btnPrimary, height: 34 }}>تأیید</button>
+        </div>
+        {children}
+      </div>
+    </>,
+    document.body,
+  );
+}
 function Opt({ label, on, radius, onClick }: { label: string; on: boolean; radius: string; onClick: () => void }) {
   return (
-    <button className="hov2" onClick={onClick} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 10, minHeight: 36, padding: '0 10px', border: 0, borderRadius: 9, background: 'transparent', cursor: 'pointer', textAlign: 'right', fontSize: 13.5, color: '#2A1F2D' }}>
+    <button className="hov2" onClick={onClick} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 10, minHeight: isMobileNow() ? 46 : 36, padding: '0 10px', border: 0, borderRadius: 9, background: 'transparent', cursor: 'pointer', textAlign: 'right', fontSize: 13.5, color: '#2A1F2D' }}>
       <span style={{ flex: 'none', width: 18, height: 18, borderRadius: radius, background: on ? '#C23174' : '#fff', boxShadow: `inset 0 0 0 1.5px ${on ? '#C23174' : 'rgba(42,31,45,.22)'}`, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff' }}>
         <Icon name="check" size={14} w={700} />
       </span>
@@ -168,12 +202,12 @@ export function MultiFilter({ label: lb, options, value, onChange, labelOf }: { 
     <div ref={ref} style={{ position: 'relative' }}>
       <FilterBtn label={lb} value={value.length ? (value.length <= 2 ? value.map(L).join('، ') : fa(value.length) + ' مورد') : 'همه'} on={value.length > 0} onClick={() => setOpen(!open)} />
       {open ? (
-        <div style={pop}>
+        <Pop title={lb} onClose={() => setOpen(false)}>
           {options.map((o) => (
             <Opt key={o} label={L(o)} on={value.includes(o)} radius="5px" onClick={() => onChange(value.includes(o) ? value.filter((x) => x !== o) : [...value, o])} />
           ))}
           {value.length ? <ClearBtn onClick={() => (onChange([]), setOpen(false))} /> : null}
-        </div>
+        </Pop>
       ) : null}
     </div>
   );
@@ -205,7 +239,7 @@ export function DateFilter({ value, onChange, onError }: { value: DateVal; onCha
     <div ref={ref} style={{ position: 'relative' }}>
       <FilterBtn label="تاریخ" value={obj ? jl(value.from) + ' تا ' + jl(value.to) : DR.find((d) => d[0] === value)![1]} on={value !== 'all'} onClick={() => (setOpen(!open), setCustom(obj))} />
       {open ? (
-        <div style={pop}>
+        <Pop title="تاریخ" onClose={() => (setOpen(false), setCustom(false))}>
           {DR.map(([k, l]) => <Opt key={k} label={l} on={value === k} radius="50%" onClick={() => (onChange(k), setOpen(false), setCustom(false))} />)}
           <Opt label="بازه‌ی دلخواه…" on={obj} radius="50%" onClick={() => setCustom(true)} />
           {custom ? (
@@ -226,14 +260,15 @@ export function DateFilter({ value, onChange, onError }: { value: DateVal; onCha
             </div>
           ) : null}
           {value !== 'all' ? <ClearBtn onClick={() => (onChange('all'), setOpen(false), setCustom(false))} /> : null}
-        </div>
+        </Pop>
       ) : null}
     </div>
   );
 }
 
 export function FilterRow({ children }: { children: React.ReactNode }) {
-  return <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>{children}</div>;
+  const m = useMobile();
+  return <div className={m ? 'noscroll' : undefined} style={{ display: 'flex', gap: 8, flexWrap: m ? 'nowrap' : 'wrap', alignItems: 'center', ...(m ? { overflowX: 'auto', margin: '0 -14px', padding: '2px 14px', maxWidth: 'calc(100% + 28px)' } : {}) }}>{children}</div>;
 }
 
 // ---------- modal & toast ----------
@@ -242,6 +277,7 @@ export function FilterRow({ children }: { children: React.ReactNode }) {
 const dialogStack: symbol[] = [];
 export function Dialog({ title, onClose, width = 440, children, err, footer }: { title: React.ReactNode; onClose: () => void; width?: number; children?: React.ReactNode; err?: string | null; footer?: React.ReactNode }) {
   const me = useRef(Symbol('dialog'));
+  const m = useMobile();
   useEffect(() => {
     const id = me.current;
     dialogStack.push(id);
@@ -256,16 +292,24 @@ export function Dialog({ title, onClose, width = 440, children, err, footer }: {
   return createPortal(
     <>
       <div onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 100, background: 'rgba(42,31,45,.32)', backdropFilter: 'blur(3px)', animation: 'adFade .2s ease' }} />
-      <div role="dialog" style={{ position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%,-50%)', zIndex: 101, width: `min(${width}px,calc(100vw - 32px))`, maxHeight: 'calc(100vh - 48px)', overflowY: 'auto', background: '#fff', borderRadius: 20, boxShadow: '0 30px 80px rgba(42,31,45,.22)', padding: '22px 24px', display: 'flex', flexDirection: 'column', gap: 14, animation: 'adPop .22s cubic-bezier(.2,.8,.2,1)' }}>
+      <div role="dialog" dir="rtl" style={m
+        ? { position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 101, maxHeight: 'calc(100dvh - 24px)', overflowY: 'auto', background: '#fff', borderRadius: '22px 22px 0 0', boxShadow: '0 -10px 40px rgba(42,31,45,.2)', padding: '18px 16px 0', display: 'flex', flexDirection: 'column', gap: 14, animation: 'adUp .25s cubic-bezier(.2,.8,.2,1)' }
+        : { position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%,-50%)', zIndex: 101, width: `min(${width}px,calc(100vw - 32px))`, maxHeight: 'calc(100vh - 48px)', overflowY: 'auto', background: '#fff', borderRadius: 20, boxShadow: '0 30px 80px rgba(42,31,45,.22)', padding: '22px 24px', display: 'flex', flexDirection: 'column', gap: 14, animation: 'adPop .22s cubic-bezier(.2,.8,.2,1)' }}>
         <div style={{ display: 'flex', alignItems: 'center' }}>
           <div style={{ flex: 1, fontSize: 18, fontWeight: 700 }}>{title}</div>
-          <button onClick={onClose} style={{ width: 30, height: 30, borderRadius: '50%', border: 0, background: 'rgba(42,31,45,.06)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#6E5F6F' }}>
+          <button onClick={onClose} aria-label="بستن" style={{ width: m ? 38 : 30, height: m ? 38 : 30, flex: 'none', borderRadius: '50%', border: 0, background: 'rgba(42,31,45,.06)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#6E5F6F' }}>
             <Icon name="close" size={18} />
           </button>
         </div>
         {children}
         {err ? <div style={{ fontSize: 13, color: '#9A2E48' }}>{err}</div> : null}
-        {footer ? <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', alignItems: 'center', paddingTop: 4 }}>{footer}</div> : null}
+        {footer ? (
+          m ? (
+            <div className="mfoot" style={{ position: 'sticky', bottom: 0, margin: '0 -16px', padding: '10px 16px calc(12px + env(safe-area-inset-bottom))', background: '#fff', borderTop: '1px solid rgba(42,31,45,.07)', display: 'flex', gap: 8, flexWrap: 'wrap-reverse' }}>{footer}</div>
+          ) : (
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', alignItems: 'center', paddingTop: 4 }}>{footer}</div>
+          )
+        ) : m ? <div style={{ height: 'calc(10px + env(safe-area-inset-bottom))', flex: 'none' }} /> : null}
       </div>
     </>,
     document.body,
@@ -283,7 +327,7 @@ export const linkBtn: CSSProperties = { height: 32, padding: '0 4px', border: 0,
 
 export function Toast({ msg }: { msg: string }) {
   return (
-    <div style={{ position: 'fixed', left: '50%', bottom: 28, transform: 'translateX(-50%)', zIndex: 130, background: 'rgba(29,29,31,.92)', backdropFilter: 'blur(20px)', color: '#fff', borderRadius: 14, padding: '11px 18px', fontSize: 13.5, boxShadow: '0 14px 34px rgba(42,31,45,.25)', animation: 'adToast .25s ease', maxWidth: 'calc(100vw - 40px)' }}>
+    <div style={{ position: 'fixed', left: '50%', bottom: isMobileNow() ? 'calc(84px + env(safe-area-inset-bottom))' : 28, transform: 'translateX(-50%)', zIndex: 130, background: 'rgba(29,29,31,.92)', backdropFilter: 'blur(20px)', color: '#fff', borderRadius: 14, padding: '11px 18px', fontSize: 13.5, boxShadow: '0 14px 34px rgba(42,31,45,.25)', animation: 'adToast .25s ease', maxWidth: 'calc(100vw - 40px)' }}>
       {msg}
     </div>
   );
