@@ -5,7 +5,6 @@ import {
   DIFFICULTIES,
   GRADES,
   OPTION_LABELS,
-  QUESTION_SOURCES,
   STATEMENT_LABELS,
   UNKNOWN_DIFFICULTY,
   en,
@@ -31,12 +30,12 @@ import { ApiError, fileUrl, get, post, put, upload } from '../api';
 import { DateFilter, Dialog, Empty, FilterRow, Icon, Labeled, MultiFilter, Seg, btnGhost, btnPrimary, card, input, linkBtn, type DateVal, useMobile } from '../ui';
 import { PdfModal } from './pdf';
 import { FormulaTools } from '../formula';
+import { MetaPanel, SourcePicker, YearsPicker, type QuestionMeta } from '../meta';
 
-const YEARS = Array.from({ length: 22 }, (_, i) => String(1405 - i));
 const wrap: React.CSSProperties = { maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 20, animation: 'adIn .25s ease' };
 const sel: React.CSSProperties = { ...input, appearance: 'auto' };
 
-export interface StructData { lessons: string[]; lessonFields: Record<string, string[]>; taxonomy: Taxonomy; tree: StructNode[] }
+export interface StructData { lessons: string[]; lessonFields: Record<string, string[]>; taxonomy: Taxonomy; tree: StructNode[]; meta: QuestionMeta }
 export interface StructNode { grade: string; lesson: string; questions: number; chapters: { id: number; name: string; questions: number; topics: { id: number; name: string; questions: number }[] }[] }
 
 /** Phone preview of a question as the student app renders it. */
@@ -234,8 +233,8 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
           <MultiFilter label="مقطع" options={[...GRADES]} value={f.g} onChange={(g) => setF({ ...f, g })} />
           <MultiFilter label="درس" options={struct.lessons} value={f.l} onChange={(l) => setF({ ...f, l })} />
           <MultiFilter label="فصل" options={data?.chapters ?? []} value={f.c} onChange={(c) => setF({ ...f, c })} />
-          <MultiFilter label="منبع" options={[...new Set([...QUESTION_SOURCES, ...(data?.sources ?? [])])]} value={f.s} onChange={(s) => setF({ ...f, s })} />
-          <MultiFilter label="سال" options={YEARS} value={f.y} onChange={(y) => setF({ ...f, y })} labelOf={fa} />
+          <MultiFilter label="منبع" options={[...new Set([...struct.meta.sources, ...(data?.sources ?? [])])]} value={f.s} onChange={(s) => setF({ ...f, s })} />
+          <MultiFilter label="سال" options={struct.meta.years} value={f.y} onChange={(y) => setF({ ...f, y })} labelOf={fa} />
           <MultiFilter label="دشواری" options={[...DIFFICULTIES, UNKNOWN_DIFFICULTY]} value={f.df} onChange={(df) => setF({ ...f, df })} />
         </FilterRow>
         <div style={{ flex: 1 }} />
@@ -323,7 +322,7 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
       {modal === 'add' ? <AddQuestion struct={struct} initGrade={f.g[0]} initLesson={f.l[0]} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
       {modal === 'desc' ? <DescModal struct={struct} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
       {modal === 'xl' ? <ExcelModal kind="questions" onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
-      {modal === 'pdf' ? <PdfModal lessons={struct.lessons} tree={struct.tree} fields={struct.taxonomy.fields} lessonFields={struct.lessonFields} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
+      {modal === 'pdf' ? <PdfModal lessons={struct.lessons} tree={struct.tree} fields={struct.taxonomy.fields} lessonFields={struct.lessonFields} qmeta={struct.meta} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
     </div>
   );
 }
@@ -480,7 +479,7 @@ function DescModal({ struct, onClose, onDone }: { struct: StructData; onClose: (
 
 function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struct: StructData; initGrade?: string; initLesson?: string; onClose: () => void; onDone: () => void }) {
   const { toast } = useAdmin();
-  const [a, setA] = useState({ kind: 'mcq' as 'mcq' | 'desc', grade: initGrade ?? 'یازدهم', lesson: initLesson ?? struct.lessons[0] ?? '', chapterId: '', topicId: '', text: '', o: ['', '', '', ''], k: null as number | null, list: '', src: '', year: '', diff: '', ans: '', min: '5' });
+  const [a, setA] = useState({ kind: 'mcq' as 'mcq' | 'desc', grade: initGrade ?? 'یازدهم', lesson: initLesson ?? struct.lessons[0] ?? '', chapterId: '', topicId: '', text: '', o: ['', '', '', ''], k: null as number | null, list: '', src: '', years: [] as string[], diff: '', ans: '', min: '5' });
   const desc = a.kind === 'desc';
   const [fig, setFig] = useState<{ path: string; url: string } | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -503,7 +502,7 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
     try {
       await post('/questions', {
         kind: a.kind, grade: a.grade, lesson: a.lesson, chapterId: a.chapterId ? +a.chapterId : null, topicId: a.topicId ? +a.topicId : null,
-        text: a.text.trim(), statements, options: desc ? [] : a.o.map((x) => x.trim()), answer: desc ? null : a.k, source: a.src || null, year: a.year || null, difficulty: a.diff || null, figure: fig?.path ?? null,
+        text: a.text.trim(), statements, options: desc ? [] : a.o.map((x) => x.trim()), answer: desc ? null : a.k, source: a.src.trim() || null, years: a.years, difficulty: a.diff || null, figure: fig?.path ?? null,
         answerText: desc ? a.ans.trim() : null, seconds: desc ? Math.round(mins * 60) : null,
       });
       toast('سؤال به بانک اضافه شد');
@@ -555,9 +554,15 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px', borderRadius: 14, background: '#FAF6F9' }}>
             <div style={{ fontSize: 13, fontWeight: 700 }}>مشخصات تکمیلی</div>
             <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8 }}>برای فیلتر کردن سؤال‌ها در بانک و ساخت آزمون در اپ استفاده می‌شه.</div>
-            <div data-cols style={{ display: 'grid', gridTemplateColumns: 'repeat(3,minmax(0,1fr))', gap: 10 }}>
-              <Labeled text="منبع سؤال (اختیاری)"><select value={a.src} onChange={(e) => upd({ src: e.target.value })} style={sel}><option value="">— انتخاب نشده —</option>{QUESTION_SOURCES.map((v) => <option key={v}>{v}</option>)}</select></Labeled>
-              <Labeled text="سال طراحی (اختیاری)"><select value={a.year} onChange={(e) => upd({ year: e.target.value })} style={sel}><option value="">— انتخاب نشده —</option>{YEARS.map((v) => <option key={v} value={v}>{fa(v)}</option>)}</select></Labeled>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span style={{ fontSize: 13, fontWeight: 700, color: '#4E4250' }}>منبع سؤال (اختیاری)</span>
+              <SourcePicker value={a.src} onChange={(v) => upd({ src: v })} options={struct.meta.sources} />
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span style={{ fontSize: 13, fontWeight: 700, color: '#4E4250' }}>سال‌هایی که این سؤال اومده (اختیاری · چند تا هم می‌شه)</span>
+              <YearsPicker value={a.years} onChange={(v) => upd({ years: v })} options={struct.meta.years} />
+            </div>
+            <div style={{ maxWidth: 320 }}>
               <Labeled text="سطح دشواری (اختیاری)"><select value={a.diff} onChange={(e) => upd({ diff: e.target.value })} style={sel}><option value="">— نامشخص —</option>{DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}</select></Labeled>
             </div>
           </div>
@@ -1018,6 +1023,15 @@ function Structure({ struct, canBank, onChanged }: { struct: StructData; canBank
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <TaxonomyPanel struct={struct} canBank={canBank} onChanged={onChanged} />
+      <MetaPanel key={JSON.stringify(struct.meta)} meta={struct.meta} canBank={canBank} onSave={async (m) => {
+        try {
+          await put('/structure/meta', m);
+          toast('منبع‌ها و سال‌ها ذخیره شد');
+          onChanged();
+        } catch (e) {
+          fail(e);
+        }
+      }} />
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <Seg items={GRADES.map((x) => [x, x] as [string, string])} value={g} onChange={(x) => (setG(x), setC(null), setAdding(null))} />
         <div style={{ flex: 1 }} />

@@ -132,6 +132,9 @@ export async function seed(db: DB, cfg: Config) {
               QUESTION_SOURCES[(id * 5) % 6], String(1405 - ((id * 3) % 14)), id % 11 === 0 ? null : DIFFICULTIES[(id * 7) % DIFFICULTIES.length], ago((id * 13) % 95));
           }
 
+    // years as a list (some sample questions were set in two years)
+    db.exec("UPDATE questions SET years = CASE WHEN id % 4 = 0 THEN json_array(year, CAST(CAST(year AS INTEGER) - 3 AS TEXT)) ELSE json_array(year) END WHERE year IS NOT NULL AND years = '[]'");
+
     // descriptive (تشریحی) samples: model answer + own solve time
     const insD = db.prepare(`INSERT INTO questions(grade, lesson_id, chapter_id, text, options, answer, answer_text, seconds, kind, source, difficulty, created_at) VALUES (?,?,?,?,'[]',1,?,?,'desc',?,?,?)`);
     const DESC: [string, string, string, string, string, number, string][] = [

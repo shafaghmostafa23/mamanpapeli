@@ -3,12 +3,13 @@
 // Approval stays blocked while any selected question has no answer, is a duplicate (in the bank or
 // in this file), is incomplete, or has no valid lesson.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { DIFFICULTIES, GRADES, OPTION_LABELS, fa, lessonKey, lessonLabel, splitLessonKey, type ImportRowError, type OptionValue } from '@mp/shared';
+import { DIFFICULTIES, GRADES, OPTION_LABELS, fa, lessonKey, normYears, lessonLabel, splitLessonKey, type ImportRowError, type OptionValue } from '@mp/shared';
 import { useAdmin } from '../app';
 import { ApiError, fileUrl, get, post, upload } from '../api';
 import { Dialog, Icon, Labeled, MultiFilter, btnGhost, btnPrimary, input, linkBtn, useMobile } from '../ui';
 import { GuideTable, QPreview, download } from './bank';
 import { FormulaTools } from '../formula';
+import { SourcePicker, YearsPicker, type QuestionMeta } from '../meta';
 import { CropDialog } from '../crop';
 
 interface TreeNode { grade: string; lesson: string; chapters: { id: number; name: string; topics: { id: number; name: string }[] }[] }
@@ -16,7 +17,7 @@ interface Suggestion { chapterId: number; topicId: number | null; score: number 
 interface ApiItem {
   num: number; page: number; grade: string; lesson: string; text: string; statements: string[]; options: OptionValue[]; cols: number | null;
   figure: string | null; figureUrl: string | null; srcImageUrl: string | null; answer: number | null; explanation: string; warnings: string[];
-  hasImage: boolean; hasFormula: boolean; heading?: string | null; source?: string | null; year?: string | null; fields?: string[]; dupOf: number | null; dupInFile: number | null; suggestion: Suggestion | null;
+  hasImage: boolean; hasFormula: boolean; heading?: string | null; source?: string | null; year?: string | null; years?: string[]; fields?: string[]; dupOf: number | null; dupInFile: number | null; suggestion: Suggestion | null;
 }
 interface Item extends ApiItem { inc: boolean; chapterId: number | null; topicId: number | null; difficulty: string; suggested: boolean; fields: string[] }
 interface PageState { page: number; status: 'waiting' | 'done' | 'failed'; source?: 'text' | 'ocr'; ms?: number; chars?: number; error?: string; imageUrl: string | null }
@@ -49,7 +50,7 @@ function problemsOf(q: Item, lessons: string[]): string[] {
   return p;
 }
 
-export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, onClose, onDone }: { lessons: string[]; tree?: TreeNode[]; fields?: string[]; lessonFields?: Record<string, string[]>; onClose: () => void; onDone: () => void }) {
+export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, qmeta = { sources: [], years: [] }, onClose, onDone }: { lessons: string[]; tree?: TreeNode[]; fields?: string[]; lessonFields?: Record<string, string[]>; qmeta?: QuestionMeta; onClose: () => void; onDone: () => void }) {
   const { toast, go: goPage, ownerish } = useAdmin();
   const [step, setStep] = useState<'up' | 'work' | 'review' | 'key' | 'final'>('up');
   const [meta, setMeta] = useState({ grade: 'یازدهم', lesson: lessons[0] ?? 'زیست‌شناسی', diff: '', picks: [] as string[], fields: [] as string[] });
@@ -66,7 +67,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, o
   const [filter, setFilter] = useState<Filter>('all');
   const [shown, setShown] = useState(PAGE);
   const [busy, setBusy] = useState(false);
-  const [bulk, setBulk] = useState({ grade: '', lesson: '', chapterId: '', topicId: '', difficulty: '', fields: [] as string[] });
+  const [bulk, setBulk] = useState({ grade: '', lesson: '', chapterId: '', topicId: '', difficulty: '', fields: [] as string[], source: '', years: [] as string[] });
   const alive = useRef(true);
   // the question being edited (one at a time): where a new formula goes in
   const stemRef = useRef<HTMLTextAreaElement>(null);
@@ -88,7 +89,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, o
         const grade = q.grade || meta.grade;
         const lesson = q.lesson || meta.lesson;
         const s = q.suggestion && q.suggestion.score >= 0.25 && chaptersOf(grade, lesson).some((c) => c.id === q.suggestion!.chapterId) ? q.suggestion : null;
-        const it: Item = { ...q, grade, lesson, chapterId: s?.chapterId ?? null, topicId: s?.topicId ?? null, difficulty: meta.diff, suggested: !!s, inc: true, fields: q.fields ?? meta.fields };
+        const it: Item = { ...q, grade, lesson, chapterId: s?.chapterId ?? null, topicId: s?.topicId ?? null, difficulty: meta.diff, suggested: !!s, inc: true, fields: q.fields ?? meta.fields, years: normYears(q.years?.length ? q.years : [q.year]) };
         // duplicates and half-read questions start unselected
         it.inc = complete(it) && it.dupOf == null && it.dupInFile == null;
         return it;
@@ -209,6 +210,8 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, o
         if (bulk.chapterId) (n.chapterId = Number(bulk.chapterId)), (n.topicId = bulk.topicId ? Number(bulk.topicId) : null), (n.suggested = false);
         if (bulk.difficulty) n.difficulty = bulk.difficulty;
         if (bulk.fields.length) n.fields = bulk.fields;
+        if (bulk.source.trim()) n.source = bulk.source.trim();
+        if (bulk.years.length) n.years = bulk.years;
         return n;
       }),
     );
@@ -222,9 +225,9 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, o
     try {
       const r = await post<{ created: number }>(`/pdf-imports/${id}/commit`, {
         difficulty: meta.diff || null,
-        items: inc.map(({ num, grade, lesson, chapterId, topicId, difficulty, text, statements, options, cols, answer, explanation, figure, source, year, fields: fs }) => ({
+        items: inc.map(({ num, grade, lesson, chapterId, topicId, difficulty, text, statements, options, cols, answer, explanation, figure, source, years, fields: fs }) => ({
           num, grade, lesson, chapterId, topicId, difficulty: difficulty || null, text, statements: statements.map((x) => x.trim()).filter(Boolean), options, cols, answer, explanation, figure,
-          source: source?.trim() || null, year: year?.trim() || null, fields: fs,
+          source: source?.trim() || null, years: years ?? [], fields: fs,
         })),
       });
       toast(fa(r.created) + ' سؤال از PDF به بانک اضافه شد');
@@ -264,7 +267,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, o
     const tps = chs.find((c) => c.id === q.chapterId)?.topics ?? [];
     const chips: [string, string, string][] = [
       ...(q.heading ? [[q.heading, 'rgba(42,31,45,.05)', '#4E4250'] as [string, string, string]] : []),
-      ...(q.source ? [['منبع: ' + q.source + (q.year ? ' ' + fa(q.year) : ''), 'rgba(254,236,200,.6)', '#7A520D'] as [string, string, string]] : []),
+      ...(q.source || q.years?.length ? [[[q.source ? 'منبع: ' + q.source : '', q.years?.length ? 'سال: ' + q.years.map((y) => fa(y)).join('، ') : ''].filter(Boolean).join(' · '), 'rgba(254,236,200,.6)', '#7A520D'] as [string, string, string]] : []),
       ...(q.hasImage ? [['تصویر/نمودار', 'rgba(187,231,225,.5)', '#1F6157'] as [string, string, string]] : []),
       ...(q.hasFormula ? [['فرمول', 'rgba(218,191,234,.4)', '#5B3D8A'] as [string, string, string]] : []),
       ...(q.statements.length ? [['گزاره‌ای', 'rgba(218,191,234,.25)', '#5B3D8A'] as [string, string, string]] : []),
@@ -345,9 +348,13 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, o
               {q.figure ? <button onClick={() => upd(i, { figure: null, figureUrl: null, hasImage: q.options.some((o) => typeof o === 'string' && o.includes('[[img:')) })} style={{ ...linkBtn, height: 26, color: '#9A2E48' }}>حذف شکل</button> : null}
               <span style={{ color: '#857685' }}>کسر رو مثل ۲/۲۰ بنویس.</span>
             </div>
-            <div data-cols style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 6 }}>
-              <Labeled text="منبع (از فایل؛ خالی = در اپ نمایش داده نمی‌شه)"><input value={q.source ?? ''} onChange={(e) => upd(i, { source: e.target.value })} maxLength={60} style={{ ...input, height: 34, fontSize: 13 }} /></Labeled>
-              <Labeled text="سال"><input value={q.year ? fa(q.year) : ''} onChange={(e) => upd(i, { year: e.target.value.replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/\D/g, '').slice(0, 4) })} inputMode="numeric" style={{ ...input, height: 34, fontSize: 13 }} /></Labeled>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: '#4E4250' }}>منبع سؤال (اگه توی فایل بوده، خودش پر شده؛ خالی = توی اپ نشون داده نمی‌شه)</span>
+              <SourcePicker value={q.source ?? ''} onChange={(v) => upd(i, { source: v })} options={qmeta.sources} />
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: '#4E4250' }}>سال‌هایی که این سؤال اومده (چند تا هم می‌شه)</span>
+              <YearsPicker value={q.years ?? []} onChange={(v) => upd(i, { years: v })} options={qmeta.years} />
             </div>
             <Labeled text="پاسخ تشریحی (اختیاری)"><textarea value={q.explanation} onChange={(e) => upd(i, { explanation: e.target.value })} style={{ ...area, minHeight: 44 }} /></Labeled>
           </div>
@@ -527,7 +534,10 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, o
             ) : null}
             <select aria-label="سطح گروهی" value={bulk.difficulty} onChange={(e) => setBulk({ ...bulk, difficulty: e.target.value })} style={{ ...small, width: 'auto' }}><option value="">سطح</option>{DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}</select>
             {fields.length ? <MultiFilter label="رشته" options={fields} value={bulk.fields} onChange={(v) => setBulk({ ...bulk, fields: v })} /> : null}
-            <button onClick={applyBulk} disabled={!bulk.grade && !bulk.lesson && !bulk.difficulty && !bulk.fields.length} style={{ ...btnGhost, height: 32, opacity: !bulk.grade && !bulk.lesson && !bulk.difficulty && !bulk.fields.length ? 0.45 : 1 }}>اعمال روی {fa(visible.filter(({ q }) => q.inc).length)} سؤال</button>
+            <input aria-label="منبع گروهی" list="pdf-sources" value={bulk.source} onChange={(e) => setBulk({ ...bulk, source: e.target.value })} placeholder="منبع (بنویس یا انتخاب کن)" maxLength={60} style={{ ...small, width: 200 }} />
+            <datalist id="pdf-sources">{qmeta.sources.map((x) => <option key={x} value={x} />)}</datalist>
+            <MultiFilter label="سال" options={qmeta.years} value={bulk.years} onChange={(v) => setBulk({ ...bulk, years: v })} labelOf={fa} />
+            <button onClick={applyBulk} disabled={!bulk.grade && !bulk.lesson && !bulk.difficulty && !bulk.fields.length && !bulk.source.trim() && !bulk.years.length} style={{ ...btnGhost, height: 32, opacity: !bulk.grade && !bulk.lesson && !bulk.difficulty && !bulk.fields.length && !bulk.source.trim() && !bulk.years.length ? 0.45 : 1 }}>اعمال روی {fa(visible.filter(({ q }) => q.inc).length)} سؤال</button>
             <span style={{ flex: 1 }} />
             <button onClick={() => setItems((xs) => { const on = new Set(visible.map(({ i }) => i)); return xs.map((x, j) => (on.has(j) ? { ...x, inc: true } : x)); })} style={{ ...linkBtn, height: 32 }}>انتخاب همه‌ی این فیلتر</button>
             <button onClick={() => setItems((xs) => { const on = new Set(visible.map(({ i }) => i)); return xs.map((x, j) => (on.has(j) ? { ...x, inc: false } : x)); })} style={{ ...linkBtn, height: 32 }}>هیچ‌کدوم</button>

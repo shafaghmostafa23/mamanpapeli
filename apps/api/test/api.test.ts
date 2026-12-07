@@ -602,3 +602,31 @@ test('formula editor: LaTeX (and \\ce chemistry) → stored SVG token; broken La
   assert.equal(sn.status, 200);
   assert.equal(sn.body.all.custom.at(-1).tex, 'E=mc^2');
 });
+
+test('question sources and years: admin lists, several years per question, typed values remembered, filters', async () => {
+  const owner = await login('09121234567', true);
+  const st0 = (await call('GET', '/admin/structure', undefined, owner)).body;
+  assert.ok(st0.meta.sources.length && st0.meta.years.includes('1405'));
+  // the admin edits the lists (years cleaned: «۹۸» → 1398, newest first, no repeats)
+  const m = await call('PUT', '/admin/structure/meta', { sources: ['کنکور سراسری', ' کنکور سراسری ', 'قلم‌چی'], years: ['۹۸', '1401', '1401'] }, owner);
+  assert.equal(m.status, 200, JSON.stringify(m.body));
+  assert.deepEqual(m.body, { sources: ['کنکور سراسری', 'قلم‌چی'], years: ['1401', '1398'] });
+  // a question set in two years, with a source typed by hand
+  const q = await call('POST', '/admin/questions', { grade: 'یازدهم', lesson: 'شیمی', text: 'سؤال چندسالهٔ آزمایشی', options: ['a', 'b', 'c', 'd'], answer: 2, source: 'گاج', years: ['1398', '۱۴۰۳'] }, owner);
+  assert.equal(q.status, 200, JSON.stringify(q.body));
+  assert.deepEqual(q.body.years, ['1403', '1398']);
+  // the typed source and the new year joined the lists
+  const st1 = (await call('GET', '/admin/structure', undefined, owner)).body;
+  assert.ok(st1.meta.sources.includes('گاج'));
+  assert.ok(st1.meta.years.includes('1403'));
+  // the bank filter finds it under each of its years
+  for (const y of ['1398', '1403']) {
+    const r = await call('GET', '/admin/questions?q=' + encodeURIComponent('چندسالهٔ') + '&year=' + y, undefined, owner);
+    assert.equal(r.body.total, 1, 'year ' + y);
+  }
+  assert.equal((await call('GET', '/admin/questions?q=' + encodeURIComponent('چندسالهٔ') + '&year=1401', undefined, owner)).body.total, 0);
+  // students are offered the admin's lists
+  const stu = await login('09123456789');
+  const cfg = (await call('GET', '/config', undefined, stu)).body;
+  assert.ok(cfg.sources.includes('گاج') && cfg.years.includes('1403'));
+});

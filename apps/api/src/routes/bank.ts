@@ -20,12 +20,14 @@ import {
   type OptionValue,
   type QuestionInput,
   mergeSnippets,
+  normSource,
+  normYears,
 } from '@mp/shared';
 import type { DB } from '../db.ts';
 import { j } from '../db.ts';
 import { bad, makeGuards, notFound, requireArea } from '../core.ts';
 import { FormulaError, saveFormula } from '../formula.ts';
-import { Q_SELECT, adminQuestionDTO, getSetting, lessonFields, lessonId, lessons, questionDTO, setSetting, type QuestionRow } from '../repo.ts';
+import { Q_SELECT, adminQuestionDTO, getSetting, lessonFields, lessonId, lessons, questionDTO, rememberMeta, setSetting, type QuestionRow } from '../repo.ts';
 import { imageSize, readCapped, writeBuffer, removeUpload, extOf } from '../uploads.ts';
 import { readSheet } from '../sheets.ts';
 import fs from 'node:fs';
@@ -49,8 +51,9 @@ const questionSchema = z.object({
   cols: z.number().int().nullish(),
   answer: z.number().int().nullable(),
   explanation: z.string().nullish(),
-  source: z.string().nullish(),
+  source: z.string().max(60).nullish(),
   year: z.string().nullish(),
+  years: z.array(z.string().max(8)).max(40).optional(),
   difficulty: z.string().nullish(),
   figure: z.string().nullish(),
   kind: z.enum(['mcq', 'desc']).default('mcq'),
@@ -95,18 +98,23 @@ const kindCols = (q: Pick<QuestionInput, 'kind' | 'options' | 'answer' | 'answer
     ? { kind: 'desc', options: '[]', answer: 1, answerText: q.answerText?.trim() || null, seconds: q.seconds ?? DESC_DEFAULT_SECONDS }
     : { kind: 'mcq', options: JSON.stringify(q.options.map(normOption)), answer: q.answer, answerText: null, seconds: null };
 
+/** a question's years from the new list, or the old single year */
+const yearsIn = (q: { years?: string[] | null; year?: string | null }) => normYears(q.years?.length ? q.years : q.year ? q.year.split(/[،,\s]+/) : []);
+
 export function insertQuestion(db: DB, q: QuestionInput & { lessonId: number; pdfImport?: number | null; createdBy?: number | null }) {
   const k = kindCols(q);
+  const ys = yearsIn(q);
+  rememberMeta(db, q.source, ys);
   return Number(
     db
       .prepare(
-        `INSERT INTO questions(grade, lesson_id, chapter_id, topic_id, text, statements, options, cols, answer, explanation, figure, source, year, difficulty, pdf_import, created_by, kind, answer_text, seconds, fields)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO questions(grade, lesson_id, chapter_id, topic_id, text, statements, options, cols, answer, explanation, figure, source, year, years, difficulty, pdf_import, created_by, kind, answer_text, seconds, fields)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         q.grade, q.lessonId, q.chapterId ?? null, q.topicId ?? null, q.text.trim(), JSON.stringify((q.statements ?? []).map((s) => s.trim()).filter(Boolean)),
         k.options, q.cols ?? null, k.answer, q.explanation?.trim() || null, q.figure ?? null,
-        q.source || null, q.year || null, normDifficulty(q.difficulty) ?? null, q.pdfImport ?? null, q.createdBy ?? null,
+        normSource(q.source), ys[0] ?? null, JSON.stringify(ys), normDifficulty(q.difficulty) ?? null, q.pdfImport ?? null, q.createdBy ?? null,
         k.kind, k.answerText, k.seconds, JSON.stringify([...new Set((q.fields ?? []).map((f) => f.trim()).filter(Boolean))]),
       ).lastInsertRowid,
   );
@@ -412,7 +420,11 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     inList('l.name', list(q.lesson));
     inList('c.name', list(q.chapter));
     inList('q.source', list(q.src));
-    inList('q.year', list(q.year));
+    const ys = normYears(list(q.year));
+    if (ys.length) {
+      where.push(`EXISTS (SELECT 1 FROM json_each(q.years) y WHERE y.value IN (${ys.map(() => '?').join(',')}))`);
+      args.push(...ys);
+    }
     if (q.kind) {
       where.push('q.kind = ?');
       args.push(q.kind);
@@ -474,8 +486,9 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     if (!old) throw notFound('سؤال پیدا نشد.');
     const k = kindCols({ ...b, answer: b.answer ?? 1 });
     db.prepare(
-      `UPDATE questions SET grade=?, lesson_id=?, chapter_id=?, topic_id=?, text=?, statements=?, options=?, cols=?, answer=?, explanation=?, figure=?, source=?, year=?, difficulty=?, kind=?, answer_text=?, seconds=? WHERE id=?`,
-    ).run(b.grade, lid, b.chapterId ?? null, b.topicId ?? null, b.text.trim(), JSON.stringify(b.statements.filter(Boolean)), k.options, b.cols ?? null, k.answer, b.explanation?.trim() || null, b.figure ?? null, b.source || null, b.year || null, normDifficulty(b.difficulty), k.kind, k.answerText, k.seconds, id);
+      `UPDATE questions SET grade=?, lesson_id=?, chapter_id=?, topic_id=?, text=?, statements=?, options=?, cols=?, answer=?, explanation=?, figure=?, source=?, year=?, difficulty=?, kind=?, answer_text=?, seconds=?, years=? WHERE id=?`,
+    ).run(b.grade, lid, b.chapterId ?? null, b.topicId ?? null, b.text.trim(), JSON.stringify(b.statements.filter(Boolean)), k.options, b.cols ?? null, k.answer, b.explanation?.trim() || null, b.figure ?? null, normSource(b.source), yearsIn(b)[0] ?? null, normDifficulty(b.difficulty), k.kind, k.answerText, k.seconds, JSON.stringify(yearsIn(b)), id);
+    rememberMeta(db, b.source, yearsIn(b));
     if (old.figure && old.figure !== b.figure && old.figure.startsWith('figures/')) removeUpload(uploadsDir, old.figure);
     return adminQuestionDTO(db.prepare(`${Q_SELECT} WHERE q.id = ?`).get(id) as QuestionRow);
   });
@@ -576,7 +589,18 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
       lessonFields: Object.fromEntries(lessons(db).map((l) => [l.name, lessonFields(l)])),
       taxonomy: getSetting(db, 'taxonomy'),
       tree: structureTree(db),
+      meta: { sources: getSetting(db, 'questionSources'), years: getSetting(db, 'questionYears') },
     };
+  });
+  /** «منبع» and «سال» choices offered for questions (and to students when they build an exam). */
+  app.put('/structure/meta', async (req) => {
+    full(req);
+    const b = z.object({ sources: z.array(z.string().max(60)).max(80), years: z.array(z.string().max(8)).max(80) }).parse(req.body);
+    const sources = [...new Set(b.sources.map(normSource).filter((x): x is string => !!x))];
+    const years = normYears(b.years);
+    setSetting(db, 'questionSources', sources);
+    setSetting(db, 'questionYears', years);
+    return { sources, years };
   });
   /** Fields (رشته), active grades and the «فارغ‌التحصیل» option used by sign-up and the builder. */
   app.put('/structure/taxonomy', async (req) => {
@@ -1105,7 +1129,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
             num: z.number().int().nullish(),
             grade: z.string(), lesson: z.string(), chapterId: z.number().int().nullish(), topicId: z.number().int().nullish(), difficulty: z.string().nullish(),
             text: z.string(), statements: z.array(z.string()).default([]), options: z.array(optionSchema), cols: z.number().nullish(), answer: z.number().int().nullable(), explanation: z.string().nullish(), figure: z.string().nullish(),
-            source: z.string().max(60).nullish(), year: z.string().max(4).nullish(),
+            source: z.string().max(60).nullish(), year: z.string().max(4).nullish(), years: z.array(z.string().max(8)).max(40).optional(),
             fields: z.array(z.string()).max(20).optional(),
           }),
         ),
@@ -1143,7 +1167,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
         const difficulty = q.difficulty || b.difficulty;
         if (difficulty && !normDifficulty(difficulty)) throw bad('سطح دشواری معتبر نیست.');
         // the source comes from the PDF (per question); the batch-level one is only a fallback for old clients
-        return insertQuestion(db, { ...q, answer: q.answer!, lessonId: lid, chapterId: q.chapterId ?? null, topicId: q.topicId ?? null, source: q.source?.trim() || b.source || null, year: q.year?.trim() || b.year || null, difficulty, pdfImport: imp.id, createdBy: req.staff!.id });
+        return insertQuestion(db, { ...q, answer: q.answer!, lessonId: lid, chapterId: q.chapterId ?? null, topicId: q.topicId ?? null, source: q.source?.trim() || b.source || null, years: yearsIn(q).length ? yearsIn(q) : yearsIn({ year: b.year }), difficulty, pdfImport: imp.id, createdBy: req.staff!.id });
       });
       db.prepare("UPDATE pdf_imports SET status = 'committed' WHERE id = ?").run(imp.id);
       return ids.length;

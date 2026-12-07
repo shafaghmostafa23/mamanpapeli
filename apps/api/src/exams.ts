@@ -118,7 +118,7 @@ function poolWhere(q: AvailabilityQuery, opts: { skipFacet?: 'src' | 'year' | 'd
     args.push(...F.src);
   }
   if (F?.year?.length && opts.skipFacet !== 'year') {
-    where.push(`q.year IN (${IN(F.year.length)})`);
+    where.push(`EXISTS (SELECT 1 FROM json_each(q.years) yy WHERE yy.value IN (${IN(F.year.length)}))`);
     args.push(...F.year);
   }
   return { sql: where.join(' AND '), args };
@@ -153,6 +153,12 @@ export function availability(db: DB, q: AvailabilityQuery): AvailabilityResponse
     const rows = db.prepare(`SELECT ${col} v, COUNT(*) n ${BASE} WHERE ${w.sql} GROUP BY ${col}`).all(...w.args) as { v: string | null; n: number }[];
     return Object.fromEntries(rows.map((r) => [r.v ?? (k === 'diff' ? UNKNOWN_DIFFICULTY : ''), r.n]));
   };
+  // a question set in two years counts under each of them
+  const yearFacet = () => {
+    const w = poolWhere(q, { skipFacet: 'year' });
+    const rows = db.prepare(`SELECT yy.value v, COUNT(*) n ${BASE} JOIN json_each(q.years) yy WHERE ${w.sql} GROUP BY yy.value`).all(...w.args) as { v: string; n: number }[];
+    return Object.fromEntries(rows.map((r) => [r.v, r.n]));
+  };
   const grades = q.grades?.length ? q.grades : [...GRADES];
   const picks = picksOf(q);
   const byLesson: Record<string, number> = {};
@@ -179,7 +185,7 @@ export function availability(db: DB, q: AvailabilityQuery): AvailabilityResponse
     byGrade,
     byLesson,
     facets: q.lessons?.length
-      ? { src: facet('q.source', 'src'), year: facet('q.year', 'year'), diff: facet('q.difficulty', 'diff') }
+      ? { src: facet('q.source', 'src'), year: yearFacet(), diff: facet('q.difficulty', 'diff') }
       : { src: {}, year: {}, diff: {} },
     chapters: picks.length === 1 ? chaptersByLesson[picks[0]!.lesson]! : [],
     chaptersByLesson,

@@ -1,6 +1,10 @@
 // Data-access helpers and row → DTO mappers.
 import {
   DEFAULT_DIFFICULTY_WEIGHTS,
+  DEFAULT_QUESTION_YEARS,
+  QUESTION_SOURCES,
+  normSource,
+  normYears,
   DEFAULT_FIELDS,
   DEFAULT_GRADE_WEIGHTS,
   GRADES,
@@ -37,6 +41,10 @@ export interface Settings {
   texts: Record<string, string>;
   /** the admin's own formula buttons, per group (added after the built-in ones) */
   formulaSnippets: Partial<FormulaSnippets>;
+  /** «منبع سؤال» choices, in the admin's order (anything typed for a question is added) */
+  questionSources: string[];
+  /** «سال سؤال» choices, newest first */
+  questionYears: string[];
 }
 const SETTING_DEFAULTS: Settings = {
   support: { tg: 'mamanpapli_support', bale: 'mamanpapli' },
@@ -45,6 +53,8 @@ const SETTING_DEFAULTS: Settings = {
   taxonomy: { fields: DEFAULT_FIELDS, grades: [...GRADES], graduate: true },
   texts: {},
   formulaSnippets: {},
+  questionSources: [...QUESTION_SOURCES],
+  questionYears: DEFAULT_QUESTION_YEARS,
 };
 export function getSetting<K extends keyof Settings>(db: DB, key: K): Settings[K] {
   const r = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;
@@ -109,6 +119,7 @@ export interface QuestionRow {
   figure: string | null;
   source: string | null;
   year: string | null;
+  years?: string;
   difficulty: string | null;
   kind: string;
   answer_text: string | null;
@@ -124,6 +135,21 @@ export const Q_SELECT = /* sql */ `
   LEFT JOIN chapters c ON c.id = q.chapter_id
   LEFT JOIN topics t ON t.id = q.topic_id`;
 
+/** a question's years (several), and the same as one line for display */
+export function yearsOf(r: { year: string | null; years?: string }): { years: string[]; year: string | null } {
+  const ys = normYears(j<string[]>(r.years ?? '[]', []).length ? j<string[]>(r.years ?? '[]', []) : [r.year]);
+  return { years: ys, year: ys.length ? ys.join('، ') : null };
+}
+/** Adds a typed source / years to the admin's lists, so they're offered next time. */
+export function rememberMeta(db: DB, source: string | null | undefined, years: string[] | null | undefined) {
+  const src = normSource(source);
+  const srcs = getSetting(db, 'questionSources');
+  if (src && !srcs.includes(src)) setSetting(db, 'questionSources', [...srcs, src]);
+  const ys = normYears(years);
+  const have = getSetting(db, 'questionYears');
+  if (ys.some((y) => !have.includes(y))) setSetting(db, 'questionYears', normYears([...have, ...ys]));
+}
+
 export function questionDTO(r: QuestionRow): QuestionDTO {
   return {
     id: r.id,
@@ -137,7 +163,7 @@ export function questionDTO(r: QuestionRow): QuestionDTO {
     cols: r.cols,
     figureUrl: r.figure ? (/^(https?:|\/|assets\/)/.test(r.figure) ? r.figure : uploadUrl(r.figure)) : null,
     source: r.source,
-    year: r.year,
+    ...yearsOf(r),
     difficulty: r.difficulty,
     kind: (r.kind === 'desc' ? 'desc' : 'mcq') as ExamKind,
     seconds: r.kind === 'desc' ? r.seconds : null,

@@ -81,7 +81,10 @@ export interface QuestionDTO {
   cols: number | null;
   figureUrl: string | null;
   source: string | null; // منبع سؤال
+  /** the years shown («۱۳۹۸، ۱۴۰۱»): years joined */
   year: string | null;
+  /** years the question was set in (several allowed), newest first */
+  years: string[];
   difficulty: string | null;
   kind: ExamKind;
   /** solve time of a descriptive question (seconds) */
@@ -110,6 +113,7 @@ export interface QuestionInput {
   explanation?: string | null;
   source?: string | null;
   year?: string | null;
+  years?: string[];
   difficulty?: string | null;
   figure?: string | null; // uploaded path
   kind?: ExamKind;

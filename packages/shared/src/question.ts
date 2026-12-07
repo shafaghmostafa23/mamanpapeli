@@ -149,3 +149,20 @@ export function fitFontSize(text: string, width: number, base: number, min: numb
   }
   return min;
 }
+
+// ---------- منبع و سال سؤال ----------
+/** default years offered for new questions (the admin edits the list) */
+export const DEFAULT_QUESTION_YEARS = Array.from({ length: 14 }, (_, i) => String(1405 - i));
+const toAscii = (s: string) => s.replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+/** One year as stored: four western digits; «۹۸» → «1398», «02» → «1402». Null when it isn't a year. */
+export function normYear(y: string | number | null | undefined): string | null {
+  const n = toAscii(String(y ?? '')).replace(/\D/g, '');
+  if (n.length === 4 && +n >= 1300 && +n <= 1500) return n;
+  if (n.length === 2) return (+n >= 50 ? '13' : '14') + n;
+  return null;
+}
+/** Years as stored on a question: valid, no repeats, newest first. */
+export const normYears = (ys: (string | number | null | undefined)[] | null | undefined): string[] =>
+  [...new Set((ys ?? []).map(normYear).filter((x): x is string => !!x))].sort((a, b) => +b - +a);
+/** A source as stored: trimmed, single spaces, at most 60 characters. */
+export const normSource = (s: string | null | undefined): string | null => (s ?? '').replace(/\s+/g, ' ').trim().slice(0, 60) || null;

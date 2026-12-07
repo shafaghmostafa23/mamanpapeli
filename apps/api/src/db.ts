@@ -291,8 +291,10 @@ export function openDb(file: string): DB {
 /** Idempotent upgrades of databases created by earlier versions. */
 function migrate(db: DB) {
   const cols = (t: string) => new Set((db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((c) => c.name));
-  const add = (t: string, col: string, def: string) => {
-    if (!cols(t).has(col)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${col} ${def}`);
+  const add = (t: string, col: string, def: string): boolean => {
+    if (cols(t).has(col)) return false;
+    db.exec(`ALTER TABLE ${t} ADD COLUMN ${col} ${def}`);
+    return true;
   };
   add('questions', 'kind', "TEXT NOT NULL DEFAULT 'mcq'"); // mcq | desc
   add('questions', 'answer_text', 'TEXT'); // descriptive model answer
@@ -304,6 +306,9 @@ function migrate(db: DB) {
   add('students', 'avatar_crop', 'TEXT'); // JSON AvatarCrop
   add('pdf_imports', 'ocr', "TEXT NOT NULL DEFAULT '[]'"); // JSON OCR text per page
   add('questions', 'fields', "TEXT NOT NULL DEFAULT '[]'"); // JSON string[]; [] = every field
+  // several years per question (JSON string[], newest first); `year` keeps the newest for old readers
+  add('questions', 'years', "TEXT NOT NULL DEFAULT '[]'");
+  db.exec("UPDATE questions SET years = json_array(year) WHERE years = '[]' AND year IS NOT NULL AND year <> ''");
   db.exec('CREATE INDEX IF NOT EXISTS q_kind ON questions(kind)');
   // where each picture cut from a PDF came from, so the admin can cut it again (bigger or smaller)
   db.exec(`CREATE TABLE IF NOT EXISTS pdf_crops (
