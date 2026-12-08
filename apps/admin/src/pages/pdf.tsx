@@ -99,9 +99,9 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
           ...q, grade, lesson,
           chapterId: setCh?.chapterId ?? s?.chapterId ?? null, topicId: setCh ? setCh.topicId : (s?.topicId ?? null), suggested: !setCh && !!s,
           difficulty: meta.diff, inc: true, fields: q.fields ?? meta.fields,
-          // the file's own «(سراسری ۹۸)» per question, else what was set for the whole set
-          source: q.source?.trim() || meta.source.trim() || null,
-          years: ys.length ? ys : meta.years,
+          // what the admin set for the whole set wins; the file's own source / year only fills an empty one
+          source: meta.source.trim() || q.source?.trim() || null,
+          years: meta.years.length ? meta.years : ys,
         };
         // duplicates and half-read questions start unselected
         it.inc = complete(it) && it.dupOf == null && it.dupInFile == null;
@@ -264,7 +264,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
     ['format_list_numbered', 'شماره، درس و چهار گزینه', 'ستون «ردیف»، عنوان درس (مثل «زیست شناسی ۳»)، گزاره‌ها و گزینه‌های ۱) تا ۴) تشخیص داده می‌شن.'],
     ['functions', 'فرمول و نمودار', 'نمودار و شکل جدا می‌شه؛ فرمول‌هایی که تایپ‌شدنی نیستن عیناً به‌صورت عکس داخل سؤال می‌شینن.'],
     ['fact_check', 'بررسی قبل از ورود', 'تعداد سؤال‌ها، تصویردارها و فرمول‌دارها رو می‌بینی، ویرایش می‌کنی، کلید رو می‌دی و بعد تأیید.'],
-    ['menu_book', 'منبع سؤال', 'از خود فایل خونده می‌شه: «نام آزمون» بالای صفحه‌ی اول، یا علامتی مثل «(سراسری ۹۸)» کنار سؤال. اگه نبود، منبعی برای سؤال نمایش داده نمی‌شه.'],
+    ['menu_book', 'منبع سؤال', 'همونی که توی «مشخصات این مجموعه تست» می‌زنی. اگه خالی بذاری، از خود فایل خونده می‌شه («نام آزمون» بالای صفحه‌ی اول، یا «(سراسری ۹۸)» کنار سؤال)؛ اگه اون هم نبود، منبعی نشون داده نمی‌شه.'],
   ];
 
   const statCard = (f: Filter, n: number, label: string, icon: string, tone: [string, string]) => (
@@ -362,7 +362,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
               <span style={{ color: '#857685' }}>کسر رو مثل ۲/۲۰ بنویس.</span>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <span style={{ fontSize: 12.5, fontWeight: 700, color: '#4E4250' }}>منبع سؤال (اگه توی فایل بوده، خودش پر شده؛ خالی = توی اپ نشون داده نمی‌شه)</span>
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: '#4E4250' }}>منبع سؤال (خالی = توی اپ نشون داده نمی‌شه)</span>
               <SourcePicker value={q.source ?? ''} onChange={(v) => upd(i, { source: v })} options={qmeta.sources} />
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -478,7 +478,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14, padding: 14, borderRadius: 16, background: '#FAF6F9' }}>
                 <div>
                   <div style={{ fontSize: 14.5, fontWeight: 800 }}>مشخصات این مجموعه تست <span style={{ fontWeight: 400, color: '#857685', fontSize: 12 }}>(همه اختیاری)</span></div>
-                  <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8 }}>هر چی این‌جا بزنی برای همه‌ی سؤال‌های فایل پر می‌شه. بعداً توی «بررسی و ویرایش» می‌تونی هر سؤال رو جدا عوض کنی.</div>
+                  <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8 }}>هر چی این‌جا بزنی برای همه‌ی سؤال‌های فایل پر می‌شه (حتی اگه توی خود فایل چیز دیگه‌ای نوشته باشه). اگه خالی بذاری، از خود فایل خونده می‌شه. بعداً توی «بررسی و ویرایش» می‌تونی هر سؤال رو جدا عوض کنی.</div>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <span style={h}>منبع</span>
