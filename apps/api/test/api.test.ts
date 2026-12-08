@@ -630,3 +630,18 @@ test('question sources and years: admin lists, several years per question, typed
   const cfg = (await call('GET', '/config', undefined, stu)).body;
   assert.ok(cfg.sources.includes('گاج') && cfg.years.includes('1403'));
 });
+
+test('bulk source / years change for selected questions', async () => {
+  const owner = await login('09121234567', true);
+  const a = (await call('POST', '/admin/questions', { grade: 'دهم', lesson: 'شیمی', text: 'منبع گروهی یک', options: ['a', 'b', 'c', 'd'], answer: 0, source: 'فاطمه صادقی' }, owner)).body.id;
+  const b = (await call('POST', '/admin/questions', { grade: 'دهم', lesson: 'شیمی', text: 'منبع گروهی دو', options: ['a', 'b', 'c', 'd'], answer: 1, source: 'فاطمه صادقی', years: ['1399'] }, owner)).body.id;
+  const r = await call('POST', '/admin/questions/meta', { ids: [a, b], source: 'کنکور سراسری', years: ['1402', '98'] }, owner);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const list = (await call('GET', '/admin/questions?q=' + encodeURIComponent('منبع گروهی'), undefined, owner)).body.items;
+  assert.ok(list.every((x: { source: string; years: string[] }) => x.source === 'کنکور سراسری' && x.years.join() === '1402,1398'));
+  // only the years, source kept
+  await call('POST', '/admin/questions/meta', { ids: [a], years: [] }, owner);
+  const one = (await call('GET', '/admin/questions?q=' + encodeURIComponent('منبع گروهی یک'), undefined, owner)).body.items[0];
+  assert.equal(one.source, 'کنکور سراسری');
+  assert.deepEqual(one.years, []);
+});

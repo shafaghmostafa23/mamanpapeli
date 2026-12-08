@@ -3,7 +3,7 @@
 // Approval stays blocked while any selected question has no answer, is a duplicate (in the bank or
 // in this file), is incomplete, or has no valid lesson.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { DIFFICULTIES, GRADES, OPTION_LABELS, fa, lessonKey, normYears, lessonLabel, splitLessonKey, type ImportRowError, type OptionValue } from '@mp/shared';
+import { DIFFICULTIES, GRADES, OPTION_LABELS, fa, lessonKey, lessonLabel, splitLessonKey, type ImportRowError, type OptionValue } from '@mp/shared';
 import { useAdmin } from '../app';
 import { ApiError, fileUrl, get, post, upload } from '../api';
 import { Dialog, Icon, Labeled, MultiFilter, btnGhost, btnPrimary, input, linkBtn, useMobile } from '../ui';
@@ -94,14 +94,13 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
         const s = q.suggestion && q.suggestion.score >= 0.25 && chaptersOf(grade, lesson).some((c) => c.id === q.suggestion!.chapterId) ? q.suggestion : null;
         // the set's chapter (chosen at upload) wins over the guess from similar questions
         const setCh = meta.chapterId && meta.picks.length === 1 && lessonKey(lesson, grade) === meta.picks[0] ? { chapterId: Number(meta.chapterId), topicId: meta.topicId ? Number(meta.topicId) : null } : null;
-        const ys = normYears(q.years?.length ? q.years : [q.year]);
         const it: Item = {
           ...q, grade, lesson,
           chapterId: setCh?.chapterId ?? s?.chapterId ?? null, topicId: setCh ? setCh.topicId : (s?.topicId ?? null), suggested: !setCh && !!s,
           difficulty: meta.diff, inc: true, fields: q.fields ?? meta.fields,
-          // what the admin set for the whole set wins; the file's own source / year only fills an empty one
-          source: meta.source.trim() || q.source?.trim() || null,
-          years: meta.years.length ? meta.years : ys,
+          // source and years only from the admin (never the file's name)
+          source: meta.source.trim() || null,
+          years: meta.years,
         };
         // duplicates and half-read questions start unselected
         it.inc = complete(it) && it.dupOf == null && it.dupInFile == null;
@@ -264,7 +263,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
     ['format_list_numbered', 'شماره، درس و چهار گزینه', 'ستون «ردیف»، عنوان درس (مثل «زیست شناسی ۳»)، گزاره‌ها و گزینه‌های ۱) تا ۴) تشخیص داده می‌شن.'],
     ['functions', 'فرمول و نمودار', 'نمودار و شکل جدا می‌شه؛ فرمول‌هایی که تایپ‌شدنی نیستن عیناً به‌صورت عکس داخل سؤال می‌شینن.'],
     ['fact_check', 'بررسی قبل از ورود', 'تعداد سؤال‌ها، تصویردارها و فرمول‌دارها رو می‌بینی، ویرایش می‌کنی، کلید رو می‌دی و بعد تأیید.'],
-    ['menu_book', 'منبع سؤال', 'همونی که توی «مشخصات این مجموعه تست» می‌زنی. اگه خالی بذاری، از خود فایل خونده می‌شه («نام آزمون» بالای صفحه‌ی اول، یا «(سراسری ۹۸)» کنار سؤال)؛ اگه اون هم نبود، منبعی نشون داده نمی‌شه.'],
+    ['menu_book', 'منبع سؤال', 'فقط همونی که خودت توی «مشخصات این مجموعه تست» (یا برای هر سؤال) می‌زنی؛ از اسم یا متن فایل برداشته نمی‌شه. خالی = منبعی نشون داده نمی‌شه.'],
   ];
 
   const statCard = (f: Filter, n: number, label: string, icon: string, tone: [string, string]) => (
@@ -478,7 +477,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14, padding: 14, borderRadius: 16, background: '#FAF6F9' }}>
                 <div>
                   <div style={{ fontSize: 14.5, fontWeight: 800 }}>مشخصات این مجموعه تست <span style={{ fontWeight: 400, color: '#857685', fontSize: 12 }}>(همه اختیاری)</span></div>
-                  <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8 }}>هر چی این‌جا بزنی برای همه‌ی سؤال‌های فایل پر می‌شه (حتی اگه توی خود فایل چیز دیگه‌ای نوشته باشه). اگه خالی بذاری، از خود فایل خونده می‌شه. بعداً توی «بررسی و ویرایش» می‌تونی هر سؤال رو جدا عوض کنی.</div>
+                  <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8 }}>هر چی این‌جا بزنی برای همه‌ی سؤال‌های فایل پر می‌شه. منبع و سال فقط از همین‌جا میاد، نه از اسم یا متن فایل. بعداً توی «بررسی و ویرایش» می‌تونی هر سؤال رو جدا عوض کنی.</div>
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <span style={h}>منبع</span>

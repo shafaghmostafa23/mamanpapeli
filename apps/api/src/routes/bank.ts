@@ -514,6 +514,37 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     return { ok: true, ...deleteQuestions(db, uploadsDir, ids) };
   });
 
+  /** Source and / or years of many questions at once (selected ids, or everything a filter shows). */
+  app.post('/questions/meta', async (req) => {
+    full(req);
+    const b = z
+      .object({
+        ids: z.array(z.number().int()).max(5000).optional(), all: z.boolean().optional(), filter: filterSchema.optional(), expect: z.number().int().optional(),
+        // undefined = keep; '' / [] = clear
+        source: z.string().max(60).nullable().optional(), years: z.array(z.string().max(8)).max(40).optional(),
+      })
+      .parse(req.body);
+    if (b.source === undefined && b.years === undefined) throw bad('منبع یا سال رو مشخص کن.');
+    let ids: number[];
+    if (b.all) {
+      const { where, args } = questionFilter(b.filter ?? {});
+      ids = (db.prepare(`SELECT q.id FROM questions q JOIN lessons l ON l.id = q.lesson_id LEFT JOIN chapters c ON c.id = q.chapter_id ${where}`).all(...args) as { id: number }[]).map((r) => r.id);
+      if (b.expect != null && b.expect !== ids.length) throw bad(`تعداد سؤال‌های این فیلتر عوض شده (${fa(ids.length)}). صفحه رو تازه کن و دوباره امتحان کن.`);
+    } else ids = b.ids ?? [];
+    if (!ids.length) throw bad('سؤالی انتخاب نشده.');
+    const ys = b.years === undefined ? undefined : normYears(b.years);
+    db.transaction(() => {
+      const setSrc = db.prepare('UPDATE questions SET source = ? WHERE id = ?');
+      const setYrs = db.prepare('UPDATE questions SET years = ?, year = ? WHERE id = ?');
+      for (const id of ids) {
+        if (b.source !== undefined) setSrc.run(normSource(b.source), id);
+        if (ys) setYrs.run(JSON.stringify(ys), ys[0] ?? null, id);
+      }
+      rememberMeta(db, b.source, ys);
+    })();
+    return { ok: true, changed: ids.length };
+  });
+
   /** Figure upload: PNG/JPG/WebP/SVG, width 600–1200px, ratio ≤ 2:1, ≤ 800KB. */
   // ---------- cutting a PDF picture again ----------
   const cropSource = (p: string) => {

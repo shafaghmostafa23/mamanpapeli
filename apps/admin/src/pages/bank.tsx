@@ -175,6 +175,7 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
   const [modal, setModal] = useState<null | 'add' | 'xl' | 'pdf' | 'desc'>(null);
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [confirm, setConfirm] = useState<null | { all: boolean; n: number; ids: number[] }>(null);
+  const [metaEdit, setMetaEdit] = useState<null | { all: boolean; n: number; ids: number[] }>(null);
   const filterParams = useCallback(() => {
     const p = new URLSearchParams();
     const add = (k: string, v: string[]) => v.length && p.set(k, v.join(','));
@@ -257,6 +258,12 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
         <span>{fa(data?.total ?? 0)} سؤال</span>
         <div style={{ flex: 1 }} />
         {canBank && sel.size ? (
+          <button onClick={() => setMetaEdit({ all: false, n: sel.size, ids: [...sel] })} style={{ ...btnGhost, height: 32 }}><Icon name="edit" size={17} />تغییر منبع و سال {fa(sel.size)} سؤال</button>
+        ) : null}
+        {canBank && !sel.size && data?.total ? (
+          <button onClick={() => setMetaEdit({ all: true, n: data.total, ids: [] })} style={linkBtn}><Icon name="edit" size={16} />تغییر منبع و سال همه‌ی {fa(data.total)} سؤالِ این فیلتر</button>
+        ) : null}
+        {canBank && sel.size ? (
           <button onClick={() => setConfirm({ all: false, n: sel.size, ids: [...sel] })} style={{ ...btnGhost, height: 32, color: '#9A2E48' }}><Icon name="delete" size={17} />حذف {fa(sel.size)} سؤال انتخاب‌شده</button>
         ) : null}
         {canBank && data?.total ? (
@@ -319,11 +326,76 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
         ) : null}
       </div>
       {confirm ? <ConfirmDelete n={confirm.n} all={confirm.all} onCancel={() => setConfirm(null)} onConfirm={doDelete} /> : null}
+      {metaEdit ? (
+        <BulkMeta
+          n={metaEdit.n}
+          all={metaEdit.all}
+          meta={struct.meta}
+          onClose={() => setMetaEdit(null)}
+          onSave={async (o) => {
+            await post('/questions/meta', metaEdit.all ? { all: true, expect: metaEdit.n, filter: Object.fromEntries(filterParams()), ...o } : { ids: metaEdit.ids, ...o });
+            toast('منبع و سال ' + fa(metaEdit.n) + ' سؤال عوض شد');
+            setMetaEdit(null);
+            setSel(new Set());
+            load();
+            onChanged();
+          }}
+        />
+      ) : null}
       {modal === 'add' ? <AddQuestion struct={struct} initGrade={f.g[0]} initLesson={f.l[0]} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
       {modal === 'desc' ? <DescModal struct={struct} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
       {modal === 'xl' ? <ExcelModal kind="questions" onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
       {modal === 'pdf' ? <PdfModal lessons={struct.lessons} tree={struct.tree} fields={struct.taxonomy.fields} lessonFields={struct.lessonFields} qmeta={struct.meta} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
     </div>
+  );
+}
+
+/** Source and / or years for many questions at once. */
+function BulkMeta({ n, all, meta, onClose, onSave }: { n: number; all: boolean; meta: QuestionMeta; onClose: () => void; onSave: (o: { source?: string | null; years?: string[] }) => Promise<void> }) {
+  const [doSrc, setDoSrc] = useState(true);
+  const [doYrs, setDoYrs] = useState(false);
+  const [src, setSrc] = useState('');
+  const [yrs, setYrs] = useState<string[]>([]);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (!doSrc && !doYrs) return setErr('حداقل یکی از «منبع» یا «سال‌ها» رو تیک بزن.');
+    setBusy(true);
+    try {
+      await onSave({ ...(doSrc ? { source: src.trim() || null } : {}), ...(doYrs ? { years: yrs } : {}) });
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : 'ذخیره نشد.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const tick = (on: boolean, set: (v: boolean) => void, label: string) => (
+    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>
+      <input type="checkbox" checked={on} onChange={(e) => (set(e.target.checked), setErr(null))} style={{ width: 18, height: 18, accentColor: '#C23174' }} />{label}
+    </label>
+  );
+  return (
+    <Dialog title={'تغییر منبع و سال ' + fa(n) + ' سؤال'} width={620} onClose={onClose} err={err} footer={<>
+      <button onClick={onClose} style={btnGhost}>انصراف</button>
+      <button onClick={save} disabled={busy} style={{ ...btnPrimary, opacity: busy ? 0.5 : 1 }}>ثبت برای {fa(n)} سؤال</button>
+    </>}>
+      <div style={{ fontSize: 12.5, color: '#6E5F6F', lineHeight: 1.8 }}>
+        {all ? 'روی همه‌ی سؤال‌هایی که الان با این فیلتر نشون داده می‌شن اعمال می‌شه.' : 'روی سؤال‌هایی که تیک زدی اعمال می‌شه.'} هر کدوم رو تیک نزنی، دست نمی‌خوره.
+      </div>
+      {tick(doSrc, setDoSrc, 'منبع رو عوض کن')}
+      {doSrc ? (
+        <div style={{ paddingRight: 26 }}>
+          <SourcePicker value={src} onChange={setSrc} options={meta.sources} />
+          <div style={{ fontSize: 12, color: '#857685', marginTop: 4 }}>خالی بذاری یعنی منبع این سؤال‌ها پاک می‌شه (توی اپ منبعی نشون داده نمی‌شه).</div>
+        </div>
+      ) : null}
+      {tick(doYrs, setDoYrs, 'سال‌ها رو عوض کن')}
+      {doYrs ? (
+        <div style={{ paddingRight: 26 }}>
+          <YearsPicker value={yrs} onChange={setYrs} options={meta.years} />
+        </div>
+      ) : null}
+    </Dialog>
   );
 }
 
