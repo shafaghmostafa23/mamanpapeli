@@ -53,7 +53,7 @@ function problemsOf(q: Item, lessons: string[]): string[] {
 export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, qmeta = { sources: [], years: [] }, onClose, onDone }: { lessons: string[]; tree?: TreeNode[]; fields?: string[]; lessonFields?: Record<string, string[]>; qmeta?: QuestionMeta; onClose: () => void; onDone: () => void }) {
   const { toast, go: goPage, ownerish } = useAdmin();
   const [step, setStep] = useState<'up' | 'work' | 'review' | 'key' | 'final'>('up');
-  const [meta, setMeta] = useState({ grade: 'یازدهم', lesson: lessons[0] ?? 'زیست‌شناسی', diff: '', picks: [] as string[], fields: [] as string[] });
+  const [meta, setMeta] = useState({ grade: 'یازدهم', lesson: lessons[0] ?? 'زیست‌شناسی', diff: '', picks: [] as string[], fields: [] as string[], source: '', years: [] as string[], chapterId: '', topicId: '' });
   // lessons of the chosen fields (a lesson with no fields set is for every field), in each grade
   const lessonOpts = (fs: string[]) =>
     lessons.filter((l) => !fs.length || !(lessonFields[l]?.length) || lessonFields[l]!.some((f) => fs.includes(f))).flatMap((l) => GRADES.map((g) => lessonKey(l, g)));
@@ -89,7 +89,17 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
         const grade = q.grade || meta.grade;
         const lesson = q.lesson || meta.lesson;
         const s = q.suggestion && q.suggestion.score >= 0.25 && chaptersOf(grade, lesson).some((c) => c.id === q.suggestion!.chapterId) ? q.suggestion : null;
-        const it: Item = { ...q, grade, lesson, chapterId: s?.chapterId ?? null, topicId: s?.topicId ?? null, difficulty: meta.diff, suggested: !!s, inc: true, fields: q.fields ?? meta.fields, years: normYears(q.years?.length ? q.years : [q.year]) };
+        // the set's chapter (chosen at upload) wins over the guess from similar questions
+        const setCh = meta.chapterId && meta.picks.length === 1 && lessonKey(lesson, grade) === meta.picks[0] ? { chapterId: Number(meta.chapterId), topicId: meta.topicId ? Number(meta.topicId) : null } : null;
+        const ys = normYears(q.years?.length ? q.years : [q.year]);
+        const it: Item = {
+          ...q, grade, lesson,
+          chapterId: setCh?.chapterId ?? s?.chapterId ?? null, topicId: setCh ? setCh.topicId : (s?.topicId ?? null), suggested: !setCh && !!s,
+          difficulty: meta.diff, inc: true, fields: q.fields ?? meta.fields,
+          // the file's own «(سراسری ۹۸)» per question, else what was set for the whole set
+          source: q.source?.trim() || meta.source.trim() || null,
+          years: ys.length ? ys : meta.years,
+        };
         // duplicates and half-read questions start unselected
         it.inc = complete(it) && it.dupOf == null && it.dupInFile == null;
         return it;
@@ -432,9 +442,6 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
               ))}
             </div>
           </details>
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,260px)', gap: 12 }}>
-            <Labeled text="سطح دشواری پیش‌فرض"><select value={meta.diff} onChange={(e) => setMeta({ ...meta, diff: e.target.value })} style={sel}><option value="">— نامشخص —</option>{DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}</select></Labeled>
-          </div>
           {fields.length ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <div style={{ fontSize: 13, fontWeight: 700 }}>رشته‌ها <span style={{ fontWeight: 400, color: '#857685', fontSize: 12 }}>(هیچ‌کدوم = برای همه‌ی رشته‌ها)</span></div>
@@ -453,12 +460,56 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
               return ks.length ? (
                 <div key={g} style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                   <span style={{ width: 64, fontSize: 12.5, color: '#6E5F6F' }}>{g}</span>
-                  {ks.map((k) => chip(splitLessonKey(k).lesson, meta.picks.includes(k), () => (setMeta({ ...meta, picks: meta.picks.includes(k) ? meta.picks.filter((x) => x !== k) : [...meta.picks, k] }), setErr(null))))}
+                  {ks.map((k) => chip(splitLessonKey(k).lesson, meta.picks.includes(k), () => (setMeta({ ...meta, picks: meta.picks.includes(k) ? meta.picks.filter((x) => x !== k) : [...meta.picks, k], chapterId: '', topicId: '' }), setErr(null))))}
                 </div>
               ) : null;
             })}
           </div>
           {meta.picks.length > 1 ? <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8, marginTop: -4 }}>هر سؤال به درسی می‌ره که عنوانش توی فایل اومده؛ اگه عنوانی نبود، به «{lessonLabel(meta.picks[0]!)}». توی مرحله‌ی بررسی می‌تونی گروهی عوضش کنی.</div> : null}
+          {(() => {
+            const one = meta.picks.length === 1 ? splitLessonKey(meta.picks[0]!) : null;
+            const chs = one ? chaptersOf(one.grade ?? meta.grade, one.lesson) : [];
+            const ch = chs.find((c) => String(c.id) === meta.chapterId);
+            const h: React.CSSProperties = { fontSize: 13, fontWeight: 700, color: '#4E4250' };
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 14, padding: 14, borderRadius: 16, background: '#FAF6F9' }}>
+                <div>
+                  <div style={{ fontSize: 14.5, fontWeight: 800 }}>مشخصات این مجموعه تست <span style={{ fontWeight: 400, color: '#857685', fontSize: 12 }}>(همه اختیاری)</span></div>
+                  <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8 }}>هر چی این‌جا بزنی برای همه‌ی سؤال‌های فایل پر می‌شه. بعداً توی «بررسی و ویرایش» می‌تونی هر سؤال رو جدا عوض کنی.</div>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <span style={h}>منبع</span>
+                  <SourcePicker value={meta.source} onChange={(v) => setMeta({ ...meta, source: v })} options={qmeta.sources} />
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <span style={h}>سال‌ها (چند تا هم می‌شه)</span>
+                  <YearsPicker value={meta.years} onChange={(v) => setMeta({ ...meta, years: v })} options={qmeta.years} />
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <span style={h}>فصل و مبحث</span>
+                  {one ? (
+                    chs.length ? (
+                      <div data-cols style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                        <select aria-label="فصل مجموعه" value={meta.chapterId} onChange={(e) => setMeta({ ...meta, chapterId: e.target.value, topicId: '' })} style={sel}>
+                          <option value="">— هر سؤال جدا (سیستم پیشنهاد می‌ده) —</option>
+                          {chs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                        </select>
+                        <select aria-label="مبحث مجموعه" value={meta.topicId} disabled={!ch || !ch.topics.length} onChange={(e) => setMeta({ ...meta, topicId: e.target.value })} style={{ ...sel, opacity: !ch || !ch.topics.length ? 0.5 : 1 }}>
+                          <option value="">{ch && !ch.topics.length ? 'این فصل مبحثی نداره' : '— مبحث (اختیاری) —'}</option>
+                          {(ch?.topics ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                        </select>
+                      </div>
+                    ) : <div style={{ fontSize: 12, color: '#857685' }}>برای «{lessonLabel(meta.picks[0]!)}» هنوز فصلی تعریف نشده (بانک سؤال ← ساختار تحصیلی).</div>
+                  ) : (
+                    <div style={{ fontSize: 12, color: '#857685', lineHeight: 1.8 }}>{meta.picks.length ? 'چون چند درس انتخاب کردی، فصل هر سؤال رو سیستم پیشنهاد می‌ده؛ توی مرحله‌ی بررسی گروهی هم می‌شه زد.' : 'اول درس و پایه رو بالا انتخاب کن.'} اگه همه‌ی تست‌ها از یه فصل‌ان، فقط یه درس انتخاب کن تا این‌جا فصلش رو بزنی.</div>
+                  )}
+                </div>
+                <div style={{ maxWidth: 300 }}>
+                  <Labeled text="سطح دشواری"><select value={meta.diff} onChange={(e) => setMeta({ ...meta, diff: e.target.value })} style={sel}><option value="">— نامشخص —</option>{DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}</select></Labeled>
+                </div>
+              </div>
+            );
+          })()}
           <label style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, padding: 26, borderRadius: 16, border: '1.5px dashed rgba(42,31,45,.18)', cursor: 'pointer', color: '#6E5F6F', textAlign: 'center' }}>
             <Icon name="upload_file" size={30} color="#C23174" />
             <div style={{ fontSize: 14, fontWeight: 700, color: '#2A1F2D' }}>انتخاب فایل PDF</div>
