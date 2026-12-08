@@ -45,6 +45,27 @@ final class Notifier {
         js.schedule(job);
     }
 
+    /** one extra check about a minute from now (after the app is closed), besides the 15-minute one */
+    static void soon(Context c) {
+        JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+        if (js == null || !prefs(c).getBoolean("on", false)) return;
+        js.schedule(new JobInfo.Builder(JOB_ID + 1, new ComponentName(c, NotifJob.class))
+            .setMinimumLatency(60 * 1000L)
+            .setOverrideDeadline(3 * 60 * 1000L)
+            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            .build());
+    }
+
+    /** remembers the newest notification right now, so the next check shows only what comes after */
+    static void baseline(final Context c) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                check(c, true);
+            }
+        }).start();
+    }
+
     static void cancel(Context c) {
         JobScheduler js = (JobScheduler) c.getSystemService(Context.JOB_SCHEDULER_SERVICE);
         if (js != null) js.cancel(JOB_ID);
@@ -52,6 +73,11 @@ final class Notifier {
 
     /** Asks the server once; shows new unread notifications. Runs off the main thread. */
     static void check(Context c) {
+        check(c, false);
+    }
+
+    /** quiet: only remember the newest id (the app is open: the person sees them there) */
+    static void check(Context c, boolean quiet) {
         SharedPreferences p = prefs(c);
         String base = p.getString("base", null), path = p.getString("path", null), token = p.getString("token", null), kind = p.getString("kind", "student");
         if (!p.getBoolean("on", false) || base == null || path == null || token == null) return;
@@ -81,7 +107,7 @@ final class Notifier {
                 long id = n.optLong("id");
                 if (id > max) max = id;
                 // the first check only remembers where we are: no flood of old notifications
-                if (last < 0 || id <= last || n.optBoolean("read") || shown >= 5) continue;
+                if (quiet || last < 0 || id <= last || n.optBoolean("read") || shown >= 5) continue;
                 String link = "staff".equals(kind)
                     ? base + "/admin/#/" + n.optString("link", "dash")
                     : base + ("message".equals(n.optString("kind")) ? "/?open=mentor" : "/?open=notifs");

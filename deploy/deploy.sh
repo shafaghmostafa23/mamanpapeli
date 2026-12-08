@@ -42,6 +42,10 @@ APP=student SITE_URL="${API_URL%/api/v1}/" bash apps/android/build.sh "$WWW/stud
   || echo "WARNING: student Android app not built; the site works, but /mamanpapeli.apk is missing"
 APP=admin SITE_URL="${API_URL%/api/v1}/admin/" bash apps/android/build.sh "$WWW/student/mamanpapeli-admin.apk" 2>&1 | grep -E '^(built|missing|WARNING)' \
   || echo "WARNING: admin Android app not built; /mamanpapeli-admin.apk is missing"
+# the newest Android app build: an older app installed on a phone shows «نسخه‌ی جدید»
+# (only when the app itself changed, not on every deploy)
+APP_CODE=$(git rev-list --count "$(git log -1 --format=%H -- apps/android)")
+printf '{"code":%s}\n' "$APP_CODE" > "$WWW/student/app-version.json"
 chmod -R a+rX "$WWW"
 
 echo "== 6/6 backup DB, restart API"

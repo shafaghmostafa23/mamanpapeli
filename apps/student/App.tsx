@@ -45,6 +45,7 @@ import { emptyFilter, filterChips } from './src/filters';
 import { Sheet } from './src/ui/kit';
 import { markOffered, shouldAutoOffer } from './src/install';
 import { syncAppAuth } from './src/push';
+import { UpdateBanner } from './src/update';
 
 // RTL everywhere. Left/right style props stay physical (matching the CSS of the design);
 // flex rows and text follow the RTL direction.
@@ -112,7 +113,10 @@ function Root() {
   return (
     <View style={{ flex: 1, backgroundColor: C.appBg, overflow: 'hidden' }}>
       <Background screen={sc} />
-      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: TABBED.includes(sc) ? 0 : Math.max(0, insets.bottom - 20) }}>{screens[sc]}</View>
+      <View style={{ flex: 1, paddingTop: insets.top, paddingBottom: TABBED.includes(sc) ? 0 : Math.max(0, insets.bottom - 20) }}>
+        {s.me ? <UpdateBanner /> : null}
+        {screens[sc]}
+      </View>
       {TABBED.includes(sc) ? <TabBar /> : null}
       {sh ? <Backdrop onPress={() => sh !== 'timeup' && set({ sheet: null })} /> : null}
       {sh === 'builder' ? (

@@ -172,7 +172,10 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setAuth(String base, String path, String token, String kind) {
             Notifier.prefs(MainActivity.this).edit().putString("base", base).putString("path", path).putString("token", token).putString("kind", kind).apply();
-            if (Notifier.prefs(MainActivity.this).getBoolean("on", false)) Notifier.schedule(MainActivity.this);
+            if (Notifier.prefs(MainActivity.this).getBoolean("on", false)) {
+                Notifier.schedule(MainActivity.this);
+                Notifier.baseline(MainActivity.this);
+            }
         }
 
         @JavascriptInterface
@@ -189,6 +192,7 @@ public class MainActivity extends Activity {
         public String enableNotifications() {
             Notifier.prefs(MainActivity.this).edit().putBoolean("on", true).apply();
             Notifier.schedule(MainActivity.this);
+            Notifier.baseline(MainActivity.this);
             if (allowed()) return "ok";
             // Android 13+: ask for the notification permission
             runOnUiThread(new Runnable() {
@@ -250,6 +254,13 @@ public class MainActivity extends Activity {
         super.onPause();
         web.onPause();
         CookieManager.getInstance().flush();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        // left the app: look again shortly, so a reply that comes right after shows soon
+        Notifier.soon(this);
     }
 
     @Override

@@ -5,6 +5,7 @@ import { ApiError, fileUrl, get, getToken, patch, post, put, setToken, setUnauth
 import { Avatar, Dialog, Icon, Labeled, Toast, btnGhost, btnPrimary, input, linkBtn, useMobile } from './ui';
 import { NotifBell } from './pages/notify';
 import { registerSw, syncAppAuth } from './push';
+import { UpdateBanner } from './update';
 
 export type Page = 'dash' | 'mentees' | 'students' | 'student' | 'comp' | 'notify' | 'bank' | 'app' | 'team';
 
@@ -143,6 +144,7 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
             </button>
           </header>
           <main style={{ minWidth: 0, padding: '14px 14px calc(96px + env(safe-area-inset-bottom))' }}>
+            <UpdateBanner apk="/mamanpapeli-admin.apk" />
             <P key={page + (route.param ?? '')} />
           </main>
           <nav style={{ position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 45, display: 'grid', gridTemplateColumns: `repeat(${tabs.length + 1},1fr)`, padding: '6px 6px calc(6px + env(safe-area-inset-bottom))', background: 'rgba(255,255,255,.96)', backdropFilter: 'blur(14px)', borderTop: '1px solid rgba(42,31,45,.08)' }}>
