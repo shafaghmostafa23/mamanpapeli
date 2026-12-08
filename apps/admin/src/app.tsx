@@ -4,10 +4,11 @@ import { type StaffDTO, type AccessArea, en, fa } from '@mp/shared';
 import { ApiError, fileUrl, get, getToken, patch, post, put, setToken, setUnauthorizedHandler, upload } from './api';
 import { Avatar, Dialog, Icon, Labeled, Toast, btnGhost, btnPrimary, input, linkBtn, useMobile } from './ui';
 import { NotifBell } from './pages/notify';
+import { HelpButton } from './pages/help';
 import { registerSw, syncAppAuth } from './push';
 import { UpdateBanner } from './update';
 
-export type Page = 'dash' | 'mentees' | 'students' | 'student' | 'comp' | 'notify' | 'bank' | 'app' | 'team';
+export type Page = 'dash' | 'mentees' | 'students' | 'student' | 'comp' | 'notify' | 'bank' | 'app' | 'team' | 'help';
 
 interface Ctx {
   me: StaffDTO;
@@ -36,6 +37,7 @@ const NAV: [Page, string, string][] = [
   ['bank', 'بانک سؤال', 'inventory_2'],
   ['app', 'تجربه‌ی اپ', 'smartphone'],
   ['team', 'تیم و تنظیمات', 'group'],
+  ['help', 'راهنما', 'menu_book'],
 ];
 
 function parseHash(): { page: Page; param: string | null } {
@@ -101,7 +103,7 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
 
   const ownerish = me.role === 'Owner' || me.role === 'Super Admin';
   const acc = (a: AccessArea) => (ownerish ? 'full' : me.access[a]);
-  const allowed: Record<Page, boolean> = { dash: true, mentees: true, students: true, student: true, comp: true, notify: true, bank: acc('bank') !== 'none', app: acc('app') !== 'none', team: acc('team') !== 'none' };
+  const allowed: Record<Page, boolean> = { dash: true, mentees: true, students: true, student: true, comp: true, notify: true, bank: acc('bank') !== 'none', app: acc('app') !== 'none', team: acc('team') !== 'none', help: true };
   const page: Page = allowed[route.page] ? route.page : 'dash';
   const go = (p: Page, param?: string | number, b?: Page) => {
     if (b) setBack(b);
@@ -138,6 +140,7 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
               <div style={{ fontSize: 18, fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{title[0]}</div>
               {title[1] ? <div style={{ fontSize: 12, color: '#6E5F6F', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{title[1]}</div> : null}
             </div>
+            <HelpButton size={38} />
             <NotifBell size={38} />
             <button onClick={() => setMeOpen(true)} aria-label="پروفایل من" style={{ flex: 'none', border: 0, background: 'transparent', padding: 0 }}>
               <Avatar name={me.name} photo={fileUrl(me.photoUrl)} i={me.id} size={36} font={14} />
@@ -245,6 +248,7 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
               <div style={{ fontSize: 28, fontWeight: 800, letterSpacing: -0.5 }}>{title[0]}</div>
               {title[1] ? <div style={{ fontSize: 13, color: '#6E5F6F', marginTop: 2 }}>{title[1]}</div> : null}
             </div>
+            <HelpButton size={42} />
             <NotifBell size={42} />
           </div>
           <P key={page + (route.param ?? '')} />
