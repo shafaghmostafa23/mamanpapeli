@@ -28,6 +28,7 @@ import {
   type FormulaSnippets,
 } from '@mp/shared';
 import type { DB } from './db.ts';
+import { push } from './push.ts';
 import { j } from './db.ts';
 import type { StaffRow } from './core.ts';
 
@@ -242,6 +243,7 @@ export const notificationDTO = (n: NotificationRow): NotificationDTO => ({
 });
 export function notify(db: DB, studentId: number, kind: string, title: string, body: string, icon: string) {
   db.prepare('INSERT INTO notifications(student_id, kind, title, body, icon) VALUES (?,?,?,?,?)').run(studentId, kind, title, body, icon);
+  push(db, 'student', [studentId], { title, body, url: kind === 'message' ? '/?open=mentor' : '/?open=notifs', tag: kind });
 }
 
 export interface RequestRow { id: number; student_id: number; status: string; note: string; changes: string; reason: string | null; reviewer_id: number | null; created_at: string; reviewed_at: string | null; student_name?: string; reviewer_name?: string | null }

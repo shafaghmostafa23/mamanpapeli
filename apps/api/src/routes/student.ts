@@ -51,6 +51,7 @@ import {
 import { liveAssets } from './assets.ts';
 import { board, groupOf, history, shortDate, weekRange } from '../competition.ts';
 import { saveUpload } from '../uploads.ts';
+import { dropSubscription, leadStaff, notifyStaff, saveSubscription } from '../push.ts';
 
 const jdate = z.object({ y: z.number().int(), m: z.number().int().min(1).max(12), d: z.number().int().min(1).max(31) });
 
@@ -319,6 +320,9 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
       if (!t) throw bad('پیام خالیه.');
       if (t.length > 2000) throw bad('پیام خیلی بلنده.');
       const id = db.prepare('INSERT INTO messages(student_id, from_student, text) VALUES (?,1,?)').run(req.studentId, t).lastInsertRowid;
+      // the mentor gets a bell + push (no mentor: the leads)
+      const me = db.prepare('SELECT name, mentor_id FROM students WHERE id = ?').get(req.studentId) as { name: string; mentor_id: number | null };
+      notifyStaff(db, me.mentor_id ? [me.mentor_id] : leadStaff(db), 'message', 'پیام جدید از ' + me.name, t.length > 120 ? t.slice(0, 117) + '…' : t, 'student/' + req.studentId + '?msgs');
       return messageDTO(db.prepare('SELECT * FROM messages WHERE id = ?').get(id) as MessageRow);
     });
 
@@ -326,6 +330,16 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
     r.get('/notifications', async (req) =>
       (db.prepare('SELECT * FROM notifications WHERE student_id = ? ORDER BY id DESC').all(req.studentId) as NotificationRow[]).map(notificationDTO),
     );
+    // push: this browser / home-screen app wants notifications
+    r.post('/push/subscribe', async (req) => {
+      const b = z.object({ endpoint: z.string().url().max(800), keys: z.object({ p256dh: z.string().max(200), auth: z.string().max(100) }) }).parse(req.body);
+      saveSubscription(db, 'student', req.studentId!, b);
+      return { ok: true };
+    });
+    r.post('/push/unsubscribe', async (req) => {
+      dropSubscription(db, z.object({ endpoint: z.string().max(800) }).parse(req.body).endpoint);
+      return { ok: true };
+    });
     r.post('/notifications/read', async (req) => {
       const b = z.object({ id: z.number().int().optional() }).parse(req.body ?? {});
       if (b.id) db.prepare('UPDATE notifications SET read = 1 WHERE id = ? AND student_id = ?').run(b.id, req.studentId);
@@ -360,6 +374,7 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
       if (changes.some((c) => c.key === 'grade') && !signupGrades(tx).includes(b.grade)) throw bad('مقطع معتبر نیست.');
       if (changes.some((c) => c.key === 'field') && !tx.fields.includes(b.field)) throw bad('رشته معتبر نیست.');
       const id = db.prepare('INSERT INTO profile_requests(student_id, note, changes) VALUES (?,?,?)').run(s.id, b.note.trim(), JSON.stringify(changes)).lastInsertRowid;
+      notifyStaff(db, [...(s.mentor_id ? [s.mentor_id] : []), ...leadStaff(db)], 'request', 'درخواست تغییر اطلاعات', s.name + ': ' + changes.map((c) => c.label).join('، '), 'dash');
       return requestDTO(db.prepare('SELECT * FROM profile_requests WHERE id = ?').get(id) as RequestRow);
     });
     r.delete('/profile-request', async (req) => {

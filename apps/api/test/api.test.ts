@@ -645,3 +645,34 @@ test('bulk source / years change for selected questions', async () => {
   assert.equal(one.source, 'کنکور سراسری');
   assert.deepEqual(one.years, []);
 });
+
+test('notifications: student message and request reach staff; announcements reach students; push key', async () => {
+  const key = await call('GET', '/push/key');
+  assert.equal(key.status, 200);
+  assert.ok(key.body.publicKey.length > 40);
+  const owner = await login('09121234567', true);
+  const stu = await login('09123456789');
+  const me = (await call('GET', '/me', undefined, stu)).body;
+  // a message from the student: a bell notification for the mentor (or the leads)
+  const before = (await call('GET', '/admin/notifications', undefined, owner)).body.unread;
+  await call('POST', '/chat', { text: 'سلام، یه سؤال داشتم' }, stu);
+  const after = (await call('GET', '/admin/notifications', undefined, owner)).body;
+  const mentorTok = me.mentor ? null : owner;
+  if (mentorTok) assert.ok(after.unread > before, 'leads hear about it when there is no mentor');
+  // the owner sends an announcement to one grade
+  const cnt = await call('POST', '/admin/broadcast/count', { kind: 'grade', value: me.grade }, owner);
+  assert.ok(cnt.body.count >= 1);
+  const sent = await call('POST', '/admin/broadcast', { title: 'آزمون جمعه', body: 'جمعه ساعت ۱۰ آزمون داریم.', audience: { kind: 'grade', value: me.grade } }, owner);
+  assert.equal(sent.status, 200, JSON.stringify(sent.body));
+  assert.equal(sent.body.sent, cnt.body.count);
+  const notes = (await call('GET', '/notifications', undefined, stu)).body;
+  assert.ok(notes.some((n: { title: string; kind: string }) => n.title === 'آزمون جمعه' && n.kind === 'broadcast'));
+  assert.equal((await call('GET', '/admin/broadcasts', undefined, owner)).body[0].title, 'آزمون جمعه');
+  // empty title refused; mark all read
+  assert.equal((await call('POST', '/admin/broadcast', { title: ' ', body: 'x', audience: { kind: 'all' } }, owner)).status, 400);
+  await call('POST', '/admin/notifications/read', {}, owner);
+  assert.equal((await call('GET', '/admin/notifications', undefined, owner)).body.unread, 0);
+  // subscribing a browser
+  const sub = await call('POST', '/push/subscribe', { endpoint: 'https://push.example.com/abc', keys: { p256dh: 'BNc'.padEnd(87, 'x'), auth: 'a'.repeat(22) } }, stu);
+  assert.equal(sub.status, 200);
+});

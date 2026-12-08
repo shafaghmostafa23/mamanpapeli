@@ -59,6 +59,7 @@ export async function setToken(t: string | null) {
 }
 
 /** Absolute URL for an uploaded file path returned by the API. */
+export const getToken = () => token;
 export const fileUrl = (u: string | null | undefined) => (u ? (/^https?:/.test(u) ? u : API_URL + u) : null);
 
 let onUnauthorized: () => void = () => {};

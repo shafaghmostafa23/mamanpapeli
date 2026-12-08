@@ -1,3 +1,4 @@
+import { migratePush } from './push.ts';
 import { isCombinedName, normDifficulty } from '@mp/shared';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -285,6 +286,7 @@ export function openDb(file: string): DB {
   db.exec('PRAGMA busy_timeout = 5000;');
   db.exec(SCHEMA);
   migrate(db);
+  migratePush(db);
   return db;
 }
 

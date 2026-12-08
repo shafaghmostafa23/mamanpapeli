@@ -13,6 +13,7 @@ import type { AvatarCrop } from '@mp/shared';
 import { Choice } from './Entry';
 import { tr } from '../i18n';
 import { installKind } from '../install';
+import { enablePush, pushState, type PushState } from '../push';
 
 function Row({ hue, fg, icon, label, onPress, color = C.ink, last }: { hue: [number, number]; fg: string; icon: string; label: string; onPress: () => void; color?: string; last?: boolean }) {
   return (
@@ -467,6 +468,33 @@ export function Mentor() {
   );
 }
 
+const PUSH_TEXT: Record<PushState, string> = {
+  on: 'اعلان روی این گوشی روشنه؛ اعلان‌های جدید روی گوشیت هم میاد.',
+  off: 'اعلان روی گوشیت خاموشه. روشنش کن تا پیام منتور و اعلان‌های جدید رو فوری ببینی.',
+  denied: 'اجازه‌ی اعلان بسته شده. از تنظیمات گوشی، اعلان مامان پاپلی رو روشن کن.',
+  unsupported: 'این مرورگر اعلان نمی‌گیره. اپ اندروید رو نصب کن یا از Chrome استفاده کن.',
+  'ios-install': 'روی آیفون، اول مامان پاپلی رو به صفحه‌ی اصلی اضافه کن و از اون‌جا بازش کن تا بشه اعلان رو روشن کرد.',
+};
+/** Turning push on for this phone (web / Android app). */
+function PushCard() {
+  const [st, setSt] = useState<PushState | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => void pushState().then(setSt).catch(() => setSt('unsupported')), []);
+  if (Platform.OS !== 'web' || !st) return null;
+  const on = st === 'on';
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderRadius: 18, backgroundColor: on ? 'rgba(187,231,225,.45)' : 'rgba(254,236,200,.7)', marginBottom: 4 }}>
+      <Icon name="notifications" size={22} color={on ? C.mintDeep : C.vanillaInk} />
+      <T s={12.5} lh={1.8} style={{ flex: 1 }}>{tr(PUSH_TEXT[st])}</T>
+      {st === 'off' ? (
+        <Press disabled={busy} onPress={async () => { setBusy(true); try { setSt(await enablePush()); } catch { setSt('unsupported'); } finally { setBusy(false); } }} style={{ height: 36, paddingHorizontal: 14, borderRadius: 18, backgroundColor: C.pink, alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.5 : 1 }}>
+          <T s={13} w={700} c="#fff">{tr('روشن کردن')}</T>
+        </Press>
+      ) : null}
+    </View>
+  );
+}
+
 export function Notifs() {
   const { s, set, go } = useApp();
   const [tab, setTab] = useState<'all' | 'unread'>('all');
@@ -504,6 +532,7 @@ export function Notifs() {
         <Seg items={[['all', tr('همه')], ['unread', tr('خوانده‌نشده') + (unread ? ' (' + fa(unread) + ')' : '')]]} value={tab} onChange={setTab} h={34} />
       </View>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: 4, paddingHorizontal: 20, paddingBottom: 30, gap: 8 }}>
+        <PushCard />
         {list.map((n) => {
           const [ibg, ifg] = style[n.kind] ?? (n.icon === 'cancel' ? ['rgba(242,160,180,.25)', '#9A2E48'] : ['rgba(218,191,234,.5)', C.lilacDeep]);
           return (

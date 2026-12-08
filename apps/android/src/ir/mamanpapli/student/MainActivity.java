@@ -9,7 +9,10 @@ import android.os.Bundle;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
+import android.content.pm.PackageManager;
+import android.os.Build;
 import android.webkit.DownloadListener;
+import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -123,6 +126,8 @@ public class MainActivity extends Activity {
             }
         });
 
+        web.addJavascriptInterface(new Bridge(), "MamanApp");
+
         if (saved != null) web.restoreState(saved);
         else web.loadUrl(startUrl(getIntent()));
     }
@@ -157,6 +162,47 @@ public class MainActivity extends Activity {
             + "<body><h1>اینترنت وصل نیست</h1><p>اتصالت رو چک کن و دوباره امتحان کن.</p>"
             + "<a href='" + siteUrl + "'>دوباره امتحان کن</a></body></html>";
         web.loadDataWithBaseURL(siteUrl, html, "text/html", "utf-8", siteUrl);
+    }
+
+    /**
+     * window.MamanApp in the pages: who is signed in (for the background notification check) and
+     * turning notifications on. Only pages of our own site are ever loaded in this WebView.
+     */
+    private class Bridge {
+        @JavascriptInterface
+        public void setAuth(String base, String path, String token, String kind) {
+            Notifier.prefs(MainActivity.this).edit().putString("base", base).putString("path", path).putString("token", token).putString("kind", kind).apply();
+            if (Notifier.prefs(MainActivity.this).getBoolean("on", false)) Notifier.schedule(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void clearAuth() {
+            Notifier.prefs(MainActivity.this).edit().remove("token").apply();
+        }
+
+        @JavascriptInterface
+        public boolean notificationsOn() {
+            return Notifier.prefs(MainActivity.this).getBoolean("on", false) && allowed();
+        }
+
+        @JavascriptInterface
+        public String enableNotifications() {
+            Notifier.prefs(MainActivity.this).edit().putBoolean("on", true).apply();
+            Notifier.schedule(MainActivity.this);
+            if (allowed()) return "ok";
+            // Android 13+: ask for the notification permission
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    requestPermissions(new String[] { "android.permission.POST_NOTIFICATIONS" }, 7);
+                }
+            });
+            return "ok";
+        }
+    }
+
+    private boolean allowed() {
+        return Build.VERSION.SDK_INT < 33 || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED;
     }
 
     @Override

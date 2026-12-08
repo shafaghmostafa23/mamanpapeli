@@ -1554,6 +1554,10 @@ export const APP_TEXTS: { page: string; text: string }[] = [
  },
  {
   "page": "common",
+  "text": "روشن کردن"
+ },
+ {
+  "page": "common",
   "text": "عملکرد"
  },
  {

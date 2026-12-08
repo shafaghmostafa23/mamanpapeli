@@ -3,8 +3,10 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { type StaffDTO, type AccessArea, en, fa } from '@mp/shared';
 import { ApiError, fileUrl, get, getToken, patch, post, put, setToken, setUnauthorizedHandler, upload } from './api';
 import { Avatar, Dialog, Icon, Labeled, Toast, btnGhost, btnPrimary, input, linkBtn, useMobile } from './ui';
+import { NotifBell } from './pages/notify';
+import { registerSw, syncAppAuth } from './push';
 
-export type Page = 'dash' | 'mentees' | 'students' | 'student' | 'comp' | 'bank' | 'app' | 'team';
+export type Page = 'dash' | 'mentees' | 'students' | 'student' | 'comp' | 'notify' | 'bank' | 'app' | 'team';
 
 interface Ctx {
   me: StaffDTO;
@@ -29,6 +31,7 @@ const NAV: [Page, string, string][] = [
   ['mentees', 'شاگردای من', 'diversity_3'],
   ['students', 'دانش‌آموزان', 'school'],
   ['comp', 'رقابت', 'emoji_events'],
+  ['notify', 'ارسال اعلان', 'campaign'],
   ['bank', 'بانک سؤال', 'inventory_2'],
   ['app', 'تجربه‌ی اپ', 'smartphone'],
   ['team', 'تیم و تنظیمات', 'group'],
@@ -62,6 +65,7 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
   const logout = useCallback(() => {
     setToken(null);
     setMe(null);
+    syncAppAuth();
   }, []);
 
   useEffect(() => {
@@ -84,13 +88,19 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
   useEffect(() => {
     if (me) void refreshBadges();
   }, [me, refreshBadges, route.page]);
+  // the Android app checks notifications in the background with this sign-in; browsers keep the push worker
+  useEffect(() => {
+    if (!me) return;
+    syncAppAuth();
+    registerSw();
+  }, [me]);
 
   if (booting) return null;
   if (!me) return <Login onIn={setMe} />;
 
   const ownerish = me.role === 'Owner' || me.role === 'Super Admin';
   const acc = (a: AccessArea) => (ownerish ? 'full' : me.access[a]);
-  const allowed: Record<Page, boolean> = { dash: true, mentees: true, students: true, student: true, comp: true, bank: acc('bank') !== 'none', app: acc('app') !== 'none', team: acc('team') !== 'none' };
+  const allowed: Record<Page, boolean> = { dash: true, mentees: true, students: true, student: true, comp: true, notify: true, bank: acc('bank') !== 'none', app: acc('app') !== 'none', team: acc('team') !== 'none' };
   const page: Page = allowed[route.page] ? route.page : 'dash';
   const go = (p: Page, param?: string | number, b?: Page) => {
     if (b) setBack(b);
@@ -127,6 +137,7 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
               <div style={{ fontSize: 18, fontWeight: 800, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{title[0]}</div>
               {title[1] ? <div style={{ fontSize: 12, color: '#6E5F6F', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{title[1]}</div> : null}
             </div>
+            <NotifBell size={38} />
             <button onClick={() => setMeOpen(true)} aria-label="پروفایل من" style={{ flex: 'none', border: 0, background: 'transparent', padding: 0 }}>
               <Avatar name={me.name} photo={fileUrl(me.photoUrl)} i={me.id} size={36} font={14} />
             </button>
@@ -168,6 +179,11 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
                     </button>
                   );
                 })}
+                {/Android/i.test(navigator.userAgent) && !/MamanPapeliApp/.test(navigator.userAgent) ? (
+                  <a href="/mamanpapeli-admin.apk" style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 52, padding: '0 12px', borderRadius: 14, background: 'rgba(46,132,120,.08)', color: '#1F6157', textDecoration: 'none', fontSize: 15, fontWeight: 600 }}>
+                    <Icon name="android" size={23} />دانلود اپ اندروید پنل (با نوتیفیکیشن)
+                  </a>
+                ) : null}
                 <div style={{ height: 1, background: 'rgba(42,31,45,.07)', margin: '8px 4px' }} />
                 <button onClick={() => (setMenu(false), setMeOpen(true))} style={{ display: 'flex', alignItems: 'center', gap: 12, minHeight: 56, padding: '0 10px', border: 0, borderRadius: 14, background: 'transparent', textAlign: 'right', color: '#2A1F2D' }}>
                   <Avatar name={me.name} photo={fileUrl(me.photoUrl)} i={me.id} size={38} font={15} />
@@ -216,6 +232,7 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
               <div style={{ fontSize: 12, color: '#857685' }}>{me.role} · پروفایل من</div>
             </div>
           </button>
+          <a href="/mamanpapeli-admin.apk" style={{ ...linkBtn, fontSize: 12.5, marginRight: 8, textDecoration: 'none' }}><Icon name="android" size={16} />اپ اندروید پنل</a>
           <button onClick={logout} style={{ ...linkBtn, color: '#9A2E48', fontSize: 12.5, alignSelf: 'flex-start', marginRight: 8 }}>
             <Icon name="logout" size={16} />خروج
           </button>
@@ -226,6 +243,7 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
               <div style={{ fontSize: 28, fontWeight: 800, letterSpacing: -0.5 }}>{title[0]}</div>
               {title[1] ? <div style={{ fontSize: 13, color: '#6E5F6F', marginTop: 2 }}>{title[1]}</div> : null}
             </div>
+            <NotifBell size={42} />
           </div>
           <P key={page + (route.param ?? '')} />
         </main>

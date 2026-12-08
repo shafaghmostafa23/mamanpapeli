@@ -24,6 +24,7 @@ import {
 import { birthText, messageDTO, notify, requestDTO, staffDTO, uploadUrl, type MessageRow, type RequestRow, avatarCrop } from '../repo.ts';
 import { finishedExams, reviewDTO, studentPoints } from '../exams.ts';
 import { saveUpload } from '../uploads.ts';
+import { dropSubscription, leadStaff, notifyStaff, push, saveSubscription } from '../push.ts';
 
 const access = z.object({ bank: z.enum(['none', 'view', 'full']), app: z.enum(['none', 'view', 'full']), team: z.enum(['none', 'view', 'full']) });
 
@@ -108,6 +109,7 @@ export default async function adminRoutes(app: FastifyInstance, { db, uploadsDir
     if (b.password !== b.password2) throw bad('تکرار رمز یکی نیست.');
     db.prepare("UPDATE staff SET name = ?, pass_hash = ?, status = 'active' WHERE id = ?").run(b.name.trim(), await bcrypt.hash(pw(b.password), 10), s.id);
     const n = getStaff(s.id);
+    notifyStaff(db, leadStaff(db), 'team', 'عضو جدید تیم', n.name + ' ثبت‌نامش رو کامل کرد و وارد پنل شد.', 'team');
     return { token: sign(n), user: staffDTO(n) };
   });
 
@@ -245,8 +247,66 @@ export default async function adminRoutes(app: FastifyInstance, { db, uploadsDir
       const t = z.object({ text: z.string() }).parse(req.body).text.trim();
       if (!t) throw bad('پیام خالیه.');
       const mid = db.prepare('INSERT INTO messages(student_id, staff_id, from_student, text) VALUES (?,?,0,?)').run(id, req.staff!.id, t).lastInsertRowid;
+      notify(db, id, 'message', 'پیام جدید از ' + (getStaff(req.staff!.id).name || 'منتورت'), t.length > 120 ? t.slice(0, 117) + '…' : t, 'chat');
       return messageDTO(db.prepare('SELECT m.*, st.name by_name FROM messages m LEFT JOIN staff st ON st.id = m.staff_id WHERE m.id = ?').get(mid) as MessageRow);
     });
+
+    // ---------- notifications (bell) ----------
+    r.get('/notifications', async (req) => {
+      const rows = db.prepare('SELECT * FROM staff_notifs WHERE staff_id = ? ORDER BY id DESC LIMIT 60').all(req.staff!.id) as { id: number; kind: string; title: string; body: string; link: string; read: number; created_at: string }[];
+      const unread = (db.prepare('SELECT COUNT(*) n FROM staff_notifs WHERE staff_id = ? AND read = 0').get(req.staff!.id) as { n: number }).n;
+      return { unread, items: rows.map((n) => ({ id: n.id, kind: n.kind, title: n.title, body: n.body, link: n.link, read: !!n.read, at: n.created_at })) };
+    });
+    r.post('/notifications/read', async (req) => {
+      const b = z.object({ id: z.number().int().optional() }).parse(req.body ?? {});
+      if (b.id) db.prepare('UPDATE staff_notifs SET read = 1 WHERE id = ? AND staff_id = ?').run(b.id, req.staff!.id);
+      else db.prepare('UPDATE staff_notifs SET read = 1 WHERE staff_id = ?').run(req.staff!.id);
+      return { ok: true };
+    });
+    r.post('/push/subscribe', async (req) => {
+      const b = z.object({ endpoint: z.string().url().max(800), keys: z.object({ p256dh: z.string().max(200), auth: z.string().max(100) }) }).parse(req.body);
+      saveSubscription(db, 'staff', req.staff!.id, b);
+      return { ok: true };
+    });
+    r.post('/push/unsubscribe', async (req) => {
+      dropSubscription(db, z.object({ endpoint: z.string().max(800) }).parse(req.body).endpoint);
+      return { ok: true };
+    });
+
+    // ---------- announcements to students ----------
+    const audienceSchema = z.object({ kind: z.enum(['all', 'grade', 'field', 'mine', 'student']), value: z.string().max(60).optional() });
+    const recipients = (staffRow: StaffCtx, a: z.infer<typeof audienceSchema>): number[] => {
+      const where: string[] = [];
+      const args: unknown[] = [];
+      if (a.kind === 'grade') (where.push('grade = ?'), args.push(a.value ?? ''));
+      if (a.kind === 'field') (where.push('field = ?'), args.push(a.value ?? ''));
+      if (a.kind === 'mine') (where.push('mentor_id = ?'), args.push(staffRow.id));
+      if (a.kind === 'student') (where.push('id = ?'), args.push(Number(a.value)));
+      // a mentor who sees only their own students can only reach them
+      const sc = scopeFilter(staffRow);
+      if (sc != null) (where.push('mentor_id = ?'), args.push(staffRow.id));
+      return (db.prepare(`SELECT id FROM students ${where.length ? 'WHERE ' + where.join(' AND ') : ''}`).all(...args) as { id: number }[]).map((x) => x.id);
+    };
+    r.post('/broadcast/count', async (req) => ({ count: recipients(req.staff!, audienceSchema.parse(req.body)).length }));
+    r.post('/broadcast', async (req) => {
+      const b = z.object({ title: z.string().max(80), body: z.string().max(500), audience: audienceSchema }).parse(req.body);
+      if (!b.title.trim()) throw bad('عنوان اعلان رو بنویس.');
+      if (!b.body.trim()) throw bad('متن اعلان رو بنویس.');
+      const ids = recipients(req.staff!, b.audience);
+      if (!ids.length) throw bad('هیچ دانش‌آموزی با این انتخاب نیست.');
+      db.transaction(() => {
+        const ins = db.prepare("INSERT INTO notifications(student_id, kind, title, body, icon) VALUES (?, 'broadcast', ?, ?, 'notifications')");
+        for (const id of ids) ins.run(id, b.title.trim(), b.body.trim());
+        db.prepare('INSERT INTO broadcasts(staff_id, title, body, audience, recipients) VALUES (?,?,?,?,?)').run(req.staff!.id, b.title.trim(), b.body.trim(), JSON.stringify(b.audience), ids.length);
+      })();
+      push(db, 'student', ids, { title: b.title.trim(), body: b.body.trim(), url: '/?open=notifs', tag: 'broadcast' });
+      return { ok: true, sent: ids.length };
+    });
+    r.get('/broadcasts', async () =>
+      (db.prepare('SELECT b.*, st.name by_name FROM broadcasts b LEFT JOIN staff st ON st.id = b.staff_id ORDER BY b.id DESC LIMIT 50').all() as { id: number; title: string; body: string; audience: string; recipients: number; created_at: string; by_name: string | null }[]).map((x) => ({
+        id: x.id, title: x.title, body: x.body, audience: JSON.parse(x.audience), recipients: x.recipients, at: x.created_at, by: x.by_name,
+      })),
+    );
 
     // ---------- team ----------
     // competition: groups and their weekly history (read-only)

@@ -1,3 +1,4 @@
+import { vapidKey } from './push.ts';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import jwt from '@fastify/jwt';
@@ -37,6 +38,9 @@ export async function buildApp(db: DB, cfg: Config, opts: { logger?: boolean } =
   });
 
   app.get('/api/v1/health', async () => ({ ok: true }));
+  // key the browsers need to subscribe to push
+  const vapid = vapidKey(db, cfg.publicUrl || 'https://mamanpapeli.ir');
+  app.get('/api/v1/push/key', async () => ({ publicKey: vapid }));
   await app.register(studentRoutes, { prefix: '/api/v1', db, uploadsDir });
   await app.register(async (a) => {
     await a.register(adminRoutes, { db, uploadsDir });

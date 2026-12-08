@@ -38,8 +38,10 @@ rsync -a --delete apps/student/dist/ "$WWW/student/"
 # (made on the first run; back up android.keystore + android.keystore.pass: updates need the same key)
 (command -v aapt2 && command -v zipalign && command -v apksigner && command -v zip) >/dev/null 2>&1 \
   || apt-get install -y aapt zipalign apksigner zip >/dev/null 2>&1 || true
-SITE_URL="${API_URL%/api/v1}/" bash apps/android/build.sh "$WWW/student/mamanpapeli.apk" 2>&1 | grep -E '^(built|new signing key|missing|WARNING)' \
-  || echo "WARNING: Android app not built; the site works, but /mamanpapeli.apk is missing"
+APP=student SITE_URL="${API_URL%/api/v1}/" bash apps/android/build.sh "$WWW/student/mamanpapeli.apk" 2>&1 | grep -E '^(built|new signing key|missing|WARNING)' \
+  || echo "WARNING: student Android app not built; the site works, but /mamanpapeli.apk is missing"
+APP=admin SITE_URL="${API_URL%/api/v1}/admin/" bash apps/android/build.sh "$WWW/student/mamanpapeli-admin.apk" 2>&1 | grep -E '^(built|missing|WARNING)' \
+  || echo "WARNING: admin Android app not built; /mamanpapeli-admin.apk is missing"
 chmod -R a+rX "$WWW"
 
 echo "== 6/6 backup DB, restart API"

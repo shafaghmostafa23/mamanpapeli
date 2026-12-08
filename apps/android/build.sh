@@ -10,7 +10,8 @@
 #
 #   Usage: bash apps/android/build.sh [out.apk]      build the app
 #          bash apps/android/build.sh --dex          rebuild prebuilt/classes.dex from src/
-#   SITE_URL   site to open          (default https://mamanpapeli.ir/)
+#   APP        student (default) or admin: which app (its package, name and start page)
+#   SITE_URL   page to open          (default https://mamanpapeli.ir/ — /admin/ for the admin app)
 #   VERSION    version name          (default 1.0.<git commit count>)
 #   KEYSTORE   signing key           (default ~/.mamanpapeli/android.keystore; made on first run)
 #
@@ -44,19 +45,26 @@ need zip zip
 (cd "$HERE" && find src -name '*.java' | sort | xargs sha1sum | cmp -s - "$PRE/classes.dex.src") \
   || echo "WARNING: src/ changed since prebuilt/classes.dex was made; run  bash apps/android/build.sh --dex  on Ubuntu" >&2
 
-OUT=${1:-$HERE/build/mamanpapeli.apk}
-SITE_URL=${SITE_URL:-https://mamanpapeli.ir/}
+APP=${APP:-student}
+case "$APP" in
+  student) PACKAGE=ir.mamanpapli.student; LABEL='مامان پاپلی'; DEF_URL=https://mamanpapeli.ir/ ;;
+  admin) PACKAGE=ir.mamanpapli.admin; LABEL='پنل مامان پاپلی'; DEF_URL=https://mamanpapeli.ir/admin/ ;;
+  *) echo "APP is student or admin" >&2; exit 1 ;;
+esac
+OUT=${1:-$HERE/build/mamanpapeli-$APP.apk}
+SITE_URL=${SITE_URL:-$DEF_URL}
 HOST=$(printf '%s' "$SITE_URL" | sed -E 's#^https://([^/:]+).*#\1#; s#^www\.##')
 CODE=$(git -C "$HERE" rev-list --count HEAD 2>/dev/null || echo 1)
 VERSION=${VERSION:-1.0.$CODE}
 KEYSTORE=${KEYSTORE:-$HOME/.mamanpapeli/android.keystore}
 
 # manifest + the site address (read by the app as string resources)
-sed "s#__HOST__#$HOST#g" "$HERE/AndroidManifest.xml" > "$W/AndroidManifest.xml"
+sed "s#__HOST__#$HOST#g; s#__PACKAGE__#$PACKAGE#g" "$HERE/AndroidManifest.xml" > "$W/AndroidManifest.xml"
 mkdir -p "$W/res/values"
 cat > "$W/res/values/site.xml" <<X
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="app_name">$LABEL</string>
     <string name="site_url" translatable="false">$SITE_URL</string>
     <string name="site_host" translatable="false">$HOST</string>
 </resources>
@@ -87,4 +95,4 @@ zipalign -f -p 4 "$W/unsigned.apk" "$W/aligned.apk"
 apksigner sign --ks "$KEYSTORE" --ks-pass "file:$KEYSTORE.pass" --ks-key-alias mamanpapeli --out "$OUT" "$W/aligned.apk"
 rm -f "$OUT.idsig"
 apksigner verify "$OUT"
-echo "built $OUT ($VERSION, $(du -k "$OUT" | cut -f1) KB) → $SITE_URL"
+echo "built $OUT ($APP $VERSION, $(du -k "$OUT" | cut -f1) KB) → $SITE_URL"

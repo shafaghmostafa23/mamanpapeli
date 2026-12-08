@@ -44,6 +44,7 @@ import {
 import { emptyFilter, filterChips } from './src/filters';
 import { Sheet } from './src/ui/kit';
 import { markOffered, shouldAutoOffer } from './src/install';
+import { syncAppAuth } from './src/push';
 
 // RTL everywhere. Left/right style props stay physical (matching the CSS of the design);
 // flex rows and text follow the RTL direction.
@@ -66,6 +67,9 @@ function Root() {
   const [birthEd, setBirthEd] = useState<JDate | null>(null);
 
   // web: offer «add to home screen» / the Android app a little after reaching home (every few days)
+  // the Android app checks notifications in the background with this sign-in
+  const signedId = s.me?.id ?? null;
+  useEffect(() => syncAppAuth(), [signedId]);
   const atHome = s.booted && !!s.me && s.screen === 'home' && !s.sheet;
   useEffect(() => {
     if (!atHome || !shouldAutoOffer()) return;

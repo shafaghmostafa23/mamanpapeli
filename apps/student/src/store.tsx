@@ -169,7 +169,10 @@ function useAppState() {
         try {
           set({ config: cfg });
           await loadAll();
-          set({ booted: true, screen: 'home' });
+          // a tapped notification opens its screen (/?open=notifs, /?open=mentor)
+          const open = Platform.OS === 'web' ? new URLSearchParams(window.location.search).get('open') : null;
+          if (open && Platform.OS === 'web') window.history.replaceState(null, '', window.location.pathname);
+          set({ booted: true, screen: open === 'notifs' ? 'notifs' : open === 'mentor' ? 'mentor' : 'home', ...(open === 'notifs' ? { notifReturn: 'home' } : {}) });
           return;
         } catch {
           await setToken(null);
