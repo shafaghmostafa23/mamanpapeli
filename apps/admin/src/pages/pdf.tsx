@@ -67,6 +67,9 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
   const [filter, setFilter] = useState<Filter>('all');
   const [shown, setShown] = useState(PAGE);
   const [busy, setBusy] = useState(false);
+  const [keyView, setKeyViewS] = useState<'all' | 'missing'>('all');
+  const [keyTouched, setKeyTouched] = useState<Set<number | null>>(new Set());
+  const setKeyView = (v: 'all' | 'missing') => (setKeyViewS(v), setKeyTouched(new Set()));
   const [bulk, setBulk] = useState({ grade: '', lesson: '', chapterId: '', topicId: '', difficulty: '', fields: [] as string[], source: '', years: [] as string[] });
   const alive = useRef(true);
   // the question being edited (one at a time): where a new formula goes in
@@ -628,17 +631,51 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
             </div>
           ) : null}
           <div style={{ fontSize: 13, fontWeight: 700 }}>{noKey ? fa(noKey) + ' سؤال انتخاب‌شده هنوز پاسخ نداره' : 'همه‌ی سؤال‌های انتخاب‌شده پاسخ دارن'}</div>
-          {noKey ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ fontSize: 12.5, color: '#6E5F6F' }}>پاسخ دستی:</div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(230px,1fr))', gap: 6 }}>
-                {items.map((q, i) => (q.inc && q.answer == null ? (
-                  <div key={q.num} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 12, background: '#FAF6F9' }}>
-                    <span style={{ fontSize: 12.5, fontWeight: 700, minWidth: 54 }}>سؤال {fa(q.num)}</span>
-                    {OPTION_LABELS.map((n, j) => <button key={n} onClick={() => upd(i, { answer: j })} style={{ width: 28, height: 28, borderRadius: '50%', border: 0, background: 'rgba(42,31,45,.07)', cursor: 'pointer', fontWeight: 700, color: '#4E4250' }}>{n}</button>)}
-                  </div>
-                ) : null))}
+          {inc.length ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <div style={{ flex: 1, minWidth: 200 }}>
+                  <div style={{ fontSize: 14, fontWeight: 800 }}>پاسخ دستی</div>
+                  <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8 }}>روی گزینه‌ی درست هر سؤال بزن (رنگی می‌شه). اشتباه زدی؟ گزینه‌ی دیگه رو بزن، یا دوباره روی همون بزن تا پاک بشه. پاسخ تشریحی رو هم زیرش بنویس (اختیاری؛ بعد از آزمون به دانش‌آموز نشون داده می‌شه).</div>
+                </div>
+                <div style={{ display: 'flex', gap: 4, background: 'rgba(194,49,116,.07)', borderRadius: 12, padding: 3 }}>
+                  {([['all', 'همه‌ی سؤال‌ها · ' + fa(inc.length)], ['missing', 'بی‌پاسخ‌ها · ' + fa(noKey)]] as const).map(([k, l]) => (
+                    <button key={k} onClick={() => setKeyView(k)} style={{ height: 30, padding: '0 12px', border: 0, borderRadius: 9, fontSize: 12.5, fontWeight: 600, cursor: 'pointer', background: keyView === k ? '#fff' : 'transparent', color: keyView === k ? '#A52862' : '#6E5F6F', boxShadow: keyView === k ? '0 2px 8px rgba(194,49,116,.14)' : 'none' }}>{l}</button>
+                  ))}
+                </div>
               </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(290px,1fr))', gap: 8 }}>
+                {items.map((q, i) => {
+                  if (!q.inc) return null;
+                  // a question answered while «بی‌پاسخ‌ها» is shown stays until the view changes, so a wrong tap can be fixed
+                  if (keyView === 'missing' && q.answer != null && !keyTouched.has(q.num)) return null;
+                  const ok = q.answer != null;
+                  return (
+                    <div key={q.num} style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 10, borderRadius: 14, background: '#fff', boxShadow: `inset 0 0 0 1.5px ${ok ? 'rgba(46,132,120,.35)' : 'rgba(154,46,72,.28)'}` }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span style={{ fontSize: 13.5, fontWeight: 800, flex: 1 }}>سؤال {fa(q.num)}</span>
+                        {ok ? (
+                          <span style={{ fontSize: 12, fontWeight: 700, color: '#1F6157', background: 'rgba(187,231,225,.6)', padding: '2px 9px', borderRadius: 8, display: 'inline-flex', alignItems: 'center', gap: 3 }}><Icon name="check" size={14} w={700} />پاسخ: {OPTION_LABELS[q.answer!]}</span>
+                        ) : (
+                          <span style={{ fontSize: 12, fontWeight: 700, color: '#9A2E48', background: 'rgba(154,46,72,.08)', padding: '2px 9px', borderRadius: 8 }}>بدون پاسخ</span>
+                        )}
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 6 }}>
+                        {OPTION_LABELS.map((n, j) => {
+                          const on = q.answer === j;
+                          return (
+                            <button key={n} aria-label={'سؤال ' + q.num + ' پاسخ ' + n} aria-pressed={on} onClick={() => (setKeyTouched((t) => new Set(t).add(q.num)), upd(i, { answer: on ? null : j }))} style={{ height: 38, borderRadius: 10, border: 0, cursor: 'pointer', fontSize: 14, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 3, background: on ? '#C23174' : 'rgba(42,31,45,.06)', color: on ? '#fff' : '#4E4250', boxShadow: on ? '0 4px 12px rgba(194,49,116,.3)' : 'none' }}>
+                              {on ? <Icon name="check" size={15} w={700} /> : null}{n}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <textarea aria-label={'پاسخ تشریحی سؤال ' + q.num} value={q.explanation ?? ''} onChange={(e) => upd(i, { explanation: e.target.value })} placeholder="پاسخ تشریحی (اختیاری)" rows={2} style={{ ...input, height: 'auto', minHeight: 52, padding: '8px 10px', lineHeight: 1.8, resize: 'vertical', fontSize: 13.5 }} />
+                    </div>
+                  );
+                })}
+              </div>
+              {keyView === 'missing' && !noKey ? <div style={{ fontSize: 13, color: '#1F6157', fontWeight: 700 }}>همه‌ی سؤال‌ها پاسخ دارن. برای دیدن و عوض کردن پاسخ‌ها «همه‌ی سؤال‌ها» رو بزن.</div> : null}
             </div>
           ) : null}
           {err ? <div style={{ fontSize: 13, color: '#9A2E48' }}>{err}</div> : null}
