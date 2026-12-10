@@ -646,7 +646,7 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
           {desc ? (
             <>
               <span style={{ fontSize: 12.5, color: '#6E5F6F', marginBottom: -8 }}>پاسخ تشریحی * · بعد از «نمایش پاسخ» به دانش‌آموز نشون داده می‌شه</span>
-              <RichArea value={a.ans} onChange={(v) => upd({ ans: v })} rows={5} maxLength={20000} ariaLabel="پاسخ تشریحی" />
+              <RichArea value={a.ans} onChange={(v) => upd({ ans: v })} rows={5} maxLength={20000} ariaLabel="پاسخ تشریحی" previewOpen={false} />
               <Labeled text="زمان حل (دقیقه) * · جمع زمان سؤال‌ها، زمان استاندارد آزمون می‌شه">
                 <input value={a.min} onChange={(e) => upd({ min: e.target.value })} inputMode="decimal" style={{ ...input, width: 140 }} />
               </Labeled>
@@ -665,7 +665,7 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
           {desc ? null : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <span style={{ fontSize: 12.5, color: '#6E5F6F' }}>پاسخ تشریحی (اختیاری) · بعد از جواب دادن به دانش‌آموز نشون داده می‌شه</span>
-              <RichArea value={a.exp} onChange={(v) => upd({ exp: v })} rows={3} ariaLabel="پاسخ تشریحی" placeholder="مثلاً: چون …" />
+              <RichArea value={a.exp} onChange={(v) => upd({ exp: v })} rows={3} ariaLabel="پاسخ تشریحی" placeholder="مثلاً: چون …" previewOpen={false} />
             </div>
           )}
           <Labeled text="گزاره‌ها (اختیاری) · هر خط یک گزاره؛ با الف، ب، ج، د نمایش داده می‌شن">

@@ -204,7 +204,7 @@ export function Session() {
             })}
           </OptionGrid>
           )}
-          {shown ? (
+          {shown && !desc ? (
             <View style={{ marginTop: 14, gap: 10 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 16, backgroundColor: sel == null ? C.blankBg : sel === exam.keys[qi] ? 'rgba(187,231,225,.5)' : 'rgba(242,160,180,.22)' }}>
                 <Icon name={sel == null ? 'remove' : sel === exam.keys[qi] ? 'check_circle' : 'cancel'} size={20} color={sel == null ? C.blankInk : sel === exam.keys[qi] ? C.mintDeep : C.errText} />

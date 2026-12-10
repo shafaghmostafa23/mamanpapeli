@@ -382,7 +382,7 @@ export function TableDialog({ initial, onSave, onClose }: { initial?: { rows: st
  * bold, heading, lists, table, divider, formula (math / physics / chemistry keyboard) and picture,
  * and a live preview of what the student sees. Enter = new line.
  */
-export function RichArea({ value, onChange, placeholder, ariaLabel, rows = 4, maxLength, compact }: { value: string; onChange: (v: string) => void; placeholder?: string; ariaLabel?: string; rows?: number; maxLength?: number; compact?: boolean }) {
+export function RichArea({ value, onChange, placeholder, ariaLabel, rows = 4, maxLength, compact, previewOpen }: { value: string; onChange: (v: string) => void; placeholder?: string; ariaLabel?: string; rows?: number; maxLength?: number; compact?: boolean; /** open the preview at first (default: not when compact) */ previewOpen?: boolean }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const [table, setTable] = useState<{ i?: number } | null>(null);
   // the box shows pictures, formulas and tables as short labels; `put` turns its text back
@@ -395,7 +395,7 @@ export function RichArea({ value, onChange, placeholder, ariaLabel, rows = 4, ma
       return el ? ({ selectionStart: decodeView(el.value.slice(0, el.selectionStart ?? el.value.length), marks).length } as HTMLTextAreaElement) : null;
     },
   }), [marks]) as React.RefObject<HTMLTextAreaElement | null>;
-  const [preview, setPreview] = useState(!compact);
+  const [preview, setPreview] = useState(previewOpen ?? !compact);
   const tables = tablesIn(value);
   // change the text and put the caret / selection back
   // the caret is put back as soon as the new text is on screen (before the next key press)
