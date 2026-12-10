@@ -7,8 +7,8 @@ import { DIFFICULTIES, GRADES, OPTION_LABELS, fa, lessonKey, lessonLabel, splitL
 import { useAdmin } from '../app';
 import { ApiError, fileUrl, get, post, upload } from '../api';
 import { Dialog, Icon, Labeled, MultiFilter, btnGhost, btnPrimary, input, linkBtn, useMobile } from '../ui';
-import { GuideTable, QPreview, download } from './bank';
-import { FormulaTools } from '../formula';
+import { GuideTable, QPreview, RichText, download } from './bank';
+import { FormulaTools, RichArea } from '../formula';
 import { SourcePicker, YearsPicker, type QuestionMeta } from '../meta';
 import { CropDialog } from '../crop';
 
@@ -368,14 +368,17 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
               <span style={{ fontSize: 12.5, fontWeight: 700, color: '#4E4250' }}>سال‌هایی که این سؤال اومده (چند تا هم می‌شه)</span>
               <YearsPicker value={q.years ?? []} onChange={(v) => upd(i, { years: v })} options={qmeta.years} />
             </div>
-            <Labeled text="پاسخ تشریحی (اختیاری)"><textarea value={q.explanation} onChange={(e) => upd(i, { explanation: e.target.value })} style={{ ...area, minHeight: 44 }} /></Labeled>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: '#4E4250' }}>پاسخ تشریحی (اختیاری)</span>
+              <RichArea compact rows={3} ariaLabel="پاسخ تشریحی" value={q.explanation ?? ''} onChange={(v) => upd(i, { explanation: v })} />
+            </div>
           </div>
         ) : null}
 
         {q.explanation && edit !== i ? (
           <div style={{ display: 'flex', gap: 8, padding: '9px 11px', borderRadius: 12, background: 'rgba(218,191,234,.25)', fontSize: 12.5, lineHeight: 1.85 }}>
             <Icon name="lightbulb" size={17} color="#7B52B0" style={{ flex: 'none' }} />
-            <span><b style={{ color: '#5B3D8A' }}>پاسخ تشریحی: </b>{q.explanation}</span>
+            <span style={{ minWidth: 0 }}><b style={{ color: '#5B3D8A' }}>پاسخ تشریحی: </b><RichText text={q.explanation} scale={0.7} /></span>
           </div>
         ) : null}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -669,7 +672,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
                           );
                         })}
                       </div>
-                      <textarea aria-label={'پاسخ تشریحی سؤال ' + q.num} value={q.explanation ?? ''} onChange={(e) => upd(i, { explanation: e.target.value })} placeholder="پاسخ تشریحی (اختیاری)" rows={2} style={{ ...input, height: 'auto', minHeight: 52, padding: '8px 10px', lineHeight: 1.8, resize: 'vertical', fontSize: 13.5 }} />
+                      <RichArea compact rows={2} ariaLabel={'پاسخ تشریحی سؤال ' + q.num} value={q.explanation ?? ''} onChange={(v) => upd(i, { explanation: v })} placeholder="پاسخ تشریحی (اختیاری)" />
                     </div>
                   );
                 })}

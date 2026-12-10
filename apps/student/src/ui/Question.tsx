@@ -69,6 +69,16 @@ function Flow({ text, s, w, lh, emph }: { text: string; s: number; w: Weight; lh
   return <View style={{ gap: 6 }}>{out.map(para)}</View>;
 }
 
+/** Answers and explanations: several lines (one paragraph per line), with pictures and formulas. */
+export function RichBlock({ text, s, lh = 1.95 }: { text: string; s: number; lh?: number }) {
+  const lines = text.replace(/\r/g, '').split('\n');
+  return (
+    <View style={{ gap: 2 }}>
+      {lines.map((l, i) => (l.trim() ? <Flow key={i} text={l} s={s} w={400} lh={lh} /> : <View key={i} style={{ height: s * 0.6 }} />))}
+    </View>
+  );
+}
+
 /** Stem with auto-emphasised negative words, isolated LTR math runs and formulas inside the sentence. */
 export function Stem({ text, s, w }: { text: string; s: number; w: Weight }) {
   if (textBlocks(text).some((b) => b.k === 'img')) return <Flow text={text} s={s} w={w} lh={2} emph />;

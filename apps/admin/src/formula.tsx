@@ -271,3 +271,19 @@ function ChipBtn({ icon, title, onClick, color = '#4E4250' }: { icon: string; ti
     </button>
   );
 }
+
+/**
+ * A long text box (answers, explanations): several lines (Enter = new line), and pictures or
+ * formulas placed where the caret is, like the question text.
+ */
+export function RichArea({ value, onChange, placeholder, ariaLabel, rows = 4, maxLength, compact }: { value: string; onChange: (v: string) => void; placeholder?: string; ariaLabel?: string; rows?: number; maxLength?: number; compact?: boolean }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
+      <textarea ref={ref} aria-label={ariaLabel} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} rows={rows} maxLength={maxLength}
+        style={{ ...input, height: 'auto', minHeight: compact ? 64 : 96, padding: '10px 12px', lineHeight: 1.9, resize: 'vertical', fontFamily: 'inherit', fontSize: compact ? 13.5 : 14 }} />
+      <FormulaTools value={value} onChange={onChange} field={ref} />
+      <div style={{ fontSize: 11.5, color: '#857685', lineHeight: 1.7 }}>برای رفتن به خط بعد <b>Enter</b> رو بزن · عکس و فرمول همون‌جایی می‌شینه که مکان‌نما هست.</div>
+    </div>
+  );
+}

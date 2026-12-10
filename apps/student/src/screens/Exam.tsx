@@ -18,7 +18,7 @@ import {
 import { useApp } from '../store';
 import { Icon, T, shadow } from '../ui/base';
 import { Bars, Deco, Glass, GhostBtn, Header, Marquee, Press, PrimaryBtn } from '../ui/kit';
-import { Figure, OptionGrid, OptionText, QuestionMeta, Statements, Stem } from '../ui/Question';
+import { Figure, OptionGrid, OptionText, QuestionMeta, RichBlock, Statements, Stem } from '../ui/Question';
 import { Logo } from './Entry';
 import { tr } from '../i18n';
 
@@ -217,7 +217,7 @@ export function Session() {
                   <Icon name="lightbulb" size={19} color={C.lilacDeep} />
                   <View style={{ flex: 1 }}>
                     <T s={12.5} w={700} c={C.lilacInk}>{tr('توضیح')}</T>
-                    <T s={14} lh={1.95} style={{ marginTop: 2 }}>{exam.explanations[qi]}</T>
+                    <View style={{ marginTop: 2 }}><RichBlock text={exam.explanations[qi]!} s={14} /></View>
                   </View>
                 </View>
               ) : null}
@@ -465,7 +465,7 @@ export function Review() {
                   <Icon name="lightbulb" size={18} color={C.mintDeep} />
                   <View style={{ flex: 1 }}>
                     <T s={12} w={700} c={C.mintInk}>{tr('پاسخ')}</T>
-                    <T s={13.5} lh={1.95} style={{ marginTop: 2 }}>{it.answerText || '—'}</T>
+                    <View style={{ marginTop: 2 }}><RichBlock text={it.answerText || '—'} s={13.5} /></View>
                   </View>
                 </View>
               ) : null}
@@ -501,7 +501,7 @@ export function Review() {
                   <Icon name="lightbulb" size={18} color={C.lilacDeep} />
                   <View style={{ flex: 1 }}>
                     <T s={12} w={700} c={C.lilacInk}>{tr('پاسخ تشریحی')}</T>
-                    <T s={13} lh={1.9} style={{ marginTop: 2 }}>{it.explanation}</T>
+                    <View style={{ marginTop: 2 }}><RichBlock text={it.explanation} s={13} lh={1.9} /></View>
                   </View>
                 </View>
               ) : null}
@@ -549,7 +549,7 @@ function DescAnswer({ seconds, answer, revealed, grade, onReveal, onGrade, onCle
         <Icon name="lightbulb" size={20} color={C.mintDeep} />
         <View style={{ flex: 1 }}>
           <T s={12.5} w={700} c={C.mintInk}>{tr('پاسخ')}</T>
-          <T s={15} lh={2} style={{ marginTop: 2 }}>{answer || '—'}</T>
+          <View style={{ marginTop: 2 }}><RichBlock text={answer || '—'} s={15} lh={2} /></View>
         </View>
       </View>
       <T s={13.5} w={700} c={C.body2}>{tr('جوابت رو با پاسخ مقایسه کن. درست حل کردی؟')}</T>

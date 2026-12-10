@@ -29,7 +29,7 @@ import { useAdmin } from '../app';
 import { ApiError, fileUrl, get, post, put, upload } from '../api';
 import { DateFilter, Dialog, Empty, FilterRow, Icon, Labeled, MultiFilter, Seg, btnGhost, btnPrimary, card, input, linkBtn, type DateVal, useMobile } from '../ui';
 import { PdfModal } from './pdf';
-import { FormulaTools } from '../formula';
+import { FormulaTools, RichArea } from '../formula';
 import { MetaPanel, SourcePicker, YearsPicker, type QuestionMeta } from '../meta';
 
 const wrap: React.CSSProperties = { maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 20, animation: 'adIn .25s ease' };
@@ -73,7 +73,7 @@ export function RichStem({ text }: { text: string }) {
   );
 }
 
-export function QPreview({ q, mark }: { q: { grade: string; lesson: string; text: string; statements: string[]; options: OptionValue[]; cols?: number | null; figureUrl?: string | null; answer?: number | null; kind?: string; answerText?: string | null; seconds?: number | null }; mark?: boolean }) {
+export function QPreview({ q, mark }: { q: { grade: string; lesson: string; text: string; statements: string[]; options: OptionValue[]; cols?: number | null; figureUrl?: string | null; answer?: number | null; kind?: string; answerText?: string | null; explanation?: string | null; seconds?: number | null }; mark?: boolean }) {
   // the app always stacks options one under another
   const cols = 1;
   void optionColumns;
@@ -101,10 +101,13 @@ export function QPreview({ q, mark }: { q: { grade: string; lesson: string; text
           <div role="img" aria-label="شکل سؤال" style={{ width: '100%', height: 120, background: `center / contain no-repeat url(${q.figureUrl})` }} />
         </div>
       ) : null}
+      {q.kind !== 'desc' && q.explanation?.trim() ? (
+        <div style={{ marginTop: 10, fontSize: 12, lineHeight: 1.9, background: 'rgba(218,191,234,.35)', borderRadius: 12, padding: '8px 10px' }}><b style={{ color: '#5B3D8A' }}>توضیح: </b><RichText text={q.explanation} scale={0.7} /></div>
+      ) : null}
       {q.kind === 'desc' ? (
         <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
           <div style={{ fontSize: 11.5, color: '#6E5F6F', background: 'rgba(255,255,255,.75)', borderRadius: 12, padding: '7px 10px' }}>تشریحی · زمان حل {q.seconds ? fa(Math.round(q.seconds / 60)) + ' دقیقه' : '—'}</div>
-          <div style={{ fontSize: 12, lineHeight: 1.9, background: 'rgba(187,231,225,.55)', borderRadius: 12, padding: '8px 10px', whiteSpace: 'pre-wrap' }}><b style={{ color: '#1F6157' }}>پاسخ: </b>{q.answerText || '—'}</div>
+          <div style={{ fontSize: 12, lineHeight: 1.9, background: 'rgba(187,231,225,.55)', borderRadius: 12, padding: '8px 10px' }}><b style={{ color: '#1F6157' }}>پاسخ: </b>{q.answerText ? <RichText text={q.answerText} scale={0.7} /> : '—'}</div>
           <div style={{ display: 'flex', gap: 6 }}>
             <span style={{ flex: 1, textAlign: 'center', fontSize: 11.5, fontWeight: 700, color: '#1F6157', background: 'rgba(187,231,225,.4)', borderRadius: 11, padding: '7px 0' }}>درست حل کردم</span>
             <span style={{ flex: 1, textAlign: 'center', fontSize: 11.5, fontWeight: 700, color: '#9A2E48', background: 'rgba(242,160,180,.22)', borderRadius: 11, padding: '7px 0' }}>غلط حل کردم</span>
@@ -457,7 +460,6 @@ function DescModal({ struct, onClose, onDone }: { struct: StructData; onClose: (
   const node = struct.tree.find((n) => n.grade === m.grade && n.lesson === m.lesson);
   const ch = node?.chapters.find((c) => String(c.id) === m.chapterId);
   const sel: React.CSSProperties = { ...input, appearance: 'auto' };
-  const area: React.CSSProperties = { ...input, height: 'auto', minHeight: 52, padding: '8px 10px', lineHeight: 1.8, resize: 'vertical', fontFamily: 'inherit' };
   const filled = rows.filter((r) => r.text.trim() || r.answer.trim());
   const bad = filled.filter((r) => !r.text.trim() || !r.answer.trim()).length;
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -538,8 +540,8 @@ function DescModal({ struct, onClose, onDone }: { struct: StructData; onClose: (
         {rows.map((r, i) => (
           <div data-cols key={i} style={{ display: 'grid', gridTemplateColumns: '36px 1fr 1fr 56px', gap: 8, alignItems: 'start', padding: 8, borderRadius: 12, background: '#FAF6F9' }}>
             <span style={{ fontSize: 13, fontWeight: 700, color: '#857685', paddingTop: 10, textAlign: 'center' }}>{fa(r.num ?? i + 1)}</span>
-            <textarea aria-label={'سؤال ' + (i + 1)} value={r.text} onChange={(e) => upd(i, { text: e.target.value })} placeholder="سؤال" style={area} />
-            <textarea aria-label={'جواب ' + (i + 1)} value={r.answer} onChange={(e) => upd(i, { answer: e.target.value })} placeholder="جواب" style={area} />
+            <RichArea compact rows={3} ariaLabel={'سؤال ' + (i + 1)} value={r.text} onChange={(v) => upd(i, { text: v })} placeholder="سؤال" />
+            <RichArea compact rows={3} ariaLabel={'جواب ' + (i + 1)} value={r.answer} onChange={(v) => upd(i, { answer: v })} placeholder="جواب" />
             <button aria-label={'حذف ردیف ' + (i + 1)} onClick={() => setRows(rows.length > 1 ? rows.filter((_, j) => j !== i) : [{ num: 1, text: '', answer: '' }])} style={{ border: 0, borderRadius: 8, height: 30, marginTop: 6, padding: '0 6px', background: 'rgba(154,46,72,.07)', color: '#9A2E48', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 2, fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', justifySelf: 'start' }}><Icon name="delete" size={15} />حذف</button>
           </div>
         ))}
@@ -551,7 +553,7 @@ function DescModal({ struct, onClose, onDone }: { struct: StructData; onClose: (
 
 function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struct: StructData; initGrade?: string; initLesson?: string; onClose: () => void; onDone: () => void }) {
   const { toast } = useAdmin();
-  const [a, setA] = useState({ kind: 'mcq' as 'mcq' | 'desc', grade: initGrade ?? 'یازدهم', lesson: initLesson ?? struct.lessons[0] ?? '', chapterId: '', topicId: '', text: '', o: ['', '', '', ''], k: null as number | null, list: '', src: '', years: [] as string[], diff: '', ans: '', min: '5' });
+  const [a, setA] = useState({ kind: 'mcq' as 'mcq' | 'desc', grade: initGrade ?? 'یازدهم', lesson: initLesson ?? struct.lessons[0] ?? '', chapterId: '', topicId: '', text: '', o: ['', '', '', ''], k: null as number | null, list: '', src: '', years: [] as string[], diff: '', ans: '', exp: '', min: '5' });
   const desc = a.kind === 'desc';
   const [fig, setFig] = useState<{ path: string; url: string } | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -575,7 +577,7 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
       await post('/questions', {
         kind: a.kind, grade: a.grade, lesson: a.lesson, chapterId: a.chapterId ? +a.chapterId : null, topicId: a.topicId ? +a.topicId : null,
         text: a.text.trim(), statements, options: desc ? [] : a.o.map((x) => x.trim()), answer: desc ? null : a.k, source: a.src.trim() || null, years: a.years, difficulty: a.diff || null, figure: fig?.path ?? null,
-        answerText: desc ? a.ans.trim() : null, seconds: desc ? Math.round(mins * 60) : null,
+        explanation: desc ? null : a.exp.trim() || null, answerText: desc ? a.ans.trim() : null, seconds: desc ? Math.round(mins * 60) : null,
       });
       toast('سؤال به بانک اضافه شد');
       onDone();
@@ -642,9 +644,8 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
           <FormulaTools label="فرمول:" value={a.text} onChange={(v) => upd({ text: v })} field={textRef} />
           {desc ? (
             <>
-              <Labeled text="پاسخ تشریحی * · بعد از «نمایش پاسخ» به دانش‌آموز نشون داده می‌شه">
-                <textarea value={a.ans} onChange={(e) => upd({ ans: e.target.value })} rows={5} maxLength={5000} style={{ ...input, height: 'auto', padding: '10px 12px', lineHeight: 1.9, resize: 'vertical' }} />
-              </Labeled>
+              <span style={{ fontSize: 12.5, color: '#6E5F6F', marginBottom: -8 }}>پاسخ تشریحی * · بعد از «نمایش پاسخ» به دانش‌آموز نشون داده می‌شه</span>
+              <RichArea value={a.ans} onChange={(v) => upd({ ans: v })} rows={5} maxLength={5000} ariaLabel="پاسخ تشریحی" />
               <Labeled text="زمان حل (دقیقه) * · جمع زمان سؤال‌ها، زمان استاندارد آزمون می‌شه">
                 <input value={a.min} onChange={(e) => upd({ min: e.target.value })} inputMode="decimal" style={{ ...input, width: 140 }} />
               </Labeled>
@@ -660,6 +661,12 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
               </div>
             ))}
           </div>
+          {desc ? null : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <span style={{ fontSize: 12.5, color: '#6E5F6F' }}>پاسخ تشریحی (اختیاری) · بعد از جواب دادن به دانش‌آموز نشون داده می‌شه</span>
+              <RichArea value={a.exp} onChange={(v) => upd({ exp: v })} rows={3} ariaLabel="پاسخ تشریحی" placeholder="مثلاً: چون …" />
+            </div>
+          )}
           <Labeled text="گزاره‌ها (اختیاری) · هر خط یک گزاره؛ با الف، ب، ج، د نمایش داده می‌شن">
             <textarea value={a.list} onChange={(e) => upd({ list: e.target.value })} rows={3} placeholder="برای سؤال‌های «چند مورد…»" style={{ ...input, height: 'auto', padding: '10px 12px', fontSize: 13.5, lineHeight: 1.9, resize: 'vertical' }} />
           </Labeled>
@@ -677,7 +684,7 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
           </div>
           <div style={{ fontSize: 11.5, color: '#857685', lineHeight: 1.8 }}>کلمه‌هایی مثل «نادرست» و «نمی‌توان» خودکار زیرخط‌دار می‌شن. برای گزینه‌ی کسری بنویس <b>۲/۲۰</b>.</div>
         </div>
-        <QPreview mark q={{ kind: a.kind, answerText: a.ans, seconds: Math.round(Number(en(a.min)) * 60) || null, grade: a.grade, lesson: a.lesson, text: a.text, statements, options: desc ? [] : a.o.map((x, j) => x || 'گزینه‌ی ' + OPTION_LABELS[j]), figureUrl: fig ? fileUrl(fig.url) : null, answer: a.k }} />
+        <QPreview mark q={{ kind: a.kind, answerText: a.ans, explanation: a.exp, seconds: Math.round(Number(en(a.min)) * 60) || null, grade: a.grade, lesson: a.lesson, text: a.text, statements, options: desc ? [] : a.o.map((x, j) => x || 'گزینه‌ی ' + OPTION_LABELS[j]), figureUrl: fig ? fileUrl(fig.url) : null, answer: a.k }} />
       </div>
     </Dialog>
   );
