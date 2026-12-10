@@ -1,7 +1,7 @@
 // Question body shared by the exam session and the review screen.
 import React from 'react';
-import { Image, Platform, Text, View } from 'react-native';
-import { C, STATEMENT_LABELS, fa, fitFontSize, optionColumns, parseOption, stemParts, textBlocks, type DifficultyView, type ImgRef, type OptionValue, type QuestionDTO } from '@mp/shared';
+import { Image, Platform, ScrollView, Text, View } from 'react-native';
+import { C, STATEMENT_LABELS, boldParts, fa, parseDoc, fitFontSize, optionColumns, parseOption, stemParts, textBlocks, type DifficultyView, type ImgRef, type OptionValue, type QuestionDTO } from '@mp/shared';
 import { fileUrl } from '../api';
 import { FAMILY, Icon, T, type Weight } from './base';
 
@@ -35,7 +35,7 @@ function ImgInText({ img, scale }: { img: ImgRef; scale: number }) {
 const INLINE_MAX_H = 90;
 
 /** Text with inline formula pictures; big pictures break out onto their own line. */
-function Flow({ text, s, w, lh, emph }: { text: string; s: number; w: Weight; lh: number; emph?: boolean }) {
+function Flow({ text, s, w, lh, emph, md, c }: { text: string; s: number; w: Weight; lh: number; emph?: boolean; md?: boolean; c?: string }) {
   const blocks = textBlocks(text);
   const groups: (typeof blocks)[] = [[]];
   for (const b of blocks) {
@@ -46,12 +46,13 @@ function Flow({ text, s, w, lh, emph }: { text: string; s: number; w: Weight; lh
   const para = (g: typeof blocks, key: number) => {
     if (g.length === 1 && g[0]!.k === 'img' && g[0]!.h > INLINE_MAX_H) return <InlineImg key={key} img={g[0]!} scale={s / 16} />;
     return (
-      <T key={key} s={s} w={w} lh={lh} style={{ flexShrink: 1 }}>
+      <T key={key} s={s} w={w} lh={lh} c={c} style={{ flexShrink: 1 }}>
         {g.map((b, i) =>
           b.k === 'img' ? (
             <ImgInText key={i} img={b} scale={s / 16} />
           ) : (
-            stemParts(b.t).map((p, j) =>
+            (md ? boldParts(b.t) : [{ t: b.t, b: false }]).map((bp, k) => (
+            <Text key={i + '/' + k} style={bp.b ? { fontFamily: FAMILY[800] } : undefined}>{stemParts(bp.t).map((p, j) =>
               p.em && emph ? (
                 <Text key={i + '.' + j} style={{ fontFamily: FAMILY[800], textDecorationLine: 'underline' }}>{p.t}</Text>
               ) : p.ltr ? (
@@ -59,7 +60,8 @@ function Flow({ text, s, w, lh, emph }: { text: string; s: number; w: Weight; lh
               ) : (
                 <Text key={i + '.' + j}>{(i && j === 0 && !/^\s/.test(p.t) ? ' ' : '') + p.t}</Text>
               ),
-            )
+            )}</Text>
+            ))
           ),
         )}
       </T>
@@ -69,14 +71,51 @@ function Flow({ text, s, w, lh, emph }: { text: string; s: number; w: Weight; lh
   return <View style={{ gap: 6 }}>{out.map(para)}</View>;
 }
 
-/** Answers and explanations: several lines (one paragraph per line), with pictures and formulas. */
+/** Answers and explanations: headings, lists, tables, bold, pictures and formulas (see shared/doc.ts). */
 export function RichBlock({ text, s, lh = 1.95 }: { text: string; s: number; lh?: number }) {
-  const lines = text.replace(/\r/g, '').split('\n');
+  const blocks = parseDoc(text);
   return (
-    <View style={{ gap: 2 }}>
-      {lines.map((l, i) => (l.trim() ? <Flow key={i} text={l} s={s} w={400} lh={lh} /> : <View key={i} style={{ height: s * 0.6 }} />))}
+    <View style={{ gap: 4 }}>
+      {blocks.map((b, i) => {
+        if (b.k === 'gap') return <View key={i} style={{ height: s * 0.4 }} />;
+        if (b.k === 'hr') return <View key={i} style={{ height: 1, backgroundColor: 'rgba(42,31,45,.12)', marginVertical: 6 }} />;
+        if (b.k === 'h') return <View key={i} style={{ marginTop: i ? 6 : 0 }}><Flow text={b.t} s={s + 1.5} w={800} lh={1.7} md /></View>;
+        if (b.k === 'li')
+          return (
+            <View key={i} style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
+              {b.n == null ? <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: C.lilacDeep, marginTop: s * lh * 0.5 - 3 }} /> : <T s={s} w={700} lh={lh} c={C.lilacDeep}>{fa(b.n)}.</T>}
+              <View style={{ flex: 1, minWidth: 0 }}><Flow text={b.t} s={s} w={400} lh={lh} md /></View>
+            </View>
+          );
+        if (b.k === 'table') return <DocTable key={i} rows={b.rows} head={b.head} s={s - 1} />;
+        return <Flow key={i} text={b.t} s={s} w={400} lh={lh} md />;
+      })}
     </View>
   );
+}
+
+/** a table inside an answer; scrolls sideways when it is wider than the card */
+function DocTable({ rows, head, s }: { rows: string[][]; head: boolean; s: number }) {
+  const cols = rows[0]?.length ?? 1;
+  const narrow = cols <= 3;
+  const body = (
+    <View style={{ borderRadius: 12, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(42,31,45,.14)', backgroundColor: '#fff', ...(narrow ? null : { minWidth: cols * 110 }) }}>
+      {rows.map((r, i) => {
+        const h = head && i === 0;
+        return (
+          <View key={i} style={{ flexDirection: 'row', backgroundColor: h ? 'rgba(218,191,234,.45)' : i % 2 ? 'rgba(42,31,45,.025)' : '#fff', borderTopWidth: i ? 1 : 0, borderTopColor: 'rgba(42,31,45,.1)' }}>
+            {r.map((c, j) => (
+              <View key={j} style={{ flex: 1, minWidth: 0, paddingVertical: 7, paddingHorizontal: 8, borderLeftWidth: j < r.length - 1 ? 1 : 0, borderLeftColor: 'rgba(42,31,45,.1)' }}>
+                <Flow text={c || ' '} s={s} w={h ? 700 : 400} lh={1.7} md />
+              </View>
+            ))}
+          </View>
+        );
+      })}
+    </View>
+  );
+  if (narrow) return <View style={{ marginVertical: 4 }}>{body}</View>;
+  return <ScrollView horizontal showsHorizontalScrollIndicator style={{ marginVertical: 4 }} contentContainerStyle={{ flexGrow: 1 }}>{body}</ScrollView>;
 }
 
 /** Stem with auto-emphasised negative words, isolated LTR math runs and formulas inside the sentence. */

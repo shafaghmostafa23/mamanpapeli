@@ -2,13 +2,14 @@
 // chemistry, the admin's own), the raw LaTeX beside it, and a live preview of the exact picture the
 // app will show (rendered by the server as SVG). Saving gives a picture token that also keeps the
 // LaTeX, so the formula can be opened and edited again.
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MathfieldElement, convertLatexToMarkup } from 'mathlive';
 import 'mathlive/static.css';
-import { FORMULA_GROUPS, fa, imgToken, imgTokens, type FormulaGroup, type FormulaSnippets, type FormulaSnippet } from '@mp/shared';
+import { FORMULA_GROUPS, decodeView, encodeView, fa, imgToken, imgTokens, isTableRow, parseDoc, tableText, type FormulaGroup, type FormulaSnippets, type FormulaSnippet } from '@mp/shared';
 import { ApiError, fileUrl, get, post, put, upload } from './api';
 import { Dialog, Icon, btnGhost, btnPrimary, input, linkBtn } from './ui';
 import { CropDialog } from './crop';
+import { RichDoc } from './doc';
 
 MathfieldElement.fontsDirectory = import.meta.env.BASE_URL + 'mathlive/fonts/';
 MathfieldElement.soundsDirectory = null;
@@ -97,6 +98,7 @@ export function FormulaDialog({ initial = '', crop, onSave, onClose }: { initial
   };
   const builtIn = (snips?.all[tab]?.length ?? 0) - (snips?.custom[tab]?.length ?? 0);
   const save = async () => {
+    if (/\\placeholder\{\}|#\?|\\square/.test(tex)) return setErr('جاهای خالی فرمول (مربع‌های خالی) رو پر کن، بعد ذخیره کن.');
     setBusy(true);
     try {
       const r = await post<{ token: string }>('/formula/render', { tex });
@@ -272,18 +274,230 @@ function ChipBtn({ icon, title, onClick, color = '#4E4250' }: { icon: string; ti
   );
 }
 
+/** a labelled toolbar button (icon + name, never an icon alone) */
+function ToolBtn({ icon, label, onClick, hint }: { icon: string; label: string; onClick: () => void; hint?: string }) {
+  return (
+    <button type="button" title={hint ?? label} onMouseDown={(e) => e.preventDefault()} onClick={onClick}
+      style={{ height: 34, borderRadius: 10, border: 0, background: '#fff', boxShadow: '0 0 0 1px rgba(42,31,45,.1)', color: '#2A1F2D', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 4, padding: '0 10px', fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap', flex: 'none' }}>
+      <Icon name={icon} size={18} color="#A52862" />{label}
+    </button>
+  );
+}
+
+/** the tables written in a text: their first and last line */
+function tablesIn(v: string): { from: number; to: number; rows: string[][]; head: boolean }[] {
+  const lines = v.replace(/\r/g, '').split('\n');
+  const out: { from: number; to: number; rows: string[][]; head: boolean }[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!isTableRow(lines[i]!)) continue;
+    let j = i;
+    while (j + 1 < lines.length && isTableRow(lines[j + 1]!)) j++;
+    const b = parseDoc(lines.slice(i, j + 1).join('\n'))[0];
+    if (b && b.k === 'table') out.push({ from: i, to: j, rows: b.rows, head: b.head });
+    i = j;
+  }
+  return out;
+}
+
+/** Build or edit a table: cells, header row, formulas inside cells, live preview. */
+export function TableDialog({ initial, onSave, onClose }: { initial?: { rows: string[][]; head: boolean }; onSave: (rows: string[][], head: boolean) => void; onClose: () => void }) {
+  const [rows, setRows] = useState<string[][]>(initial?.rows.map((r) => [...r]) ?? [['', ''], ['', ''], ['', '']]);
+  const [head, setHead] = useState(initial?.head ?? true);
+  const [cur, setCur] = useState<[number, number]>([0, 0]);
+  const [formula, setFormula] = useState(false);
+  const refs = useRef(new Map<string, HTMLTextAreaElement>());
+  const cols = rows[0]?.length ?? 1;
+  const set = (r: number, c: number, v: string) => setRows((rs) => rs.map((x, i) => (i === r ? x.map((y, j) => (j === c ? v : y)) : x)));
+  const addRow = () => setRows((rs) => [...rs, Array(cols).fill('')]);
+  const addCol = () => setRows((rs) => rs.map((r) => [...r, '']));
+  const delRow = (r: number) => rows.length > 1 && (setRows((rs) => rs.filter((_, i) => i !== r)), setCur([0, 0]));
+  const delCol = (c: number) => cols > 1 && (setRows((rs) => rs.map((r) => r.filter((_, j) => j !== c))), setCur([0, 0]));
+  const putFormula = (tok: string) => {
+    const [r, c] = cur;
+    const el = refs.current.get(r + ':' + c);
+    const v = rows[r]?.[c] ?? '';
+    const at = el && el.selectionStart != null ? decodeView(el.value.slice(0, el.selectionStart), encodeView(v, false).marks).length : v.length;
+    const before = v.slice(0, at), after = v.slice(at);
+    set(r, c, before + (before && !/\s$/.test(before) ? ' ' : '') + tok + (after && !/^\s/.test(after) ? ' ' : '') + after);
+    setFormula(false);
+  };
+  const filled = rows.some((r) => r.some((c) => c.trim()));
+  const smallBtn: React.CSSProperties = { border: 0, background: 'rgba(154,46,72,.07)', color: '#9A2E48', borderRadius: 8, height: 26, padding: '0 6px', fontSize: 11.5, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 2, whiteSpace: 'nowrap' };
+  return (
+    <Dialog title={initial ? 'ویرایش جدول' : 'افزودن جدول'} width={820} onClose={onClose}
+      footer={<><button onClick={onClose} style={btnGhost}>انصراف</button><button disabled={!filled} onClick={() => onSave(rows, head)} style={{ ...btnPrimary, opacity: filled ? 1 : 0.5 }}><Icon name="check" size={18} />{initial ? 'ذخیره‌ی جدول' : 'گذاشتن جدول در پاسخ'}</button></>}>
+      <div style={{ fontSize: 12.5, color: '#6E5F6F', lineHeight: 1.8 }}>توی هر خونه بنویس. برای فرمول، اول روی خونه بزن بعد «فرمول در این خونه». سطر و ستون رو با دکمه‌ها کم و زیاد کن.</div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <ToolBtn icon="add_row_below" label="افزودن سطر" onClick={addRow} />
+        <ToolBtn icon="add_column_left" label="افزودن ستون" onClick={() => cols < 8 && addCol()} />
+        <ToolBtn icon="functions" label={'فرمول در این خونه (سطر ' + fa(cur[0] + 1) + '، ستون ' + fa(cur[1] + 1) + ')'} onClick={() => setFormula(true)} />
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+          <input type="checkbox" checked={head} onChange={(e) => setHead(e.target.checked)} style={{ width: 18, height: 18, accentColor: '#C23174' }} />سطر اول، تیتر جدول باشه
+        </label>
+      </div>
+      <div style={{ overflowX: 'auto', margin: '0 -4px', padding: '0 4px' }}>
+        <table style={{ borderCollapse: 'separate', borderSpacing: 4, minWidth: cols * 130 }}>
+          <thead>
+            <tr>
+              {Array.from({ length: cols }, (_, c) => (
+                <th key={c} style={{ fontSize: 11.5, color: '#857685', fontWeight: 600 }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>ستون {fa(c + 1)}{cols > 1 ? <button type="button" onClick={() => delCol(c)} style={smallBtn} aria-label={'حذف ستون ' + (c + 1)}><Icon name="close" size={13} />حذف</button> : null}</span>
+                </th>
+              ))}
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, ri) => (
+              <tr key={ri}>
+                {r.map((c, ci) => {
+                  const on = cur[0] === ri && cur[1] === ci;
+                  return (
+                    <td key={ci} style={{ verticalAlign: 'top' }}>
+                      <textarea ref={(el) => void (el ? refs.current.set(ri + ':' + ci, el) : refs.current.delete(ri + ':' + ci))} aria-label={'سطر ' + (ri + 1) + ' ستون ' + (ci + 1)} value={encodeView(c, false).view} rows={1}
+                        onFocus={() => setCur([ri, ci])} onChange={(e) => set(ri, ci, decodeView(e.target.value.replace(/\n/g, ' '), encodeView(c, false).marks))}
+                        style={{ ...input, height: 'auto', minHeight: 40, width: '100%', minWidth: 120, padding: '8px 10px', lineHeight: 1.6, resize: 'vertical', fontFamily: 'inherit', fontSize: 13.5, fontWeight: head && ri === 0 ? 700 : 400, background: head && ri === 0 ? 'rgba(218,191,234,.35)' : undefined, boxShadow: on ? 'inset 0 0 0 2px #C23174' : undefined }} />
+                    </td>
+                  );
+                })}
+                <td style={{ verticalAlign: 'top', paddingTop: 7 }}>{rows.length > 1 ? <button type="button" onClick={() => delRow(ri)} style={smallBtn} aria-label={'حذف سطر ' + (ri + 1)}><Icon name="close" size={13} />حذف سطر</button> : null}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {filled ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 12px', borderRadius: 14, background: '#FAF6F9' }}>
+          <span style={{ fontSize: 12, fontWeight: 700, color: '#6E5F6F' }}>پیش‌نمایش (همین‌جوری توی اپ دیده می‌شه)</span>
+          <RichDoc text={tableText(rows, head)} />
+        </div>
+      ) : null}
+      {formula ? <FormulaDialog onClose={() => setFormula(false)} onSave={putFormula} /> : null}
+    </Dialog>
+  );
+}
+
 /**
- * A long text box (answers, explanations): several lines (Enter = new line), and pictures or
- * formulas placed where the caret is, like the question text.
+ * A long text box for answers and explanations, with a toolbar like a small word processor:
+ * bold, heading, lists, table, divider, formula (math / physics / chemistry keyboard) and picture,
+ * and a live preview of what the student sees. Enter = new line.
  */
 export function RichArea({ value, onChange, placeholder, ariaLabel, rows = 4, maxLength, compact }: { value: string; onChange: (v: string) => void; placeholder?: string; ariaLabel?: string; rows?: number; maxLength?: number; compact?: boolean }) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const [table, setTable] = useState<{ i?: number } | null>(null);
+  // the box shows pictures, formulas and tables as short labels; `put` turns its text back
+  const { view, marks } = useMemo(() => encodeView(value), [value]);
+  const put = (v: string) => onChange(decodeView(v, marks));
+  // FormulaTools places at the caret of the stored text, not of the box
+  const field = useMemo(() => ({
+    get current() {
+      const el = ref.current;
+      return el ? ({ selectionStart: decodeView(el.value.slice(0, el.selectionStart ?? el.value.length), marks).length } as HTMLTextAreaElement) : null;
+    },
+  }), [marks]) as React.RefObject<HTMLTextAreaElement | null>;
+  const [preview, setPreview] = useState(!compact);
+  const tables = tablesIn(value);
+  // change the text and put the caret / selection back
+  // the caret is put back as soon as the new text is on screen (before the next key press)
+  const pending = useRef<[number, number] | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current, p = pending.current;
+    if (!el || !p) return;
+    pending.current = null;
+    el.focus();
+    el.setSelectionRange(p[0], p[1]);
+  }, [value]);
+  const apply = (v: string, s0: number | null, s1 = s0) => {
+    pending.current = s0 == null ? null : [s0, s1 ?? s0];
+    put(v);
+  };
+  const sel = () => {
+    const el = ref.current;
+    return { a: el?.selectionStart ?? view.length, b: el?.selectionEnd ?? view.length };
+  };
+  const bold = () => {
+    const { a, b } = sel();
+    const inner = view.slice(a, b);
+    // nothing selected: a placeholder, selected so typing replaces it; otherwise the caret after it
+    if (!inner) return apply(view.slice(0, a) + '**متن پررنگ**' + view.slice(b), a + 2, a + 11);
+    apply(view.slice(0, a) + '**' + inner + '**' + view.slice(b), b + 4);
+  };
+  // put `mark` at the start of every selected line (numbered: ۱. ۲. …); again removes it
+  const prefix = (kind: 'h' | 'li' | 'num') => {
+    const { a, b } = sel();
+    const start = view.lastIndexOf('\n', a - 1) + 1;
+    const endN = view.indexOf('\n', b);
+    const end = endN < 0 ? view.length : endN;
+    const lines = view.slice(start, end).split('\n');
+    const re = kind === 'h' ? /^#{1,3}\s+/ : kind === 'li' ? /^[-•*]\s+/ : /^[0-9۰-۹]{1,2}[.)]\s+/;
+    const off = lines.every((l) => re.test(l));
+    const out = lines.map((l, i) => (off ? l.replace(re, '') : (kind === 'h' ? '## ' : kind === 'li' ? '- ' : fa(i + 1) + '. ') + l.replace(/^(#{1,3}|[-•*]|[0-9۰-۹]{1,2}[.)])\s+/, ''))).join('\n');
+    apply(view.slice(0, start) + out + view.slice(end), start + out.length);
+  };
+  // a block on its own lines at the caret
+  const block = (txt: string) => {
+    const { b } = sel();
+    const before = view.slice(0, b), after = view.slice(b);
+    const pre = before && !before.endsWith('\n') ? '\n' : '';
+    const post = after && !after.startsWith('\n') ? '\n' : '';
+    const v = before + pre + txt + post + after;
+    // a table becomes one label in the box: caret after it
+    const at = before.length + pre.length + (isTableRow(txt.split('\n')[0]!) ? 0 : txt.length) + post.length;
+    apply(v, isTableRow(txt.split('\n')[0]!) ? null : at);
+  };
+  const saveTable = (rs: string[][], head: boolean) => {
+    const txt = tableText(rs, head);
+    if (table?.i != null) {
+      const t = tables[table.i]!;
+      const lines = value.replace(/\r/g, '').split('\n');
+      lines.splice(t.from, t.to - t.from + 1, ...txt.split('\n'));
+      onChange(lines.join('\n'));
+    } else block(txt);
+    setTable(null);
+  };
+  const delTable = (i: number) => {
+    const t = tables[i]!;
+    const lines = value.replace(/\r/g, '').split('\n');
+    lines.splice(t.from, t.to - t.from + 1);
+    onChange(lines.join('\n'));
+  };
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
-      <textarea ref={ref} aria-label={ariaLabel} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} rows={rows} maxLength={maxLength}
+      <div className="noscroll" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', padding: 6, borderRadius: 12, background: 'rgba(42,31,45,.04)' }}>
+        <ToolBtn icon="format_bold" label="پررنگ" onClick={bold} hint="متن انتخاب‌شده رو پررنگ می‌کنه" />
+        <ToolBtn icon="title" label="تیتر" onClick={() => prefix('h')} hint="خط فعلی رو تیتر می‌کنه" />
+        <ToolBtn icon="format_list_bulleted" label="لیست" onClick={() => prefix('li')} hint="خط‌های انتخاب‌شده رو لیست نقطه‌دار می‌کنه" />
+        <ToolBtn icon="format_list_numbered" label="لیست شماره‌دار" onClick={() => prefix('num')} />
+        <ToolBtn icon="table" label="جدول" onClick={() => setTable({})} />
+        <ToolBtn icon="horizontal_rule" label="خط جداکننده" onClick={() => block('---')} />
+      </div>
+      <textarea ref={ref} aria-label={ariaLabel} value={view} onChange={(e) => put(e.target.value)} placeholder={placeholder} rows={rows} maxLength={maxLength}
         style={{ ...input, height: 'auto', minHeight: compact ? 64 : 96, padding: '10px 12px', lineHeight: 1.9, resize: 'vertical', fontFamily: 'inherit', fontSize: compact ? 13.5 : 14 }} />
-      <FormulaTools value={value} onChange={onChange} field={ref} />
-      <div style={{ fontSize: 11.5, color: '#857685', lineHeight: 1.7 }}>برای رفتن به خط بعد <b>Enter</b> رو بزن · عکس و فرمول همون‌جایی می‌شینه که مکان‌نما هست.</div>
+      <FormulaTools value={value} onChange={onChange} field={field} label="فرمول ریاضی، فیزیک، شیمی یا عکس:" />
+      {tables.length ? (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: 12 }}>
+          {tables.map((t, i) => (
+            <span key={i} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 6px 4px 8px', borderRadius: 10, background: '#fff', boxShadow: 'inset 0 0 0 1px rgba(42,31,45,.15)' }}>
+              <Icon name="table" size={16} color="#7B52B0" />
+              <b style={{ fontSize: 11.5 }}>جدول {fa(i + 1)}</b>
+              <span style={{ color: '#857685', fontSize: 11 }}>({fa(t.rows.length)} سطر، {fa(t.rows[0]?.length ?? 0)} ستون)</span>
+              <ChipBtn icon="edit" title="ویرایش جدول" onClick={() => setTable({ i })} />
+              <ChipBtn icon="delete" title="حذف" color="#9A2E48" onClick={() => delTable(i)} />
+            </span>
+          ))}
+        </div>
+      ) : null}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <span style={{ flex: 1, minWidth: 180, fontSize: 11.5, color: '#857685', lineHeight: 1.7 }}><b>Enter</b> = خط بعد · عکس، فرمول و جدول همون‌جایی می‌شینه که مکان‌نما هست و توی کادر با اسمش (مثلاً ⟦جدول ۱⟧) دیده می‌شه؛ با دکمه‌های زیرش ویرایشش کن.</span>
+        {value.trim() ? <button type="button" onClick={() => setPreview(!preview)} style={{ ...linkBtn, height: 28, fontSize: 12.5 }}><Icon name={preview ? 'visibility_off' : 'visibility'} size={16} />{preview ? 'بستن پیش‌نمایش' : 'پیش‌نمایش'}</button> : null}
+      </div>
+      {preview && value.trim() ? (
+        <div style={{ padding: '10px 12px', borderRadius: 14, background: 'rgba(218,191,234,.22)', boxShadow: 'inset 0 0 0 1px rgba(123,82,176,.15)' }}>
+          <div style={{ fontSize: 11.5, fontWeight: 700, color: '#5B3D8A', marginBottom: 4 }}>پیش‌نمایش · دانش‌آموز همین‌جوری می‌بینه</div>
+          <RichDoc text={value} />
+        </div>
+      ) : null}
+      {table ? <TableDialog initial={table.i != null ? tables[table.i] : undefined} onClose={() => setTable(null)} onSave={saveTable} /> : null}
     </div>
   );
 }

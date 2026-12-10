@@ -57,7 +57,7 @@ const questionSchema = z.object({
   difficulty: z.string().nullish(),
   figure: z.string().nullish(),
   kind: z.enum(['mcq', 'desc']).default('mcq'),
-  answerText: z.string().max(5000).nullish(),
+  answerText: z.string().max(20000).nullish(),
   seconds: z.number().int().nullish(),
 });
 
@@ -704,7 +704,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
       .object({
         grade: z.string(), lesson: z.string(), chapterId: z.number().int().nullish(), topicId: z.number().int().nullish(),
         difficulty: z.string().nullish(), minutes: z.number().min(0.5).max(60).default(DESC_DEFAULT_SECONDS / 60),
-        items: z.array(z.object({ num: z.number().int().nullish(), text: z.string().max(5000), answer: z.string().max(5000) })).min(1).max(2000),
+        items: z.array(z.object({ num: z.number().int().nullish(), text: z.string().max(20000), answer: z.string().max(20000) })).min(1).max(2000),
       })
       .parse(req.body);
     const label = (x: { num?: number | null }, i: number) => 'سؤال ' + fa(x.num ?? i + 1);

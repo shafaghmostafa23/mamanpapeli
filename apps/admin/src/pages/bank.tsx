@@ -30,6 +30,7 @@ import { ApiError, fileUrl, get, post, put, upload } from '../api';
 import { DateFilter, Dialog, Empty, FilterRow, Icon, Labeled, MultiFilter, Seg, btnGhost, btnPrimary, card, input, linkBtn, type DateVal, useMobile } from '../ui';
 import { PdfModal } from './pdf';
 import { FormulaTools, RichArea } from '../formula';
+import { RichDoc } from '../doc';
 import { MetaPanel, SourcePicker, YearsPicker, type QuestionMeta } from '../meta';
 
 const wrap: React.CSSProperties = { maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 20, animation: 'adIn .25s ease' };
@@ -102,12 +103,12 @@ export function QPreview({ q, mark }: { q: { grade: string; lesson: string; text
         </div>
       ) : null}
       {q.kind !== 'desc' && q.explanation?.trim() ? (
-        <div style={{ marginTop: 10, fontSize: 12, lineHeight: 1.9, background: 'rgba(218,191,234,.35)', borderRadius: 12, padding: '8px 10px' }}><b style={{ color: '#5B3D8A' }}>توضیح: </b><RichText text={q.explanation} scale={0.7} /></div>
+        <div style={{ marginTop: 10, fontSize: 12, lineHeight: 1.9, background: 'rgba(218,191,234,.35)', borderRadius: 12, padding: '8px 10px' }}><b style={{ color: '#5B3D8A' }}>توضیح: </b><RichDoc text={q.explanation} size={12} scale={0.7} /></div>
       ) : null}
       {q.kind === 'desc' ? (
         <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
           <div style={{ fontSize: 11.5, color: '#6E5F6F', background: 'rgba(255,255,255,.75)', borderRadius: 12, padding: '7px 10px' }}>تشریحی · زمان حل {q.seconds ? fa(Math.round(q.seconds / 60)) + ' دقیقه' : '—'}</div>
-          <div style={{ fontSize: 12, lineHeight: 1.9, background: 'rgba(187,231,225,.55)', borderRadius: 12, padding: '8px 10px' }}><b style={{ color: '#1F6157' }}>پاسخ: </b>{q.answerText ? <RichText text={q.answerText} scale={0.7} /> : '—'}</div>
+          <div style={{ fontSize: 12, lineHeight: 1.9, background: 'rgba(187,231,225,.55)', borderRadius: 12, padding: '8px 10px' }}><b style={{ color: '#1F6157' }}>پاسخ: </b>{q.answerText ? <RichDoc text={q.answerText} size={12} scale={0.7} /> : '—'}</div>
           <div style={{ display: 'flex', gap: 6 }}>
             <span style={{ flex: 1, textAlign: 'center', fontSize: 11.5, fontWeight: 700, color: '#1F6157', background: 'rgba(187,231,225,.4)', borderRadius: 11, padding: '7px 0' }}>درست حل کردم</span>
             <span style={{ flex: 1, textAlign: 'center', fontSize: 11.5, fontWeight: 700, color: '#9A2E48', background: 'rgba(242,160,180,.22)', borderRadius: 11, padding: '7px 0' }}>غلط حل کردم</span>
@@ -645,7 +646,7 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
           {desc ? (
             <>
               <span style={{ fontSize: 12.5, color: '#6E5F6F', marginBottom: -8 }}>پاسخ تشریحی * · بعد از «نمایش پاسخ» به دانش‌آموز نشون داده می‌شه</span>
-              <RichArea value={a.ans} onChange={(v) => upd({ ans: v })} rows={5} maxLength={5000} ariaLabel="پاسخ تشریحی" />
+              <RichArea value={a.ans} onChange={(v) => upd({ ans: v })} rows={5} maxLength={20000} ariaLabel="پاسخ تشریحی" />
               <Labeled text="زمان حل (دقیقه) * · جمع زمان سؤال‌ها، زمان استاندارد آزمون می‌شه">
                 <input value={a.min} onChange={(e) => upd({ min: e.target.value })} inputMode="decimal" style={{ ...input, width: 140 }} />
               </Labeled>

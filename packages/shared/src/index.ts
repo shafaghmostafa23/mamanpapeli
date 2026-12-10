@@ -8,3 +8,4 @@ export * from './texts.ts';
 export * from './appTexts.ts';
 export type * from './api.ts';
 export * from './formulas.ts';
+export * from './doc.ts';

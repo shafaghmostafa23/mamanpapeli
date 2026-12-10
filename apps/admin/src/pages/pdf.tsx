@@ -7,7 +7,8 @@ import { DIFFICULTIES, GRADES, OPTION_LABELS, fa, lessonKey, lessonLabel, splitL
 import { useAdmin } from '../app';
 import { ApiError, fileUrl, get, post, upload } from '../api';
 import { Dialog, Icon, Labeled, MultiFilter, btnGhost, btnPrimary, input, linkBtn, useMobile } from '../ui';
-import { GuideTable, QPreview, RichText, download } from './bank';
+import { GuideTable, QPreview, download } from './bank';
+import { RichDoc } from '../doc';
 import { FormulaTools, RichArea } from '../formula';
 import { SourcePicker, YearsPicker, type QuestionMeta } from '../meta';
 import { CropDialog } from '../crop';
@@ -378,7 +379,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
         {q.explanation && edit !== i ? (
           <div style={{ display: 'flex', gap: 8, padding: '9px 11px', borderRadius: 12, background: 'rgba(218,191,234,.25)', fontSize: 12.5, lineHeight: 1.85 }}>
             <Icon name="lightbulb" size={17} color="#7B52B0" style={{ flex: 'none' }} />
-            <span style={{ minWidth: 0 }}><b style={{ color: '#5B3D8A' }}>پاسخ تشریحی: </b><RichText text={q.explanation} scale={0.7} /></span>
+            <div style={{ minWidth: 0, flex: 1 }}><b style={{ color: '#5B3D8A' }}>پاسخ تشریحی: </b><RichDoc text={q.explanation} size={12.5} scale={0.7} /></div>
           </div>
         ) : null}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
