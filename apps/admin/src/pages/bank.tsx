@@ -29,7 +29,7 @@ import { useAdmin } from '../app';
 import { ApiError, fileUrl, get, post, put, upload } from '../api';
 import { DateFilter, Dialog, Empty, FilterRow, Icon, Labeled, MultiFilter, Seg, btnGhost, btnPrimary, card, input, linkBtn, type DateVal, useMobile } from '../ui';
 import { PdfModal } from './pdf';
-import { FormulaTools, RichArea } from '../formula';
+import { RichArea, TokenField } from '../formula';
 import { RichDoc } from '../doc';
 import { MetaPanel, SourcePicker, YearsPicker, type QuestionMeta } from '../meta';
 
@@ -557,8 +557,6 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
   const [a, setA] = useState({ kind: 'mcq' as 'mcq' | 'desc', grade: initGrade ?? 'یازدهم', lesson: initLesson ?? struct.lessons[0] ?? '', chapterId: '', topicId: '', text: '', o: ['', '', '', ''], k: null as number | null, list: '', src: '', years: [] as string[], diff: '', ans: '', exp: '', min: '5' });
   const desc = a.kind === 'desc';
   const [fig, setFig] = useState<{ path: string; url: string } | null>(null);
-  const textRef = useRef<HTMLTextAreaElement>(null);
-  const optRefs = [useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null)];
   const [err, setErr] = useState<string | null>(null);
   const upd = (o: Partial<typeof a>) => (setA({ ...a, ...o }), setErr(null));
   const node = struct.tree.find((n) => n.grade === a.grade && n.lesson === a.lesson);
@@ -641,8 +639,8 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
               <Labeled text="سطح دشواری (اختیاری)"><select value={a.diff} onChange={(e) => upd({ diff: e.target.value })} style={sel}><option value="">— نامشخص —</option>{DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}</select></Labeled>
             </div>
           </div>
-          <Labeled text="متن سؤال *"><textarea ref={textRef} value={a.text} onChange={(e) => upd({ text: e.target.value })} rows={3} style={{ ...input, height: 'auto', padding: '10px 12px', lineHeight: 1.9, resize: 'vertical' }} /></Labeled>
-          <FormulaTools label="فرمول:" value={a.text} onChange={(v) => upd({ text: v })} field={textRef} />
+          <span style={{ fontSize: 12.5, color: '#6E5F6F', marginBottom: -8 }}>متن سؤال *</span>
+          <TokenField multiline ariaLabel="متن سؤال" label="فرمول:" value={a.text} onChange={(v) => upd({ text: v })} />
           {desc ? (
             <>
               <span style={{ fontSize: 12.5, color: '#6E5F6F', marginBottom: -8 }}>پاسخ تشریحی * · بعد از «نمایش پاسخ» به دانش‌آموز نشون داده می‌شه</span>
@@ -657,8 +655,7 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
             {a.o.map((t, j) => (
               <div key={j} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                 <button onClick={() => upd({ k: j })} style={{ flex: 'none', width: 32, height: 32, borderRadius: '50%', border: 0, background: a.k === j ? '#7CCFC2' : 'rgba(42,31,45,.06)', color: a.k === j ? '#fff' : '#6E5F6F', fontWeight: 700, cursor: 'pointer' }}>{OPTION_LABELS[j]}</button>
-                <input ref={optRefs[j]} value={t} onChange={(e) => upd({ o: a.o.map((x, i) => (i === j ? e.target.value : x)) })} style={{ ...input, height: 36, flex: 1 }} />
-                <FormulaTools value={t} onChange={(v) => upd({ o: a.o.map((x, i) => (i === j ? v : x)) })} field={optRefs[j]} />
+                <div style={{ flex: 1, minWidth: 0 }}><TokenField value={t} ariaLabel={'گزینه‌ی ' + OPTION_LABELS[j]} onChange={(v) => upd({ o: a.o.map((x, i) => (i === j ? v : x)) })} /></div>
               </div>
             ))}
           </div>

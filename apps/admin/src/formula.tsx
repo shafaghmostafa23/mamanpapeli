@@ -9,7 +9,7 @@ import { FORMULA_GROUPS, decodeView, encodeView, fa, imgToken, imgTokens, isTabl
 import { ApiError, fileUrl, get, post, put, upload } from './api';
 import { Dialog, Icon, btnGhost, btnPrimary, input, linkBtn } from './ui';
 import { CropDialog } from './crop';
-import { RichDoc } from './doc';
+import { DocLine, RichDoc } from './doc';
 
 MathfieldElement.fontsDirectory = import.meta.env.BASE_URL + 'mathlive/fonts/';
 MathfieldElement.soundsDirectory = null;
@@ -178,6 +178,7 @@ export function FormulaDialog({ initial = '', crop, onSave, onClose }: { initial
 export function FormulaTools({ value, onChange, field, label }: { value: string; onChange: (v: string) => void; field?: React.RefObject<HTMLTextAreaElement | HTMLInputElement | null>; label?: string }) {
   const [open, setOpen] = useState<{ token?: string; tex?: string; crop?: string | null } | null>(null);
   const [crop, setCrop] = useState<string | null>(null);
+  const [typing, setTyping] = useState<{ token: string; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const pick = useRef<HTMLInputElement | null>(null);
@@ -234,10 +235,23 @@ export function FormulaTools({ value, onChange, field, label }: { value: string;
             <img src={fileUrl('/uploads/' + t.path) ?? ''} alt="" style={{ maxHeight: 30, maxWidth: 160, minWidth: 0 }} />
           </span>
           <span style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+            {!t.tex ? <ChipBtn icon="keyboard" title="تایپ به‌جاش" color="#A52862" onClick={() => setTyping({ token: t.token, text: '' })} /> : null}
             {!t.tex ? <ChipBtn icon="crop" title="کراپ" onClick={() => setCrop(t.token)} /> : null}
             <ChipBtn icon={t.tex ? 'edit' : 'functions'} title={t.tex ? 'ویرایش فرمول' : 'تبدیل به فرمول'} color={t.tex ? '#2E8478' : undefined} onClick={() => setOpen({ token: t.token, tex: t.tex, crop: t.tex ? null : fileUrl('/uploads/' + t.path) })} />
             <ChipBtn icon="delete" title="حذف" color="#9A2E48" onClick={() => onChange(value.replace(t.token, '').replace(/ {2,}/g, ' '))} />
           </span>
+          {typing?.token === t.token ? (
+            <span style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ fontSize: 11.5, color: '#4E4250', fontWeight: 600 }}>توی این عکس چی نوشته؟ همون رو تایپ کن:</span>
+              <span style={{ display: 'flex', gap: 4 }}>
+                <input autoFocus value={typing.text} onChange={(e) => setTyping({ ...typing, text: e.target.value })} placeholder="مثلاً A یا ۴"
+                  onKeyDown={(e) => { if (e.key === 'Enter' && typing.text.trim()) { e.preventDefault(); onChange(value.replace(t.token, typing.text.trim())); setTyping(null); } if (e.key === 'Escape') setTyping(null); }}
+                  style={{ ...input, height: 30, width: 110, fontSize: 13, padding: '0 8px' }} />
+                <button type="button" disabled={!typing.text.trim()} onClick={() => (onChange(value.replace(t.token, typing.text.trim())), setTyping(null))} style={{ ...btnPrimary, height: 30, padding: '0 10px', fontSize: 12, opacity: typing.text.trim() ? 1 : 0.5 }}>ثبت</button>
+                <button type="button" onClick={() => setTyping(null)} style={{ ...btnGhost, height: 30, padding: '0 8px', fontSize: 12 }}>انصراف</button>
+              </span>
+            </span>
+          ) : null}
         </span>
       ))}
       <button type="button" onClick={() => setOpen({})} style={{ ...linkBtn, height: 28 }}><Icon name="functions" size={16} />افزودن فرمول</button>
@@ -246,7 +260,7 @@ export function FormulaTools({ value, onChange, field, label }: { value: string;
       {err ? <span style={{ color: '#9A2E48' }}>{err}</span> : null}
       {toks.length ? (
         <div style={{ width: '100%', fontSize: 11.5, color: '#857685', lineHeight: 1.8 }}>
-          «کراپ» = عکس رو دوباره از PDF ببُر (کوچیک‌تر یا بزرگ‌ترش کن) · «تبدیل به فرمول» = به‌جای عکس، فرمول تایپ‌شده بذار · «حذف» = از متن برش دار
+          <b>⟦عکس ۱⟧ توی کادر یعنی چی؟</b> یه تیکه از PDF (مثلاً حرف A یا عدد ۴) که عین خودش به‌صورت عکس اومده. توی اپ درست و سر جاش دیده می‌شه، پس لازم نیست کاری کنی. اگه خواستی: «تایپ به‌جاش» = خودت همون حرف یا عدد رو بنویس · «کراپ» = عکس رو دوباره از PDF ببُر · «تبدیل به فرمول» = فرمول تایپ‌شده بذار · «حذف» = پاکش کن
         </div>
       ) : null}
       {open ? <FormulaDialog initial={open.tex ?? ''} crop={open.crop} onClose={() => setOpen(null)} onSave={(tok) => (place(tok), setOpen(null))} /> : null}
@@ -498,6 +512,41 @@ export function RichArea({ value, onChange, placeholder, ariaLabel, rows = 4, ma
         </div>
       ) : null}
       {table ? <TableDialog initial={table.i != null ? tables[table.i] : undefined} onClose={() => setTable(null)} onSave={saveTable} /> : null}
+    </div>
+  );
+}
+
+
+/**
+ * A question text box (stem, statements, option): pictures and formulas show as short names
+ * (⟦عکس ۱⟧, ⟦فرمول ۲⟧) instead of code, with their cards under the box and a line showing the result.
+ */
+export function TokenField({ value, onChange, multiline, rows = 3, placeholder, ariaLabel, label, height, fontSize = 14 }: { value: string; onChange: (v: string) => void; multiline?: boolean; rows?: number; placeholder?: string; ariaLabel?: string; label?: string; height?: number; fontSize?: number }) {
+  const ref = useRef<HTMLTextAreaElement & HTMLInputElement>(null);
+  const { view, marks } = useMemo(() => encodeView(value, false), [value]);
+  const put = (v: string) => onChange(decodeView(v, marks));
+  const field = useMemo(() => ({
+    get current() {
+      const el = ref.current;
+      return el ? ({ selectionStart: decodeView(el.value.slice(0, el.selectionStart ?? el.value.length), marks).length } as HTMLTextAreaElement) : null;
+    },
+  }), [marks]) as React.RefObject<HTMLTextAreaElement | null>;
+  const hasPics = marks.size > 0;
+  const box: React.CSSProperties = multiline
+    ? { ...input, height: 'auto', minHeight: height ?? 64, padding: '8px 10px', lineHeight: 1.9, resize: 'vertical', fontFamily: 'inherit', fontSize }
+    : { ...input, height: height ?? 36, fontSize };
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+      {multiline
+        ? <textarea ref={ref} aria-label={ariaLabel} value={view} rows={rows} placeholder={placeholder} onChange={(e) => put(e.target.value)} style={box} />
+        : <input ref={ref} aria-label={ariaLabel} value={view} placeholder={placeholder} onChange={(e) => put(e.target.value)} style={box} />}
+      {hasPics ? (
+        <div style={{ display: 'flex', gap: 6, alignItems: 'baseline', flexWrap: 'wrap', padding: '6px 10px', borderRadius: 10, background: 'rgba(46,132,120,.07)', fontSize: 13, lineHeight: 2 }}>
+          <span style={{ fontSize: 11.5, fontWeight: 700, color: '#1F6157', whiteSpace: 'nowrap' }}>این‌جوری دیده می‌شه:</span>
+          <span style={{ minWidth: 0, whiteSpace: 'pre-wrap' }}><DocLine text={value} scale={0.85} /></span>
+        </div>
+      ) : null}
+      <FormulaTools value={value} onChange={onChange} field={field} label={label} />
     </div>
   );
 }

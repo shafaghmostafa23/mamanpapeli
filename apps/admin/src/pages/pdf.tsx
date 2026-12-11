@@ -10,7 +10,7 @@ import { Dialog, Icon, Labeled, MultiFilter, btnGhost, btnPrimary, input, linkBt
 import { GuideTable, QPreview, download } from './bank';
 import { RichDoc } from '../doc';
 import { KEY_PROMPT } from '../key-prompt';
-import { FormulaTools, RichArea } from '../formula';
+import { RichArea, TokenField } from '../formula';
 import { SourcePicker, YearsPicker, type QuestionMeta } from '../meta';
 import { CropDialog } from '../crop';
 
@@ -75,9 +75,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
   const [bulk, setBulk] = useState({ grade: '', lesson: '', chapterId: '', topicId: '', difficulty: '', fields: [] as string[], source: '', years: [] as string[] });
   const alive = useRef(true);
   // the question being edited (one at a time): where a new formula goes in
-  const stemRef = useRef<HTMLTextAreaElement>(null);
   const [figCrop, setFigCrop] = useState<number | null>(null);
-  const optRefs = [useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null), useRef<HTMLInputElement>(null)];
   useEffect(() => {
     alive.current = true; // StrictMode mounts twice
     return () => void (alive.current = false);
@@ -341,17 +339,17 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
 
         {edit === i && !final ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 12, borderRadius: 14, background: '#FAF6F9' }}>
-            <Labeled text="متن سؤال (فرمول‌ها به‌صورت [[img:…]] می‌مونن؛ برای ویرایششون روی تکه‌ی فرمول پایین بزن)"><textarea ref={stemRef} value={q.text} onChange={(e) => upd(i, { text: e.target.value })} style={area} /></Labeled>
-            <FormulaTools label="فرمول‌های متن:" value={q.text} onChange={(v) => upd(i, { text: v })} field={stemRef} />
-            <Labeled text="گزاره‌ها (هر خط یکی؛ خالی = ندارد)"><textarea value={q.statements.join('\n')} onChange={(e) => upd(i, { statements: e.target.value.split('\n') })} style={{ ...area, minHeight: 44 }} /></Labeled>
+            <span style={{ fontSize: 12.5, color: '#6E5F6F' }}>متن سؤال</span>
+            <TokenField multiline ariaLabel="متن سؤال" label="عکس و فرمول:" value={q.text} onChange={(v) => upd(i, { text: v })} />
+            <span style={{ fontSize: 12.5, color: '#6E5F6F' }}>گزاره‌ها (هر خط یکی؛ خالی = ندارد)</span>
+            <TokenField multiline rows={2} height={44} ariaLabel="گزاره‌ها" label="عکس و فرمول:" value={q.statements.join('\n')} onChange={(v) => upd(i, { statements: v.split('\n') })} />
             <div data-cols style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
               {[0, 1, 2, 3].map((j) => {
                 const setOpt = (v: string) => upd(i, { options: [0, 1, 2, 3].map((k) => (k === j ? v : q.options[k] != null ? optText(q.options[k]!) : '')) });
                 const cur = q.options[j] != null ? optText(q.options[j]!) : '';
                 return (
                   <div key={j} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                    <input ref={optRefs[j]} value={cur} placeholder={'گزینه‌ی ' + OPTION_LABELS[j]} onChange={(e) => setOpt(e.target.value)} style={{ ...input, height: 34, fontSize: 13 }} />
-                    <FormulaTools value={cur} onChange={setOpt} field={optRefs[j]} />
+                    <TokenField value={cur} onChange={setOpt} placeholder={'گزینه‌ی ' + OPTION_LABELS[j]} ariaLabel={'گزینه‌ی ' + OPTION_LABELS[j]} height={34} fontSize={13} />
                   </div>
                 );
               })}
