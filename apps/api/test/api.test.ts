@@ -8,6 +8,8 @@ import { openDb } from '../src/db.ts';
 import { loadConfig } from '../src/core.ts';
 import { buildApp } from '../src/app.ts';
 import { seed, DEMO_PASSWORD } from '../src/seed.ts';
+import { answerIndex } from '../src/routes/bank.ts';
+import { parseCSV } from '../src/sheets.ts';
 
 let app: FastifyInstance;
 let DBX: ReturnType<typeof openDb>;
@@ -675,4 +677,12 @@ test('notifications: student message and request reach staff; announcements reac
   // subscribing a browser
   const sub = await call('POST', '/push/subscribe', { endpoint: 'https://push.example.com/abc', keys: { p256dh: 'BNc'.padEnd(87, 'x'), auth: 'a'.repeat(22) } }, stu);
   assert.equal(sub.status, 200);
+});
+
+test('answer key cells: the forms ChatGPT and people write', () => {
+  const cases: [string, number][] = [['ب', 1], ['۲', 1], ['2', 1], ['گزینه ۲', 1], ['گزینه‌ی ج', 2], ['(د)', 3], ['۳)', 2], ['«الف»', 0], ['گزینه 4 صحیح است', 3], ['', -1], ['۵', -1], ['هیچ', -1]];
+  for (const [v, k] of cases) assert.equal(answerIndex(v), k, v);
+  // a multi-line explanation keeps its first line («گزینه ۲ صحیح است»)
+  const rows = parseCSV('﻿شماره سؤال,پاسخ,پاسخ تشریحی\n1,ب,"گزینه ۲ صحیح است.\nدلیل"\n');
+  assert.deepEqual(rows[1], ['1', 'ب', 'گزینه ۲ صحیح است.\nدلیل']);
 });

@@ -50,9 +50,21 @@ export async function parseXLSX(buf: Buffer): Promise<string[][]> {
           ? ''
           : typeof v === 'object' && v !== null && 'richText' in v
             ? (v as { richText: { text: string }[] }).richText.map((x) => x.text).join('')
-            : typeof v === 'object' && v !== null && 'result' in v
-              ? String((v as { result: unknown }).result ?? '')
-              : String(v);
+            : typeof v === 'object' && v !== null && 'formula' in v
+              ? // a cell typed as «=…» or «-…» is read by Excel as a formula: keep what was typed
+                (() => {
+                  const r = (v as { result?: unknown }).result;
+                  return r != null && typeof r !== 'object' ? String(r) : '=' + String((v as { formula: unknown }).formula ?? '');
+                })()
+              : typeof v === 'object' && v !== null && 'result' in v
+                ? String((v as { result: unknown }).result ?? '')
+                : typeof v === 'object' && v !== null && 'text' in v
+                  ? String((v as { text: unknown }).text ?? '')
+                  : typeof v === 'object' && v !== null && 'error' in v
+                    ? ''
+                    : v instanceof Date
+                      ? v.toISOString().slice(0, 10)
+                      : String(v);
       vals.push(s.trim());
     }
     if (vals.some((x) => x)) rows.push(vals);

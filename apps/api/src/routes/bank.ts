@@ -160,10 +160,19 @@ function ensureTopic(db: DB, cid: number, name: string) {
   return Number(db.prepare('INSERT INTO topics(chapter_id, name, sort) VALUES (?,?,?)').run(cid, name, sort).lastInsertRowid);
 }
 
-const answerIndex = (v: string): number => {
-  const s = String(v ?? '').trim();
-  const li = (OPTION_LABELS as readonly string[]).indexOf(s);
-  return li >= 0 ? li : parseInt(en(s)) - 1;
+/** «ب»، «۲»، «گزینه ۲»، «(د)»، «۳)»، «گزینه‌ی ج صحیح است» → 0–3; anything else → -1 */
+export const answerIndex = (v: string): number => {
+  const s = en(String(v ?? '')).replace(/[\u200c\u200f\u200e]/g, ' ').replace(/گزینه(?:\s*ی)?|پاسخ(?:\s*صحیح)?|جواب|کلید|صحیح|درست|است|[()«»\[\]{}:：.\-–_*"'،,]/g, ' ').trim();
+  const t = s.split(/\s+/)[0] ?? '';
+  const li = (OPTION_LABELS as readonly string[]).indexOf(t);
+  if (li >= 0) return li;
+  return /^[1-4]$/.test(t) ? Number(t) - 1 : -1;
+};
+/** the correct option named on the first line of an explanation: «گزینه ۲ صحیح است»، «پاسخ: گزینه (ب)» */
+const answerInText = (exp: string): number => {
+  const first = en(exp.split('\n')[0] ?? '').replace(/[\u200c*]/g, ' ');
+  const m = first.match(/^\s*(?:پاسخ\s*(?:صحیح)?\s*[:：]?\s*)?گزینه(?:\s*ی)?\s*[«(\[]?\s*([1-4]|الف|ب|ج|د)\s*[»)\]]?\s*(?:صحیح|درست|است|$|[.،:])/);
+  return m ? answerIndex(m[1]!) : -1;
 };
 
 // ---------- Excel import validation (matches the column guides in the admin) ----------
@@ -1127,23 +1136,44 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     const f = await req.file();
     if (!f) throw bad('فایلی نفرستادی.');
     const rows = await readSheet(f.filename, await readCapped(f, 2 * 1048576, 'حجم فایل بیشتر از ۲ مگابایته.'));
-    const head = rows[0] && /شماره/.test(rows[0][0] ?? '');
-    const body = head ? rows.slice(1) : rows;
-    const off = head ? 2 : 1;
+    // a title or header row (any wording) on top is skipped; a row that starts with a number never is
+    let skip = 0;
+    const isNum = (c: string | undefined) => /^\s*(?:سؤال|سوال|#)?\s*\d{1,4}\s*[.)]?\s*$/.test(en(c ?? ''));
+    while (skip < rows.length && skip < 3 && !isNum(rows[skip]![0])) skip++;
+    // columns by their names when there is a header, else شماره | پاسخ | پاسخ تشریحی
+    let cNum = 0, cKey = 1, cExp = 2;
+    const head = skip ? rows[skip - 1]! : null;
+    if (head) {
+      const at = (re: RegExp, not?: RegExp) => head.findIndex((h) => re.test(h) && !(not && not.test(h)));
+      const n = at(/شماره|ردیف|سؤال|سوال|^#|num/i, /پاسخ|تشریح|توضیح/);
+      const e = at(/تشریح|توضیح|explan/i);
+      const k = at(/پاسخ|کلید|گزینه|جواب|answer|key/i, /تشریح|توضیح/);
+      if (n >= 0) cNum = n;
+      if (k >= 0) cKey = k;
+      if (e >= 0) cExp = e;
+    }
+    const body = rows.slice(skip);
+    const off = skip + 1;
     const errors: ImportRowError[] = [];
     const keys: Record<number, { k: number; exp: string }> = {};
     body.forEach((c, i) => {
       const row = i + off;
-      const num = parseInt(en(c[0] ?? ''));
-      const v = String(c[1] ?? '').trim();
-      const k = answerIndex(v);
+      const num = parseInt(en(c[cNum] ?? '').replace(/[^\d]/g, ' ').trim());
+      const v = String(c[cKey] ?? '').trim();
+      const exp = String(c[cExp] ?? '').trim();
+      // an empty row (template rows left unfilled) is not an error; questions without an answer are listed in missingNums
+      if (!v && !exp) return;
+      // no answer column value: take it from «گزینه ۲ صحیح است» on the explanation's first line
+      const k = v ? answerIndex(v) : answerInText(exp);
       if (!(num >= 1)) return void errors.push({ row, field: 'شماره سؤال', message: 'شماره‌ی سؤال معتبر نیست' });
       if (!nums.has(num)) return void errors.push({ row, field: 'شماره سؤال', message: 'سؤال ' + fa(num) + ' در PDF نیست' });
       if (!(k >= 0 && k <= 3)) return void errors.push({ row, field: 'پاسخ', message: 'پاسخ «' + (v || 'خالی') + '» برای سؤال ' + fa(num) + ' معتبر نیست' });
       if (keys[num]) return void errors.push({ row, field: 'شماره سؤال', message: 'سؤال ' + fa(num) + ' تکراریه' });
-      keys[num] = { k, exp: (c[2] ?? '').trim() };
+      keys[num] = { k, exp };
     });
-    return { file: f.filename, matched: Object.keys(keys).length, missing: Math.max(0, items.length - Object.keys(keys).length), errors, keys };
+    // which questions of the PDF the file has no answer for (e.g. a row someone deleted)
+    const missingNums = [...nums].filter((n) => !keys[n]).sort((a, b) => a - b);
+    return { file: f.filename, matched: Object.keys(keys).length, missing: missingNums.length, missingNums, errors, keys };
   });
 
   /** Step 3: commit the reviewed questions. Blocked while any is incomplete, unanswered or a duplicate. */

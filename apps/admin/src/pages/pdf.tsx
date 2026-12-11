@@ -9,6 +9,7 @@ import { ApiError, fileUrl, get, post, upload } from '../api';
 import { Dialog, Icon, Labeled, MultiFilter, btnGhost, btnPrimary, input, linkBtn, useMobile } from '../ui';
 import { GuideTable, QPreview, download } from './bank';
 import { RichDoc } from '../doc';
+import { KEY_PROMPT } from '../key-prompt';
 import { FormulaTools, RichArea } from '../formula';
 import { SourcePicker, YearsPicker, type QuestionMeta } from '../meta';
 import { CropDialog } from '../crop';
@@ -61,7 +62,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
   const [file, setFile] = useState('');
   const [id, setId] = useState<number | null>(null);
   const [items, setItems] = useState<Item[]>([]);
-  const [kr, setKr] = useState<{ file: string; matched: number; missing: number; errors: ImportRowError[] } | null>(null);
+  const [kr, setKr] = useState<{ file: string; matched: number; missing: number; missingNums?: number[]; errors: ImportRowError[] } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [job, setJob] = useState<ImportDTO | null>(null);
   const [edit, setEdit] = useState<number | null>(null);
@@ -159,7 +160,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
     e.target.value = '';
     if (!f || id == null) return;
     try {
-      const r = await upload<{ file: string; matched: number; missing: number; errors: ImportRowError[]; keys: Record<number, { k: number; exp: string }> }>(`/pdf-imports/${id}/key`, f);
+      const r = await upload<{ file: string; matched: number; missing: number; missingNums?: number[]; errors: ImportRowError[]; keys: Record<number, { k: number; exp: string }> }>(`/pdf-imports/${id}/key`, f);
       setItems((xs) => xs.map((q) => (r.keys[q.num] ? { ...q, answer: r.keys[q.num]!.k, explanation: r.keys[q.num]!.exp || q.explanation } : q)));
       setKr(r);
       setErr(null);
@@ -169,7 +170,8 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
   };
   const keySample = () => {
     const nums = items.length ? items.map((q) => q.num) : [1, 2, 3];
-    download('mamanpapli-answer-key.csv', 'شماره سؤال,پاسخ,پاسخ تشریحی\n' + nums.map((n, i) => `${n},${i === 0 ? 'ب' : ''},${i === 0 ? 'نمونه: چون …' : ''}`).join('\n') + '\n');
+    // every row is a real question (no example row: it was taken for an example and deleted)
+    download('mamanpapli-answer-key.csv', 'شماره سؤال,پاسخ,پاسخ تشریحی\n' + nums.map((n) => `${n},,`).join('\n') + '\n');
   };
   const onFigure = async (i: number, e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
@@ -612,9 +614,10 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
       {step === 'key' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div style={{ fontSize: 13, color: '#6E5F6F', lineHeight: 1.9 }}>کلید و پاسخ تشریحی رو با یه فایل اکسل یا CSV بده؛ هر ردیف با شماره‌ی سؤال در PDF تطبیق داده می‌شه. می‌تونی بعدش (یا به‌جاش) پاسخ هر سؤال رو دستی هم بزنی.</div>
-          <GuideTable rows={[['شماره سؤال', 'اجباری', '۱', 'همون شماره‌ی ستون «ردیف» در PDF'], ['پاسخ', 'اجباری', 'ب', 'الف، ب، ج یا د (۱ تا ۴ هم قبول می‌شه)'], ['پاسخ تشریحی', 'اختیاری', 'چون …', 'بعد از آزمون در مرور پاسخ‌ها نمایش داده می‌شه']]} />
+          <GuideTable rows={[['شماره سؤال', 'اجباری', '۱', 'همون شماره‌ی ستون «ردیف» در PDF'], ['پاسخ', 'اجباری', 'ب', 'الف، ب، ج، د یا ۱ تا ۴ («گزینه ۲» هم قبول می‌شه)'], ['پاسخ تشریحی', 'اختیاری', 'گزینه ۲ صحیح است. …', 'چندخطی، لیست، **پررنگ** و جدول هم می‌شه؛ بعد از آزمون به دانش‌آموز نشون داده می‌شه']]} />
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
             <button onClick={keySample} style={btnGhost}><Icon name="download" size={18} />دانلود فایل نمونه (با شماره‌ی {fa(items.length)} سؤال همین فایل)</button>
+            <button onClick={() => void navigator.clipboard?.writeText(KEY_PROMPT).then(() => toast('دستور ChatGPT کپی شد؛ توی ChatGPT بچسبون و PDF رو هم بفرست.'), () => toast('کپی نشد؛ از راهنما بردار.'))} style={btnGhost}><Icon name="content_copy" size={18} />کپی دستور ChatGPT</button>
             <label style={btnPrimary}><Icon name="upload_file" size={18} />انتخاب فایل کلید<input type="file" accept=".xlsx,.csv" onChange={onKey} style={{ display: 'none' }} /></label>
             <span style={{ fontSize: 12.5, color: '#6E5F6F', direction: 'ltr' }}>{kr?.file}</span>
           </div>
@@ -622,7 +625,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px', borderRadius: 14, background: '#FAF6F9' }}>
               <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13.5 }}>
                 <span style={{ color: '#1F6157', fontWeight: 700 }}>{fa(kr.matched)} پاسخ تطبیق داده شد</span>
-                {kr.missing ? <span style={{ color: '#8A5A10', fontWeight: 700 }}>{fa(kr.missing)} سؤال در فایل نبود</span> : null}
+                {kr.missing ? <span style={{ color: '#8A5A10', fontWeight: 700 }}>{fa(kr.missing)} سؤال در فایل نبود{kr.missingNums?.length ? ': سؤال ' + kr.missingNums.slice(0, 15).map((n) => fa(n)).join('، ') + (kr.missingNums.length > 15 ? ' و …' : '') : ''}</span> : null}
                 {kr.errors.length ? <span style={{ color: '#9A2E48', fontWeight: 700 }}>{fa(kr.errors.length)} ردیف خطا</span> : null}
               </div>
               {kr.errors.slice(0, 6).map((e, i) => (
