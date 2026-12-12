@@ -76,6 +76,8 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
   const alive = useRef(true);
   // the question being edited (one at a time): where a new formula goes in
   const [figCrop, setFigCrop] = useState<number | null>(null);
+  // «ویرایش مشخصات» in the later steps: a draft of the step-1 settings
+  const [setDraft, setSetDraft] = useState<typeof meta | null>(null);
   useEffect(() => {
     alive.current = true; // StrictMode mounts twice
     return () => void (alive.current = false);
@@ -210,6 +212,103 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
     : !q.inc;
   const visible = items.map((q, i) => ({ q, i })).filter(({ q }) => match(q));
 
+  // «مشخصات این مجموعه تست»: in step 1, and again (to change) in the later steps
+  const setInfoForm = (m: typeof meta, setM: (v: typeof meta) => void, later?: boolean) => {
+            const one = m.picks.length === 1 ? splitLessonKey(m.picks[0]!) : null;
+    const chs = one ? chaptersOf(one.grade ?? m.grade, one.lesson) : [];
+    const ch = chs.find((c) => String(c.id) === m.chapterId);
+    const h: React.CSSProperties = { fontSize: 13, fontWeight: 700, color: '#4E4250' };
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, padding: 14, borderRadius: 16, background: '#FAF6F9' }}>
+        <div>
+          <div style={{ fontSize: 14.5, fontWeight: 800 }}>مشخصات این مجموعه تست <span style={{ fontWeight: 400, color: '#857685', fontSize: 12 }}>(همه اختیاری)</span></div>
+          <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8 }}>{later ? 'هر چی این‌جا عوض کنی، با «ذخیره» روی همه‌ی سؤال‌های این فایل می‌شینه (فقط همون موردی که عوضش کردی؛ بقیه دست نمی‌خوره).' : 'هر چی این‌جا بزنی برای همه‌ی سؤال‌های فایل پر می‌شه. منبع و سال فقط از همین‌جا میاد، نه از اسم یا متن فایل. بعداً توی «بررسی و ویرایش» می‌تونی هر سؤال رو جدا عوض کنی.'}</div>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={h}>منبع</span>
+          <SourcePicker value={m.source} onChange={(v) => setM({ ...m, source: v })} options={qmeta.sources} />
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={h}>سال‌ها (چند تا هم می‌شه)</span>
+          <YearsPicker value={m.years} onChange={(v) => setM({ ...m, years: v })} options={qmeta.years} />
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <span style={h}>فصل و مبحث</span>
+          {one ? (
+            chs.length ? (
+              <div data-cols style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                <select aria-label="فصل مجموعه" value={m.chapterId} onChange={(e) => setM({ ...m, chapterId: e.target.value, topicId: '' })} style={sel}>
+                  <option value="">— هر سؤال جدا (سیستم پیشنهاد می‌ده) —</option>
+                  {chs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select>
+                <select aria-label="مبحث مجموعه" value={m.topicId} disabled={!ch || !ch.topics.length} onChange={(e) => setM({ ...m, topicId: e.target.value })} style={{ ...sel, opacity: !ch || !ch.topics.length ? 0.5 : 1 }}>
+                  <option value="">{ch && !ch.topics.length ? 'این فصل مبحثی نداره' : '— مبحث (اختیاری) —'}</option>
+                  {(ch?.topics ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+              </div>
+            ) : <div style={{ fontSize: 12, color: '#857685' }}>برای «{lessonLabel(m.picks[0]!)}» هنوز فصلی تعریف نشده (بانک سؤال ← ساختار تحصیلی).</div>
+          ) : (
+            <div style={{ fontSize: 12, color: '#857685', lineHeight: 1.8 }}>{m.picks.length ? 'چون چند درس انتخاب کردی، فصل هر سؤال رو سیستم پیشنهاد می‌ده؛ توی مرحله‌ی بررسی گروهی هم می‌شه زد.' : 'اول درس و پایه رو بالا انتخاب کن.'} اگه همه‌ی تست‌ها از یه فصل‌ان، فقط یه درس انتخاب کن تا این‌جا فصلش رو بزنی.</div>
+          )}
+        </div>
+        <div style={{ maxWidth: 300 }}>
+          <Labeled text="سطح دشواری"><select value={m.diff} onChange={(e) => setM({ ...m, diff: e.target.value })} style={sel}><option value="">— نامشخص —</option>{DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}</select></Labeled>
+        </div>
+      </div>
+    );
+  };
+  // what was set in step 1, shown again in the later steps (with «ویرایش مشخصات»)
+  const setInfoCard = () => {
+    const one = meta.picks.length === 1 ? splitLessonKey(meta.picks[0]!) : null;
+    const ch = one ? chaptersOf(one.grade ?? meta.grade, one.lesson).find((c) => String(c.id) === meta.chapterId) : undefined;
+    const tp = ch?.topics.find((t) => String(t.id) === meta.topicId);
+    const rows: [string, string, boolean][] = [
+      ...(fields.length ? [['رشته‌ها', meta.fields.join('، ') || 'همه‌ی رشته‌ها', !!meta.fields.length] as [string, string, boolean]] : []),
+      ['درس و پایه', meta.picks.map((k) => lessonLabel(k)).join('، ') || '—', !!meta.picks.length],
+      ['منبع', meta.source.trim() || 'خالی', !!meta.source.trim()],
+      ['سال‌ها', meta.years.map((y) => fa(y)).join('، ') || 'خالی', !!meta.years.length],
+      ['فصل و مبحث', ch ? ch.name + (tp ? ' · ' + tp.name : '') : 'هر سؤال جدا', !!ch],
+      ['سطح دشواری', meta.diff || 'نامشخص', !!meta.diff],
+    ];
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px', borderRadius: 16, background: '#fff', boxShadow: 'inset 0 0 0 1.5px rgba(194,49,116,.18)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <Icon name="fact_check" size={20} color="#C23174" />
+          <span style={{ fontSize: 14, fontWeight: 800, flex: 1, minWidth: 160 }}>مشخصات این مجموعه تست <span style={{ fontWeight: 400, fontSize: 12, color: '#857685' }}>(همونی که اول زدی)</span></span>
+          <button onClick={() => setSetDraft({ ...meta })} style={{ ...btnGhost, height: 34 }}><Icon name="edit" size={17} />ویرایش مشخصات</button>
+        </div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {rows.map(([k, v, on]) => (
+            <span key={k} style={{ display: 'inline-flex', gap: 4, alignItems: 'baseline', padding: '5px 10px', borderRadius: 10, background: on ? 'rgba(194,49,116,.07)' : 'rgba(42,31,45,.04)', fontSize: 12.5 }}>
+              <span style={{ color: '#857685' }}>{k}:</span><b style={{ color: on ? '#A52862' : '#857685', fontWeight: on ? 700 : 500 }}>{v}</b>
+            </span>
+          ))}
+        </div>
+      </div>
+    );
+  };
+  // save «ویرایش مشخصات»: only what changed goes onto every question of the file
+  const saveSetInfo = () => {
+    const d = setDraft!;
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    const chChanged = d.chapterId !== meta.chapterId || d.topicId !== meta.topicId;
+    setItems((xs) => xs.map((q) => {
+      const n = { ...q };
+      if (!same(d.fields, meta.fields)) n.fields = d.fields;
+      if (d.source.trim() !== meta.source.trim()) n.source = d.source.trim() || null;
+      if (!same(d.years, meta.years)) n.years = d.years;
+      if (d.diff !== meta.diff) n.difficulty = d.diff;
+      if (chChanged && d.chapterId && d.picks.length === 1 && lessonKey(q.lesson, q.grade) === d.picks[0]) {
+        n.chapterId = Number(d.chapterId);
+        n.topicId = d.topicId ? Number(d.topicId) : null;
+        n.suggested = false;
+      }
+      return n;
+    }));
+    setMeta(d);
+    setSetDraft(null);
+    toast('مشخصات برای همه‌ی ' + fa(items.length) + ' سؤال این فایل ذخیره شد');
+  };
   const applyBulk = () => {
     const targets = new Set(visible.filter(({ q }) => q.inc).map(({ i }) => i));
     if (!targets.size) return toast('سؤال انتخاب‌شده‌ای در این فیلتر نیست');
@@ -411,6 +510,23 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
 
   return (
     <Dialog title="ورود سؤال از PDF" width={step === 'up' || step === 'work' ? 820 : 1080} onClose={onClose}>
+      {setDraft ? (
+        <Dialog title="ویرایش مشخصات این مجموعه تست" width={760} onClose={() => setSetDraft(null)}
+          footer={<><button onClick={() => setSetDraft(null)} style={btnGhost}>انصراف</button><button onClick={saveSetInfo} style={btnPrimary}><Icon name="check" size={18} />ذخیره برای همه‌ی {fa(items.length)} سؤال</button></>}>
+          {fields.length ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontSize: 13, fontWeight: 700 }}>رشته‌ها <span style={{ fontWeight: 400, color: '#857685', fontSize: 12 }}>(هیچ‌کدوم = برای همه‌ی رشته‌ها)</span></div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {fields.map((f) => chip(f, setDraft.fields.includes(f), () => setSetDraft({ ...setDraft, fields: setDraft.fields.includes(f) ? setDraft.fields.filter((x) => x !== f) : [...setDraft.fields, f] })))}
+              </div>
+            </div>
+          ) : null}
+          <div style={{ fontSize: 12.5, color: '#6E5F6F', lineHeight: 1.8, padding: '8px 12px', borderRadius: 12, background: 'rgba(42,31,45,.04)' }}>
+            <b>درس و پایه:</b> {setDraft.picks.map((k) => lessonLabel(k)).join('، ') || '—'} · بعد از بارگذاری فایل، درس و پایه رو از «تنظیم گروهی» توی «بررسی و ویرایش» عوض کن.
+          </div>
+          {setInfoForm(setDraft, setSetDraft, true)}
+        </Dialog>
+      ) : null}
       {figCrop != null && items[figCrop]?.figure ? (
         <CropDialog path={items[figCrop]!.figure!} onClose={() => setFigCrop(null)} onSave={(r) => (upd(figCrop, { figure: r.path, figureUrl: r.url }), setFigCrop(null))} />
       ) : null}
@@ -472,50 +588,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
             })}
           </div>
           {meta.picks.length > 1 ? <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8, marginTop: -4 }}>هر سؤال به درسی می‌ره که عنوانش توی فایل اومده؛ اگه عنوانی نبود، به «{lessonLabel(meta.picks[0]!)}». توی مرحله‌ی بررسی می‌تونی گروهی عوضش کنی.</div> : null}
-          {(() => {
-            const one = meta.picks.length === 1 ? splitLessonKey(meta.picks[0]!) : null;
-            const chs = one ? chaptersOf(one.grade ?? meta.grade, one.lesson) : [];
-            const ch = chs.find((c) => String(c.id) === meta.chapterId);
-            const h: React.CSSProperties = { fontSize: 13, fontWeight: 700, color: '#4E4250' };
-            return (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 14, padding: 14, borderRadius: 16, background: '#FAF6F9' }}>
-                <div>
-                  <div style={{ fontSize: 14.5, fontWeight: 800 }}>مشخصات این مجموعه تست <span style={{ fontWeight: 400, color: '#857685', fontSize: 12 }}>(همه اختیاری)</span></div>
-                  <div style={{ fontSize: 12, color: '#6E5F6F', lineHeight: 1.8 }}>هر چی این‌جا بزنی برای همه‌ی سؤال‌های فایل پر می‌شه. منبع و سال فقط از همین‌جا میاد، نه از اسم یا متن فایل. بعداً توی «بررسی و ویرایش» می‌تونی هر سؤال رو جدا عوض کنی.</div>
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <span style={h}>منبع</span>
-                  <SourcePicker value={meta.source} onChange={(v) => setMeta({ ...meta, source: v })} options={qmeta.sources} />
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <span style={h}>سال‌ها (چند تا هم می‌شه)</span>
-                  <YearsPicker value={meta.years} onChange={(v) => setMeta({ ...meta, years: v })} options={qmeta.years} />
-                </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <span style={h}>فصل و مبحث</span>
-                  {one ? (
-                    chs.length ? (
-                      <div data-cols style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                        <select aria-label="فصل مجموعه" value={meta.chapterId} onChange={(e) => setMeta({ ...meta, chapterId: e.target.value, topicId: '' })} style={sel}>
-                          <option value="">— هر سؤال جدا (سیستم پیشنهاد می‌ده) —</option>
-                          {chs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                        </select>
-                        <select aria-label="مبحث مجموعه" value={meta.topicId} disabled={!ch || !ch.topics.length} onChange={(e) => setMeta({ ...meta, topicId: e.target.value })} style={{ ...sel, opacity: !ch || !ch.topics.length ? 0.5 : 1 }}>
-                          <option value="">{ch && !ch.topics.length ? 'این فصل مبحثی نداره' : '— مبحث (اختیاری) —'}</option>
-                          {(ch?.topics ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                        </select>
-                      </div>
-                    ) : <div style={{ fontSize: 12, color: '#857685' }}>برای «{lessonLabel(meta.picks[0]!)}» هنوز فصلی تعریف نشده (بانک سؤال ← ساختار تحصیلی).</div>
-                  ) : (
-                    <div style={{ fontSize: 12, color: '#857685', lineHeight: 1.8 }}>{meta.picks.length ? 'چون چند درس انتخاب کردی، فصل هر سؤال رو سیستم پیشنهاد می‌ده؛ توی مرحله‌ی بررسی گروهی هم می‌شه زد.' : 'اول درس و پایه رو بالا انتخاب کن.'} اگه همه‌ی تست‌ها از یه فصل‌ان، فقط یه درس انتخاب کن تا این‌جا فصلش رو بزنی.</div>
-                  )}
-                </div>
-                <div style={{ maxWidth: 300 }}>
-                  <Labeled text="سطح دشواری"><select value={meta.diff} onChange={(e) => setMeta({ ...meta, diff: e.target.value })} style={sel}><option value="">— نامشخص —</option>{DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}</select></Labeled>
-                </div>
-              </div>
-            );
-          })()}
+          {setInfoForm(meta, setMeta)}
           <label style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 6, padding: 26, borderRadius: 16, border: '1.5px dashed rgba(42,31,45,.18)', cursor: 'pointer', color: '#6E5F6F', textAlign: 'center' }}>
             <Icon name="upload_file" size={30} color="#C23174" />
             <div style={{ fontSize: 14, fontWeight: 700, color: '#2A1F2D' }}>انتخاب فایل PDF</div>
@@ -562,6 +635,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
 
       {step === 'review' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {setInfoCard()}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {statCard('all', stats.total, 'سؤال پیدا شد', 'quiz', ['rgba(194,49,116,.08)', '#C23174'])}
             {statCard('image', stats.image, 'تصویر یا نمودار دار', 'image', ['rgba(187,231,225,.35)', '#2E8478'])}
@@ -580,7 +654,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
           {(filter === 'image' || filter === 'formula') ? <div style={{ fontSize: 12, color: '#857685' }}>این فیلتر فقط {filter === 'image' ? 'تصویردارهای بدون فرمول' : 'فرمول‌دارهای بدون تصویر'} رو نشون می‌ده.</div> : null}
 
           <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', padding: '10px 12px', borderRadius: 14, background: '#FAF6F9' }}>
-            <span style={{ fontSize: 12.5, fontWeight: 700 }}>تنظیم گروهی برای سؤال‌های انتخاب‌شده‌ی همین فیلتر:</span>
+            <span style={{ fontSize: 12.5, fontWeight: 700 }}>تنظیم گروهی (فقط برای بعضی سؤال‌ها؛ برای کل فایل «ویرایش مشخصات» بالا رو بزن) · سؤال‌های انتخاب‌شده‌ی همین فیلتر:</span>
             <select aria-label="مقطع گروهی" value={bulk.grade} onChange={(e) => setBulk({ ...bulk, grade: e.target.value, chapterId: '', topicId: '' })} style={{ ...small, width: 'auto' }}><option value="">مقطع</option>{GRADES.map((g) => <option key={g}>{g}</option>)}</select>
             <select aria-label="درس گروهی" value={bulk.lesson} onChange={(e) => setBulk({ ...bulk, lesson: e.target.value, chapterId: '', topicId: '' })} style={{ ...small, width: 'auto' }}><option value="">درس</option>{lessons.map((l) => <option key={l}>{l}</option>)}</select>
             {bulk.grade && bulk.lesson ? (
@@ -611,6 +685,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
 
       {step === 'key' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {setInfoCard()}
           <div style={{ fontSize: 13, color: '#6E5F6F', lineHeight: 1.9 }}>کلید و پاسخ تشریحی رو با یه فایل اکسل یا CSV بده؛ هر ردیف با شماره‌ی سؤال در PDF تطبیق داده می‌شه. می‌تونی بعدش (یا به‌جاش) پاسخ هر سؤال رو دستی هم بزنی.</div>
           <GuideTable rows={[['شماره سؤال', 'اجباری', '۱', 'همون شماره‌ی ستون «ردیف» در PDF'], ['پاسخ', 'اجباری', 'ب', 'الف، ب، ج، د یا ۱ تا ۴ («گزینه ۲» هم قبول می‌شه)'], ['پاسخ تشریحی', 'اختیاری', 'گزینه ۲ صحیح است. …', 'چندخطی، لیست، **پررنگ** و جدول هم می‌شه؛ بعد از آزمون به دانش‌آموز نشون داده می‌شه']]} />
           <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -692,6 +767,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
 
       {step === 'final' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {setInfoCard()}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '12px 14px', borderRadius: 14, background: problems.length ? 'rgba(154,46,72,.06)' : 'rgba(187,231,225,.35)' }}>
             <Icon name={problems.length ? 'error' : 'check_circle'} size={22} color={problems.length ? '#9A2E48' : '#2E8478'} />
             <span style={{ fontSize: 14, fontWeight: 700, flex: 1 }}>
