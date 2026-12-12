@@ -72,7 +72,6 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
   const [keyView, setKeyViewS] = useState<'all' | 'missing'>('all');
   const [keyTouched, setKeyTouched] = useState<Set<number | null>>(new Set());
   const setKeyView = (v: 'all' | 'missing') => (setKeyViewS(v), setKeyTouched(new Set()));
-  const [bulk, setBulk] = useState({ grade: '', lesson: '', chapterId: '', topicId: '', difficulty: '', fields: [] as string[], source: '', years: [] as string[] });
   const alive = useRef(true);
   // the question being edited (one at a time): where a new formula goes in
   const [figCrop, setFigCrop] = useState<number | null>(null);
@@ -292,8 +291,17 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
     const d = setDraft!;
     const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
     const chChanged = d.chapterId !== meta.chapterId || d.topicId !== meta.topicId;
+    const lessonChanged = d.picks.length === 1 && !same(d.picks, meta.picks);
+    const to = lessonChanged ? splitLessonKey(d.picks[0]!) : null;
     setItems((xs) => xs.map((q) => {
       const n = { ...q };
+      if (to) {
+        n.grade = to.grade ?? n.grade;
+        n.lesson = to.lesson;
+        n.chapterId = null;
+        n.topicId = null;
+        n.suggested = false;
+      }
       if (!same(d.fields, meta.fields)) n.fields = d.fields;
       if (d.source.trim() !== meta.source.trim()) n.source = d.source.trim() || null;
       if (!same(d.years, meta.years)) n.years = d.years;
@@ -308,26 +316,6 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
     setMeta(d);
     setSetDraft(null);
     toast('مشخصات برای همه‌ی ' + fa(items.length) + ' سؤال این فایل ذخیره شد');
-  };
-  const applyBulk = () => {
-    const targets = new Set(visible.filter(({ q }) => q.inc).map(({ i }) => i));
-    if (!targets.size) return toast('سؤال انتخاب‌شده‌ای در این فیلتر نیست');
-    setItems((xs) =>
-      xs.map((x, j) => {
-        if (!targets.has(j)) return x;
-        const n = { ...x };
-        if (bulk.grade) n.grade = bulk.grade;
-        if (bulk.lesson) n.lesson = bulk.lesson;
-        if (bulk.grade || bulk.lesson) (n.chapterId = null), (n.topicId = null), (n.suggested = false);
-        if (bulk.chapterId) (n.chapterId = Number(bulk.chapterId)), (n.topicId = bulk.topicId ? Number(bulk.topicId) : null), (n.suggested = false);
-        if (bulk.difficulty) n.difficulty = bulk.difficulty;
-        if (bulk.fields.length) n.fields = bulk.fields;
-        if (bulk.source.trim()) n.source = bulk.source.trim();
-        if (bulk.years.length) n.years = bulk.years;
-        return n;
-      }),
-    );
-    toast('روی ' + fa(targets.size) + ' سؤال اعمال شد');
   };
 
   const commit = async () => {
@@ -521,8 +509,18 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
               </div>
             </div>
           ) : null}
-          <div style={{ fontSize: 12.5, color: '#6E5F6F', lineHeight: 1.8, padding: '8px 12px', borderRadius: 12, background: 'rgba(42,31,45,.04)' }}>
-            <b>درس و پایه:</b> {setDraft.picks.map((k) => lessonLabel(k)).join('، ') || '—'} · بعد از بارگذاری فایل، درس و پایه رو از «تنظیم گروهی» توی «بررسی و ویرایش» عوض کن.
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ fontSize: 13, fontWeight: 700 }}>درس و پایه <span style={{ fontWeight: 400, color: '#857685', fontSize: 12 }}>(یکی رو بزن تا همه‌ی سؤال‌های فایل به همون برن؛ فصل‌هاشون پاک می‌شه)</span></div>
+            {GRADES.map((g) => {
+              const ks = lessonOpts(setDraft.fields).filter((k) => splitLessonKey(k).grade === g);
+              return ks.length ? (
+                <div key={g} style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span style={{ width: 64, fontSize: 12.5, color: '#6E5F6F' }}>{g}</span>
+                  {ks.map((k) => chip(splitLessonKey(k).lesson, setDraft.picks.length === 1 && setDraft.picks[0] === k, () => setSetDraft({ ...setDraft, picks: [k], chapterId: '', topicId: '' })))}
+                </div>
+              ) : null;
+            })}
+            {setDraft.picks.length > 1 ? <div style={{ fontSize: 12, color: '#857685' }}>الان: {setDraft.picks.map((k) => lessonLabel(k)).join('، ')} (هر سؤال درس خودش رو داره؛ برای یه سؤال جدا، درسش رو کنار همون سؤال عوض کن).</div> : null}
           </div>
           {setInfoForm(setDraft, setSetDraft, true)}
         </Dialog>
@@ -653,23 +651,8 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
           {filters([['warn', 'نیاز به بررسی', stats.warn], ['dup', 'تکراری', stats.dup], ['off', 'انتخاب‌نشده', items.filter((x) => !x.inc).length]])}
           {(filter === 'image' || filter === 'formula') ? <div style={{ fontSize: 12, color: '#857685' }}>این فیلتر فقط {filter === 'image' ? 'تصویردارهای بدون فرمول' : 'فرمول‌دارهای بدون تصویر'} رو نشون می‌ده.</div> : null}
 
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', padding: '10px 12px', borderRadius: 14, background: '#FAF6F9' }}>
-            <span style={{ fontSize: 12.5, fontWeight: 700 }}>تنظیم گروهی (فقط برای بعضی سؤال‌ها؛ برای کل فایل «ویرایش مشخصات» بالا رو بزن) · سؤال‌های انتخاب‌شده‌ی همین فیلتر:</span>
-            <select aria-label="مقطع گروهی" value={bulk.grade} onChange={(e) => setBulk({ ...bulk, grade: e.target.value, chapterId: '', topicId: '' })} style={{ ...small, width: 'auto' }}><option value="">مقطع</option>{GRADES.map((g) => <option key={g}>{g}</option>)}</select>
-            <select aria-label="درس گروهی" value={bulk.lesson} onChange={(e) => setBulk({ ...bulk, lesson: e.target.value, chapterId: '', topicId: '' })} style={{ ...small, width: 'auto' }}><option value="">درس</option>{lessons.map((l) => <option key={l}>{l}</option>)}</select>
-            {bulk.grade && bulk.lesson ? (
-              <>
-                <select aria-label="فصل گروهی" value={bulk.chapterId} onChange={(e) => setBulk({ ...bulk, chapterId: e.target.value, topicId: '' })} style={{ ...small, width: 'auto' }}><option value="">فصل</option>{chaptersOf(bulk.grade, bulk.lesson).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
-                {bulk.chapterId ? <select aria-label="مبحث گروهی" value={bulk.topicId} onChange={(e) => setBulk({ ...bulk, topicId: e.target.value })} style={{ ...small, width: 'auto' }}><option value="">مبحث</option>{chaptersOf(bulk.grade, bulk.lesson).find((c) => String(c.id) === bulk.chapterId)?.topics.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select> : null}
-              </>
-            ) : null}
-            <select aria-label="سطح گروهی" value={bulk.difficulty} onChange={(e) => setBulk({ ...bulk, difficulty: e.target.value })} style={{ ...small, width: 'auto' }}><option value="">سطح</option>{DIFFICULTIES.map((v) => <option key={v}>{v}</option>)}</select>
-            {fields.length ? <MultiFilter label="رشته" options={fields} value={bulk.fields} onChange={(v) => setBulk({ ...bulk, fields: v })} /> : null}
-            <input aria-label="منبع گروهی" list="pdf-sources" value={bulk.source} onChange={(e) => setBulk({ ...bulk, source: e.target.value })} placeholder="منبع (بنویس یا انتخاب کن)" maxLength={60} style={{ ...small, width: 200 }} />
-            <datalist id="pdf-sources">{qmeta.sources.map((x) => <option key={x} value={x} />)}</datalist>
-            <MultiFilter label="سال" options={qmeta.years} value={bulk.years} onChange={(v) => setBulk({ ...bulk, years: v })} labelOf={fa} />
-            <button onClick={applyBulk} disabled={!bulk.grade && !bulk.lesson && !bulk.difficulty && !bulk.fields.length && !bulk.source.trim() && !bulk.years.length} style={{ ...btnGhost, height: 32, opacity: !bulk.grade && !bulk.lesson && !bulk.difficulty && !bulk.fields.length && !bulk.source.trim() && !bulk.years.length ? 0.45 : 1 }}>اعمال روی {fa(visible.filter(({ q }) => q.inc).length)} سؤال</button>
-            <span style={{ flex: 1 }} />
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 12.5, color: '#6E5F6F' }}>کدوم سؤال‌ها به بانک برن:</span>
             <button onClick={() => setItems((xs) => { const on = new Set(visible.map(({ i }) => i)); return xs.map((x, j) => (on.has(j) ? { ...x, inc: true } : x)); })} style={{ ...linkBtn, height: 32 }}>انتخاب همه‌ی این فیلتر</button>
             <button onClick={() => setItems((xs) => { const on = new Set(visible.map(({ i }) => i)); return xs.map((x, j) => (on.has(j) ? { ...x, inc: false } : x)); })} style={{ ...linkBtn, height: 32 }}>هیچ‌کدوم</button>
           </div>

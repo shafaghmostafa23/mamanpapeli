@@ -179,6 +179,7 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
   const [modal, setModal] = useState<null | 'add' | 'xl' | 'pdf' | 'desc'>(null);
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [confirm, setConfirm] = useState<null | { all: boolean; n: number; ids: number[] }>(null);
+  const [editQ, setEditQ] = useState<AdminQuestionDTO | null>(null);
   const [metaEdit, setMetaEdit] = useState<null | { all: boolean; n: number; ids: number[] }>(null);
   const filterParams = useCallback(() => {
     const p = new URLSearchParams();
@@ -316,7 +317,12 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
               {isOpen ? (
                 <div style={{ padding: '0 20px 18px', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, animation: 'adIn .2s ease' }}>
                   <QPreview q={{ ...x, figureUrl: fig }} mark />
-                  {canBank ? <button onClick={() => setConfirm({ all: false, n: 1, ids: [x.id] })} style={{ ...btnGhost, height: 32, color: '#9A2E48' }}><Icon name="delete" size={17} />حذف این سؤال</button> : null}
+                  {canBank ? (
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                      <button onClick={() => setEditQ(x)} style={{ ...btnPrimary, height: 36 }}><Icon name="edit" size={18} />ویرایش این سؤال (متن، گزینه‌ها، پاسخ)</button>
+                      <button onClick={() => setConfirm({ all: false, n: 1, ids: [x.id] })} style={{ ...btnGhost, height: 36, color: '#9A2E48' }}><Icon name="delete" size={17} />حذف این سؤال</button>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -346,6 +352,7 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
           }}
         />
       ) : null}
+      {editQ ? <AddQuestion struct={struct} edit={editQ} onClose={() => setEditQ(null)} onDone={() => (setEditQ(null), load(), onChanged())} /> : null}
       {modal === 'add' ? <AddQuestion struct={struct} initGrade={f.g[0]} initLesson={f.l[0]} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
       {modal === 'desc' ? <DescModal struct={struct} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
       {modal === 'xl' ? <ExcelModal kind="questions" onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
@@ -552,11 +559,21 @@ function DescModal({ struct, onClose, onDone }: { struct: StructData; onClose: (
   );
 }
 
-function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struct: StructData; initGrade?: string; initLesson?: string; onClose: () => void; onDone: () => void }) {
+/** «سؤال جدید», and with `edit` the same form filled with a question of the bank («ویرایش این سؤال»). */
+function AddQuestion({ struct, initGrade, initLesson, edit, onClose, onDone }: { struct: StructData; initGrade?: string; initLesson?: string; edit?: AdminQuestionDTO; onClose: () => void; onDone: () => void }) {
   const { toast } = useAdmin();
-  const [a, setA] = useState({ kind: 'mcq' as 'mcq' | 'desc', grade: initGrade ?? 'یازدهم', lesson: initLesson ?? struct.lessons[0] ?? '', chapterId: '', topicId: '', text: '', o: ['', '', '', ''], k: null as number | null, list: '', src: '', years: [] as string[], diff: '', ans: '', exp: '', min: '5' });
+  const optStr = (o: OptionValue) => (Array.isArray(o) ? o[0] + '/' + o[1] : o);
+  const [a, setA] = useState(() =>
+    edit
+      ? {
+          kind: (edit.kind === 'desc' ? 'desc' : 'mcq') as 'mcq' | 'desc', grade: edit.grade, lesson: edit.lesson, chapterId: edit.chapterId ? String(edit.chapterId) : '', topicId: edit.topicId ? String(edit.topicId) : '',
+          text: edit.text, o: [0, 1, 2, 3].map((j) => (edit.options[j] != null ? optStr(edit.options[j]!) : '')), k: edit.kind === 'desc' ? null : edit.answer, list: edit.statements.join('\n'),
+          src: edit.source ?? '', years: edit.years ?? [], diff: edit.difficulty ?? '', ans: edit.answerText ?? '', exp: edit.explanation ?? '', min: edit.seconds ? String(Math.round(edit.seconds / 6) / 10) : '5',
+        }
+      : { kind: 'mcq' as 'mcq' | 'desc', grade: initGrade ?? 'یازدهم', lesson: initLesson ?? struct.lessons[0] ?? '', chapterId: '', topicId: '', text: '', o: ['', '', '', ''], k: null as number | null, list: '', src: '', years: [] as string[], diff: '', ans: '', exp: '', min: '5' },
+  );
   const desc = a.kind === 'desc';
-  const [fig, setFig] = useState<{ path: string; url: string } | null>(null);
+  const [fig, setFig] = useState<{ path: string; url: string } | null>(edit?.figureUrl ? { path: edit.figureUrl.replace(/^\/uploads\//, ''), url: edit.figureUrl } : null);
   const [err, setErr] = useState<string | null>(null);
   const upd = (o: Partial<typeof a>) => (setA({ ...a, ...o }), setErr(null));
   const node = struct.tree.find((n) => n.grade === a.grade && n.lesson === a.lesson);
@@ -573,12 +590,15 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
       if (a.k == null) return setErr('پاسخ صحیح رو با زدن روی شماره‌ی گزینه مشخص کن.');
     }
     try {
-      await post('/questions', {
+      const body = {
         kind: a.kind, grade: a.grade, lesson: a.lesson, chapterId: a.chapterId ? +a.chapterId : null, topicId: a.topicId ? +a.topicId : null,
         text: a.text.trim(), statements, options: desc ? [] : a.o.map((x) => x.trim()), answer: desc ? null : a.k, source: a.src.trim() || null, years: a.years, difficulty: a.diff || null, figure: fig?.path ?? null,
         explanation: desc ? null : a.exp.trim() || null, answerText: desc ? a.ans.trim() : null, seconds: desc ? Math.round(mins * 60) : null,
-      });
-      toast('سؤال به بانک اضافه شد');
+        ...(edit ? { cols: edit.cols } : {}),
+      };
+      if (edit) await put('/questions/' + edit.id, body);
+      else await post('/questions', body);
+      toast(edit ? 'تغییرات سؤال ذخیره شد' : 'سؤال به بانک اضافه شد');
       onDone();
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : 'یه مشکلی پیش اومد.');
@@ -598,7 +618,13 @@ function AddQuestion({ struct, initGrade, initLesson, onClose, onDone }: { struc
     }
   };
   return (
-    <Dialog title="سؤال جدید" width={980} onClose={onClose} err={err} footer={<><button onClick={onClose} style={btnGhost}>انصراف</button><button onClick={save} style={btnPrimary}>افزودن به بانک</button></>}>
+    <Dialog title={edit ? 'ویرایش سؤال' : 'سؤال جدید'} width={980} onClose={onClose} err={err} footer={<><button onClick={onClose} style={btnGhost}>انصراف</button><button onClick={save} style={btnPrimary}>{edit ? 'ذخیره‌ی تغییرات' : 'افزودن به بانک'}</button></>}>
+      {edit?.usage ? (
+        <div style={{ display: 'flex', gap: 8, padding: '10px 12px', borderRadius: 12, background: 'rgba(201,122,26,.1)', color: '#7A4A0E', fontSize: 13, lineHeight: 1.8 }}>
+          <Icon name="info" size={19} style={{ flex: 'none', marginTop: 3 }} />
+          <span>این سؤال تا حالا توی {fa(edit.usage)} آزمون اومده. نمره‌ی اون آزمون‌ها عوض نمی‌شه، ولی دانش‌آموز توی «مرور پاسخ‌ها» متن و پاسخ جدید رو می‌بینه.</span>
+        </div>
+      ) : null}
       <div style={{ display: 'flex', gap: 20, alignItems: 'flex-start', flexWrap: 'wrap' }}>
         <div style={{ flex: 1, minWidth: 320, display: 'flex', flexDirection: 'column', gap: 14 }}>
           <Labeled text="نوع سؤال *">
