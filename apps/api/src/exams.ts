@@ -30,7 +30,7 @@ import { bad, notFound } from './core.ts';
 import { Q_SELECT, getSetting, pointsConfig, questionDTO, type QuestionRow } from './repo.ts';
 
 export const MIN_TIME = 300;
-export const MAX_COUNT = 50;
+export const MAX_COUNT = 300;
 
 const BASE = `FROM questions q JOIN lessons l ON l.id = q.lesson_id LEFT JOIN chapters c ON c.id = q.chapter_id LEFT JOIN topics t ON t.id = q.topic_id`;
 const IN = (n: number) => Array(n).fill('?').join(',');
@@ -255,10 +255,9 @@ export function buildExam(db: DB, studentId: number, b: BuildExamBody): number {
   const name = (b.name ?? '').trim();
   if (!name) errs.name = 'یه اسم برای آزمونت بنویس.';
   else if (name.length > 40) errs.name = 'نام آزمون حداکثر ۴۰ کاراکتره.';
-  if (!(b.goal ?? '').trim()) errs.goal = 'هدفت از این آزمون چیه؟ یه جمله کافیه.';
   if (!b.lessons?.length) errs.lesson = 'حداقل یه درس انتخاب کن.';
   if (!b.grades?.length) errs.grade = 'حداقل یه مقطع لازمه';
-  if (!(Number.isInteger(b.count) && b.count >= 1 && b.count <= MAX_COUNT)) errs.count = 'تعداد سؤال باید بین ۱ و ۵۰ باشه.';
+  if (!(Number.isInteger(b.count) && b.count >= 1 && b.count <= MAX_COUNT)) errs.count = 'تعداد سؤال باید بین ۱ و ۳۰۰ باشه.';
   if (Object.keys(errs).length) throw bad(Object.values(errs)[0]!, errs);
   const kind: ExamKind = b.kind === 'desc' ? 'desc' : 'mcq';
   const mode = kind === 'mcq' && b.mode === 'practice' ? 'practice' : 'timed';
@@ -287,7 +286,7 @@ export function buildExam(db: DB, studentId: number, b: BuildExamBody): number {
         kind,
         mode,
         name,
-        b.goal.trim(),
+        (b.goal ?? '').trim(),
         gradeLabel(grades),
         JSON.stringify(grades),
         JSON.stringify(per.map((p) => lessonLabel(p.lesson))),

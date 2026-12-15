@@ -76,7 +76,7 @@ export function Prep() {
         </View>
         <CloseBtn onPress={() => set({ sheet: null })} />
       </View>
-      <T s={13} c={C.text2} lh={1.8} style={{ marginTop: 10 }}>{ex.gradeLabel} · {ex.lessons.join('، ')} {tr(' · هدف: ')}{ex.goal}</T>
+      <T s={13} c={C.text2} lh={1.8} style={{ marginTop: 10 }}>{ex.gradeLabel} · {ex.lessons.join('، ')}{ex.goal ? tr(' · هدف: ') + ex.goal : ''}</T>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
         {chips.map((c) => (
           <View key={c} style={{ backgroundColor: 'rgba(194,49,116,.09)', paddingVertical: 4, paddingHorizontal: 10, borderRadius: 8 }}>

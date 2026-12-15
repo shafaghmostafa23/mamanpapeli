@@ -686,3 +686,17 @@ test('answer key cells: the forms ChatGPT and people write', () => {
   const rows = parseCSV('﻿شماره سؤال,پاسخ,پاسخ تشریحی\n1,ب,"گزینه ۲ صحیح است.\nدلیل"\n');
   assert.deepEqual(rows[1], ['1', 'ب', 'گزینه ۲ صحیح است.\nدلیل']);
 });
+
+test('exam builder: description is optional; up to 300 questions', async () => {
+  const t = await login('09123456789');
+  const body = (goal: string, count: number) => ({ name: 'آزمون', goal, grades: ['یازدهم'], lessons: ['زیست‌شناسی'], count });
+  // the description is never the reason for a refusal
+  const noGoal = await call('POST', '/exams', body('', 5), t);
+  assert.ok(noGoal.status === 200 || !noGoal.body.fields?.goal, JSON.stringify(noGoal.body));
+  // 300 passes the size check (it may still lack questions); 301 does not
+  const big = await call('POST', '/exams', body('', 300), t);
+  assert.ok(big.status === 200 || !/۳۰۰/.test(big.body.message), JSON.stringify(big.body));
+  const tooBig = await call('POST', '/exams', body('', 301), t);
+  assert.equal(tooBig.status, 400);
+  assert.match(tooBig.body.message, /۳۰۰/);
+});

@@ -49,12 +49,15 @@ interface B {
 }
 const P0: Per = { chapters: [], topics: [], diff: [] };
 
+/** most questions in one exam (the API's MAX_COUNT) */
+const MAX_Q = 300;
+
 export function Builder() {
   const { s, set, toast, tx, startLoading, pointsCfg, withBusy } = useApp();
   const activeGrades = (s.config?.grades?.length ? s.config.grades : [...GRADES]).filter((g) => (GRADES as readonly string[]).includes(g));
   const g0 = s.me && activeGrades.includes(s.me.grade) ? s.me.grade : activeGrades[activeGrades.length - 1]!;
   const kinds = s.config?.kinds ?? { mcq: 1, desc: 1 };
-  const [b, setB] = useState<B>({ step: 1, kind: null, mode: null, name: '', goal: '', grades: [g0], lessons: [], per: {}, src: [], year: [], count: 10 });
+  const [b, setB] = useState<B>({ step: 1, kind: null, mode: null, name: '', goal: '', grades: [g0], lessons: [], per: {}, src: [], year: [], count: 30 });
   const [err, setErr] = useState<Record<string, string | undefined>>({});
   const [av, setAv] = useState<AvailabilityResponse | null>(null);
   const [open, setOpen] = useState<string | null>(null); // expanded lesson in step 4
@@ -97,7 +100,6 @@ export function Builder() {
     if (b.step === 2) {
       if (!b.name.trim()) e.name = tr('یه اسم برای آزمونت بنویس.');
       else if (b.name.trim().length > 40) e.name = tr('نام آزمون حداکثر ۴۰ کاراکتره.');
-      if (!b.goal.trim()) e.goal = tr('هدفت از این آزمون چیه؟ یه جمله کافیه.');
     }
     if (b.step === 3 && !b.lessons.length) e.lesson = tr('حداقل یه درس انتخاب کن.');
     if (Object.keys(e).length) return setErr(e);
@@ -165,7 +167,7 @@ export function Builder() {
     ['نوع', desc ? 'تشریحی' : b.mode === 'practice' ? 'تستی · بدون زمان (آموزشی)' : 'تستی · زمان‌دار'],
     ['نام آزمون', b.name.trim() || '—'],
     ['مقطع', combo ? COMBO_GRADE : b.grades.join('، ')],
-    ...b.lessons.map((l) => [l, perSummary(l)] as [string, string]),
+    ...b.lessons.map((l) => [lessonLabel(l), perSummary(l)] as [string, string]),
     ['زمان استاندارد', (desc ? '≈ ' : '') + dur(std)],
   ];
   if (fparts.length) summary.push(['فیلترها', fparts.join(' · ')]);
@@ -262,7 +264,7 @@ export function Builder() {
                 <T s={12} c={C.muted}>{fa(b.name.length)} {tr(' / ۴۰')}</T>
               </View>
             </View>
-            <Field label={<T s={13} w={600} c={C.text2}>{tr('توضیح آزمون ')}<T s={13} c={C.muted}>{tr('(برای خودت)')}</T></T>} error={err.goal}>
+            <Field label={<T s={13} w={600} c={C.text2}>{tr('توضیح آزمون ')}<T s={13} c={C.muted}>{tr('(اختیاری · برای خودت)')}</T></T>} error={err.goal}>
               <Input value={b.goal} onChangeText={(v) => (upd({ goal: v }), setErr({}))} maxLength={200} multiline placeholder={tr('مثلاً آمادگی برای امتحان کلاسی شنبه')} style={{ backgroundColor: '#fff' }} error={!!err.goal} />
             </Field>
           </>
@@ -447,18 +449,18 @@ export function Builder() {
         {b.step === 5 ? (
           <>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 24, paddingVertical: 8 }}>
-              <Press accessibilityLabel="کم کردن" onPress={() => upd({ count: Math.max(1, b.count - 1) })} style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', opacity: b.count <= 1 ? 0.4 : 1, ...shadow(4, 14, 'rgb(110,60,100)', 0.08) }}>
+              <Press accessibilityLabel="کم کردن" onPress={() => upd({ count: Math.max(1, Math.ceil(b.count / 10) * 10 - 10) })} style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', opacity: b.count <= 1 ? 0.4 : 1, ...shadow(4, 14, 'rgb(110,60,100)', 0.08) }}>
                 <Icon name="remove" size={24} />
               </Press>
               <View style={{ alignItems: 'center', minWidth: 90 }}>
                 <T s={46} w={800} lh={1.1} c={short ? C.errText : C.ink}>{fa(b.count)}</T>
                 <T s={12} c={C.text2}>{tr('سؤال')}</T>
               </View>
-              <Press accessibilityLabel="زیاد کردن" onPress={() => upd({ count: Math.min(50, b.count + 1) })} style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', opacity: b.count >= 50 ? 0.4 : 1, ...shadow(4, 14, 'rgb(110,60,100)', 0.08) }}>
+              <Press accessibilityLabel="زیاد کردن" onPress={() => upd({ count: Math.min(MAX_Q, Math.floor(b.count / 10) * 10 + 10) })} style={{ width: 48, height: 48, borderRadius: 24, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', opacity: b.count >= MAX_Q ? 0.4 : 1, ...shadow(4, 14, 'rgb(110,60,100)', 0.08) }}>
                 <Icon name="add" size={24} />
               </Press>
             </View>
-            <Seg items={[5, 10, 20, 30].map((n) => [String(n), fa(n)] as [string, string])} value={String(b.count)} onChange={(v) => upd({ count: +v })} size={13.5} />
+            <Seg items={[30, 100, 200, 300].map((n) => [String(n), fa(n)] as [string, string])} value={String(b.count)} onChange={(v) => upd({ count: +v })} size={13.5} />
             {short ? (
               <View style={{ borderRadius: 18, backgroundColor: 'rgba(242,160,180,.22)', padding: 14 }}>
                 <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
