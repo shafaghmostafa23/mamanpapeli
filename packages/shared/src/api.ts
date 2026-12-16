@@ -56,6 +56,31 @@ export interface AppConfig {
   texts: Record<string, string>;
   /** how many questions of each kind the bank has */
   kinds: Record<ExamKind, number>;
+  /** student sign-up: «open» (anyone signs up) or «approval» (name + phone, then an admin approves) */
+  signupMode: SignupMode;
+}
+export type SignupMode = 'open' | 'approval';
+/**
+ * Where a phone number stands (sign-in and approval sign-up):
+ * active = has an account (password) · approved = may finish sign-up (set a password) ·
+ * pending = waiting for an admin · rejected = refused · none = unknown number
+ */
+export type PhoneState = 'active' | 'approved' | 'pending' | 'rejected' | 'none';
+/** Admin → «درخواست‌های عضویت»: a sign-up request, or a student an admin added before they signed up. */
+export interface StudentRequestDTO {
+  id: number;
+  name: string;
+  phone: string;
+  status: 'pending' | 'approved' | 'rejected';
+  /** app = the student asked from the app · admin = added by the team */
+  origin: 'app' | 'admin';
+  grade: string | null;
+  field: string | null;
+  mentorId: number | null;
+  mentorName: string | null;
+  createdAt: string;
+  decidedAt: string | null;
+  deciderName: string | null;
 }
 export interface LessonInfo extends LessonSettings { name: string; fields: string[] }
 

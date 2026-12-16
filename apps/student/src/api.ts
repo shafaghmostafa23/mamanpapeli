@@ -3,6 +3,8 @@ import { Platform } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import type {
   AppConfig,
+  PhoneState,
+  SignupMode,
   AvailabilityQuery,
   AvailabilityResponse,
   AuthResponse,
@@ -92,6 +94,13 @@ export const api = {
   signup: (b: { name: string; phone: string; password: string; password2: string; birth: JDate | null; grade: string; field: string }) =>
     req<AuthResponse<StudentProfile>>('POST', '/auth/signup', b),
   login: (phone: string, password: string) => req<AuthResponse<StudentProfile>>('POST', '/auth/login', { phone, password }),
+  /** approval sign-up: where a number stands (has an account / may finish sign-up / waiting / refused / unknown) */
+  phone: (phone: string) => req<{ state: PhoneState; mode: SignupMode; name?: string; grade?: string | null; field?: string | null }>('POST', '/auth/phone', { phone }),
+  /** approval sign-up: name + phone; an admin approves */
+  request: (name: string, phone: string) => req<{ state: PhoneState }>('POST', '/auth/request', { name, phone }),
+  /** an approved number finishes sign-up */
+  complete: (b: { phone: string; name: string; password: string; password2: string; birth: JDate | null; grade: string; field: string }) =>
+    req<AuthResponse<StudentProfile>>('POST', '/auth/complete', b),
   me: () => req<StudentProfile>('GET', '/me'),
   meConfig: () => req<AppConfig>('GET', '/me/config'),
   avatarCrop: (c: AvatarCrop) => req<StudentProfile>('PUT', '/me/avatar-crop', c),

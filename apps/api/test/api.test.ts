@@ -700,3 +700,78 @@ test('exam builder: description is optional; up to 300 questions', async () => {
   assert.equal(tooBig.status, 400);
   assert.match(tooBig.body.message, /۳۰۰/);
 });
+
+test('approval sign-up: request → admin approves / adds → student finishes sign-up; switchable', async () => {
+  const owner = await login('09121234567', true);
+  const cfg0 = (await call('GET', '/config')).body as { fields: string[]; signupGrades: string[] };
+  const F = cfg0.fields[0]!, G = cfg0.signupGrades[0]!;
+  const profile = { password: 'abcd1234', password2: 'abcd1234', birth: { y: 1387, m: 5, d: 6 }, grade: G, field: F };
+  // a Member can't switch the mode or see requests
+  const member = await login('09353334455', true);
+  assert.equal((await call('PUT', '/admin/signup-mode', { mode: 'approval' }, member)).status, 403);
+  assert.equal((await call('PUT', '/admin/signup-mode', { mode: 'approval' }, owner)).status, 200);
+  assert.equal((await call('GET', '/config')).body.signupMode, 'approval');
+  assert.equal((await call('GET', '/admin/student-requests', undefined, member)).status, 403);
+
+  // the old sign-up form is closed
+  assert.equal((await call('POST', '/auth/signup', { name: 'کسی', phone: '09350000001', ...profile })).status, 403);
+  // unknown number → ask; waits for an admin
+  assert.equal((await call('POST', '/auth/phone', { phone: '09350000001' })).body.state, 'none');
+  const ask = await call('POST', '/auth/request', { name: 'مریم جدید', phone: '۰۹۳۵۰۰۰۰۰۰۱' });
+  assert.equal(ask.body.state, 'pending');
+  assert.equal((await call('POST', '/auth/phone', { phone: '09350000001' })).body.state, 'pending');
+  assert.equal((await call('POST', '/auth/complete', { phone: '09350000001', ...profile })).status, 403, 'not approved yet');
+  assert.equal((await call('GET', '/admin/student-requests/count', undefined, owner)).body.pending, 1);
+  // the leads were told
+  const bell = await call('GET', '/admin/notifications', undefined, owner);
+  assert.ok(JSON.stringify(bell.body).includes('درخواست عضویت'));
+
+  // admin approves → the number finishes sign-up (password etc.) → signed in
+  const list = (await call('GET', '/admin/student-requests', undefined, owner)).body as { id: number; phone: string; status: string }[];
+  const rq = list.find((x) => x.phone === '09350000001')!;
+  assert.equal(rq.status, 'pending');
+  assert.equal((await call('POST', `/admin/student-requests/${rq.id}/approve`, {}, owner)).status, 200);
+  const ph = (await call('POST', '/auth/phone', { phone: '09350000001' })).body;
+  assert.equal(ph.state, 'approved');
+  assert.equal(ph.name, 'مریم جدید');
+  assert.equal((await call('POST', '/auth/complete', { phone: '09350000001', ...profile, password2: 'x' })).status, 400);
+  const done = await call('POST', '/auth/complete', { phone: '09350000001', ...profile });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.equal(done.body.user.name, 'مریم جدید');
+  assert.equal((await call('POST', '/auth/phone', { phone: '09350000001' })).body.state, 'active');
+  assert.equal((await call('POST', '/auth/login', { phone: '09350000001', password: 'abcd1234' })).status, 200);
+  assert.equal((await call('POST', '/auth/complete', { phone: '09350000001', ...profile })).status, 400, 'only once');
+
+  // admin adds a student ahead of time (with a mentor) → straight to finishing sign-up
+  const mentors = (await call('GET', '/admin/mentors', undefined, owner)).body as { id: number; name: string }[];
+  const add = await call('POST', '/admin/student-requests', { name: 'علی پیش‌ثبت', phone: '09350000002', grade: G, field: F, mentorId: mentors[1]!.id }, owner);
+  assert.equal(add.status, 200);
+  assert.equal(add.body.status, 'approved');
+  assert.equal(add.body.origin, 'admin');
+  const pre = (await call('POST', '/auth/phone', { phone: '09350000002' })).body;
+  assert.deepEqual([pre.state, pre.grade], ['approved', G]);
+  // «ثبت‌نام» with an added number says so instead of waiting
+  assert.equal((await call('POST', '/auth/request', { name: 'علی', phone: '09350000002' })).body.state, 'approved');
+  const ali = await call('POST', '/auth/complete', { phone: '09350000002', ...profile });
+  assert.equal(ali.status, 200);
+  assert.equal(ali.body.user.mentor.name, mentors[1]!.name);
+  // an existing student can't be added again
+  assert.equal((await call('POST', '/admin/student-requests', { name: 'تکراری', phone: '09350000002' }, owner)).status, 400);
+
+  // a list at once: bad lines are reported, not added
+  const bulk = await call('POST', '/admin/student-requests/bulk', { text: 'رضا یک، 09350000003\n۰۹۳۵۰۰۰۰۰۰۴\tنگار دو\nبدون شماره\n09350000002 علی پیش‌ثبت' }, owner);
+  assert.equal(bulk.body.added, 2);
+  assert.deepEqual(bulk.body.skipped.map((x: { line: number }) => x.line), [3, 4]);
+  assert.equal((await call('POST', '/auth/phone', { phone: '09350000004' })).body.name, 'نگار دو');
+
+  // rejected: asking again doesn't reopen it
+  await call('POST', '/auth/request', { name: 'رد شده', phone: '09350000005' });
+  const r5 = ((await call('GET', '/admin/student-requests', undefined, owner)).body as { id: number; phone: string }[]).find((x) => x.phone === '09350000005')!;
+  await call('POST', `/admin/student-requests/${r5.id}/reject`, {}, owner);
+  assert.equal((await call('POST', '/auth/request', { name: 'رد شده', phone: '09350000005' })).body.state, 'rejected');
+
+  // back to open: the old form works again
+  await call('PUT', '/admin/signup-mode', { mode: 'open' }, owner);
+  assert.equal((await call('POST', '/auth/request', { name: 'کسی', phone: '09350000006' })).status, 400);
+  assert.equal((await call('POST', '/auth/signup', { name: 'آزاد ثبت', phone: '09350000006', ...profile })).status, 200);
+});

@@ -113,6 +113,8 @@ export function Onboarding() {
 export function Auth({ openBirth, birth }: { openBirth: () => void; birth: JDate | null }) {
   const { s, set, go, signedIn } = useApp();
   const isS = s.authMode === 'signup';
+  // «approval»: sign-up = name + phone (an admin approves); sign-in starts with the phone number
+  const approval = s.config?.signupMode === 'approval';
   // grades and fields come from the admin (Bank → Structure)
   const grades = s.config?.signupGrades?.length ? s.config.signupGrades : [...GRADES, GRADUATE];
   const fields = s.config?.fields?.length ? s.config.fields : DEFAULT_FIELDS;
@@ -122,21 +124,84 @@ export function Auth({ openBirth, birth }: { openBirth: () => void; birth: JDate
   const [err, setErr] = useState<Record<string, string | undefined>>({});
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState(false);
+  // approval mode: phone → password (has an account) / complete (approved number) ; note = a status card
+  const [step, setStep] = useState<'phone' | 'pass' | 'complete'>('phone');
+  const [note, setNote] = useState<null | 'sent' | 'pending' | 'rejected' | 'none' | 'exists'>(null);
   const upd = (k: keyof typeof f) => (v: string) => {
     setF((x) => ({ ...x, [k]: v }));
     setErr((e) => ({ ...e, [k]: undefined }));
+    if (k === 'phone') (setNote(null), approval && !isS && step !== 'complete' && setStep('phone'));
   };
   useEffect(() => setErr((e) => ({ ...e, birth: undefined })), [birth]);
-  const submit = async () => {
+  const phoneErr = (ph: string) => (!ph ? tr('شماره موبایل رو وارد کن.') : !/^09\d{9}$/.test(ph) ? tr('شماره باید ۱۱ رقم باشه و با ۰۹ شروع بشه.') : null);
+  const profileErr = (e: Record<string, string>) => {
+    if (f.pass.length < 8) e.pass = tr('رمز عبور باید حداقل ۸ کاراکتر باشه.');
+    if (f.pass2 !== f.pass) e.pass2 = tr('تکرار رمز با رمز عبور یکی نیست.');
+    if (!birth) e.birth = tr('تاریخ تولدت رو انتخاب کن.');
+  };
+  const fail = (x: unknown) => {
+    if (x instanceof ApiError && x.fields) setErr(x.fields);
+    else setErr({ [approval && step === 'phone' ? 'phone' : 'pass']: x instanceof ApiError ? x.message : tr('یه مشکلی پیش اومد.') });
+  };
+  // an approved number: finish sign-up with what the admin already filled in
+  const toComplete = (r: { name?: string; grade?: string | null; field?: string | null }) => {
+    setF((x) => ({ ...x, name: x.name || r.name || '', grade: r.grade || x.grade, field: r.field || x.field }));
+    set({ authMode: 'login' });
+    setStep('complete');
+    setNote(null);
+  };
+  const submitApproval = async (ph: string) => {
+    if (isS) {
+      const e: Record<string, string> = {};
+      if (f.name.trim().length < 3) e.name = tr('نام و نام خانوادگیت رو کامل بنویس.');
+      const pe = phoneErr(ph);
+      if (pe) e.phone = pe;
+      if (Object.keys(e).length) return setErr(e);
+      const r = await api.request(f.name.trim(), ph);
+      if (r.state === 'approved') return toComplete(await api.phone(ph));
+      setNote(r.state === 'active' ? 'exists' : r.state === 'rejected' ? 'rejected' : 'sent');
+      return;
+    }
+    if (step === 'phone') {
+      const pe = phoneErr(ph);
+      if (pe) return setErr({ phone: pe });
+      const r = await api.phone(ph);
+      if (r.state === 'active') return setStep('pass');
+      if (r.state === 'approved') return toComplete(r);
+      setNote(r.state === 'none' ? 'none' : r.state === 'rejected' ? 'rejected' : 'pending');
+      return;
+    }
+    if (step === 'pass') {
+      if (!f.pass) return setErr({ pass: tr('رمز عبور رو وارد کن.') });
+      const r = await api.login(ph, f.pass);
+      return signedIn(r.token, r.user, false);
+    }
     const e: Record<string, string> = {};
+    if (f.name.trim().length < 3) e.name = tr('نام و نام خانوادگیت رو کامل بنویس.');
+    profileErr(e);
+    if (Object.keys(e).length) return setErr(e);
+    const r = await api.complete({ phone: ph, name: f.name.trim(), password: f.pass, password2: f.pass2, birth, grade, field });
+    await signedIn(r.token, r.user, true);
+  };
+  const submit = async () => {
     const ph = en(f.phone).replace(/\s/g, '');
+    if (approval) {
+      setBusy(true);
+      try {
+        await submitApproval(ph);
+      } catch (x) {
+        fail(x);
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    const e: Record<string, string> = {};
     if (isS && f.name.trim().length < 3) e.name = tr('نام و نام خانوادگیت رو کامل بنویس.');
-    if (!ph) e.phone = tr('شماره موبایل رو وارد کن.');
-    else if (!/^09\d{9}$/.test(ph)) e.phone = tr('شماره باید ۱۱ رقم باشه و با ۰۹ شروع بشه.');
+    const pe = phoneErr(ph);
+    if (pe) e.phone = pe;
     if (!f.pass) e.pass = tr('رمز عبور رو وارد کن.');
-    else if (isS && f.pass.length < 8) e.pass = tr('رمز عبور باید حداقل ۸ کاراکتر باشه.');
-    if (isS && f.pass2 !== f.pass) e.pass2 = tr('تکرار رمز با رمز عبور یکی نیست.');
-    if (isS && !birth) e.birth = tr('تاریخ تولدت رو انتخاب کن.');
+    else if (isS) profileErr(e);
     if (Object.keys(e).length) return setErr(e);
     setBusy(true);
     try {
@@ -145,8 +210,7 @@ export function Auth({ openBirth, birth }: { openBirth: () => void; birth: JDate
         : await api.login(ph, f.pass);
       await signedIn(r.token, r.user, isS);
     } catch (x) {
-      if (x instanceof ApiError && x.fields) setErr(x.fields);
-      else setErr({ pass: x instanceof ApiError ? x.message : tr('یه مشکلی پیش اومد.') });
+      fail(x);
     } finally {
       setBusy(false);
     }
@@ -154,35 +218,81 @@ export function Auth({ openBirth, birth }: { openBirth: () => void; birth: JDate
   const tab = (mode: 'login' | 'signup') => {
     set({ authMode: mode });
     setErr({});
+    setNote(null);
+    setStep('phone');
   };
+  const completing = approval && step === 'complete';
+  // which fields this screen shows
+  const showName = isS || completing;
+  const showPass = approval ? !isS && step !== 'phone' : true;
+  const showProfile = approval ? completing : isS;
+  const title = completing ? tr('ثبت‌نامت رو کامل کن') : isS ? (approval ? tr('درخواست عضویت') : tr('حساب جدید بساز')) : tr('خوش برگشتی');
+  const sub = completing
+    ? tr('شماره‌ات تأیید شده؛ رمز و چند تا اطلاعات ساده و تمومه.')
+    : isS
+      ? (approval ? tr('اسم و شماره‌ات رو بفرست؛ وقتی تیم مامان پاپلی تأیید کرد، با همین شماره وارد می‌شی.') : tr('چند تا اطلاعات ساده و آماده‌ای.'))
+      : approval && step === 'phone' ? tr('شماره موبایلت رو بزن.') : tr('با شماره موبایل و رمز عبورت وارد شو.');
+  const cta = busy ? tr('کمی صبر کن…') : completing ? tr('ساخت حساب') : isS ? (approval ? tr('ارسال درخواست') : tr('ثبت‌نام')) : approval && step === 'phone' ? tr('ادامه') : tr('ورود');
+  const sup = s.config?.support;
+  const cards = {
+    sent: ['hourglass_top', C.lilacDeep, 'rgba(218,191,234,.35)', tr('درخواستت ثبت شد'), tr('وقتی تیم مامان پاپلی تأییدت کرد، از «ورود» با همین شماره وارد شو و رمزت رو بساز.'), null],
+    pending: ['hourglass_top', C.lilacDeep, 'rgba(218,191,234,.35)', tr('هنوز منتظر تأییدی'), tr('درخواستت ثبت شده و هنوز تأیید نشده. وقتی تأیید شد، همین‌جا با شماره‌ات وارد شو و رمزت رو بساز.'), null],
+    rejected: ['block', '#9A2E48', 'rgba(242,160,180,.22)', tr('درخواستت تأیید نشد'), tr('اگه فکر می‌کنی اشتباه شده، به پشتیبانی پیام بده') + (sup?.tg ? tr(' (تلگرام: @') + sup.tg + ')' : '') + '.', null],
+    none: ['person_search', '#8A5A10', 'rgba(254,236,200,.6)', tr('این شماره هنوز ثبت نشده'), tr('اول با همین شماره درخواست عضویت بفرست.'), [tr('درخواست عضویت با همین شماره'), () => tab('signup')]],
+    exists: ['verified', C.mintDeep, 'rgba(187,231,225,.45)', tr('با این شماره قبلاً ثبت‌نام کردی'), tr('از «ورود» با شماره و رمزت وارد شو.'), [tr('رفتن به ورود'), () => (tab('login'), setStep('pass'))]],
+  } as const;
+  const card = note ? cards[note] : null;
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 6, paddingHorizontal: 20 }}>
-        <RoundBtn onPress={() => go('splash')} />
+        <RoundBtn onPress={() => (completing ? (setStep('phone'), setNote(null)) : go('splash'))} />
         <Logo kind="auth" />
       </View>
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingTop: 18, paddingHorizontal: 24, paddingBottom: 20 }} keyboardShouldPersistTaps="handled">
-        <T s={27} w={800} style={{ letterSpacing: -0.3 }}>{isS ? tr('حساب جدید بساز') : tr('خوش برگشتی')}</T>
-        <T s={14.5} c={C.text2} lh={1.8} style={{ marginTop: 4 }}>{isS ? tr('چند تا اطلاعات ساده و آماده‌ای.') : tr('با شماره موبایل و رمز عبورت وارد شو.')}</T>
-        <Seg items={[['login', tr('ورود')], ['signup', tr('ثبت‌نام')]]} value={s.authMode} onChange={tab} h={38} size={14} style={{ marginTop: 22 }} />
+        <T s={27} w={800} style={{ letterSpacing: -0.3 }}>{title}</T>
+        <T s={14.5} c={C.text2} lh={1.8} style={{ marginTop: 4 }}>{sub}</T>
+        {completing ? null : <Seg items={[['login', tr('ورود')], ['signup', approval ? tr('درخواست عضویت') : tr('ثبت‌نام')]]} value={s.authMode} onChange={tab} h={38} size={14} style={{ marginTop: 22 }} />}
         <View style={{ gap: 14, marginTop: 20 }}>
-          {isS ? (
+          {showName ? (
             <Field label={tr('نام و نام خانوادگی')} error={err.name}>
               <Input value={f.name} onChangeText={upd('name')} placeholder={tr('مثلاً نازنین رحیمی')} error={!!err.name} />
             </Field>
           ) : null}
           <Field label={tr('شماره موبایل')} error={err.phone}>
-            <Input value={f.phone} onChangeText={upd('phone')} inputMode="numeric" maxLength={11} placeholder={tr('۰۹۱۲۳۴۵۶۷۸۹')} ltr size={16} w={500} error={!!err.phone} style={{ letterSpacing: 0.5 }} />
+            {completing ? (
+              <View style={{ height: 52, borderRadius: 14, backgroundColor: 'rgba(42,31,45,.04)', paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <T s={16} w={600} style={{ writingDirection: 'ltr' }}>{f.phone}</T>
+                <Icon name="verified" size={20} color={C.mintDeep} />
+              </View>
+            ) : (
+              <Input value={f.phone} onChangeText={upd('phone')} inputMode="numeric" maxLength={11} placeholder={tr('۰۹۱۲۳۴۵۶۷۸۹')} ltr size={16} w={500} error={!!err.phone} style={{ letterSpacing: 0.5 }} />
+            )}
           </Field>
-          <Field label={tr('رمز عبور')} error={err.pass}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', height: 52, borderRadius: 14, backgroundColor: 'rgba(255,255,255,.75)', borderWidth: 1, borderColor: err.pass ? C.errRing : 'rgba(42,31,45,.07)', paddingRight: 16, paddingLeft: 6 }}>
-              <Input value={f.pass} onChangeText={upd('pass')} secureTextEntry={!show} placeholder={tr('حداقل ۸ کاراکتر')} style={{ flex: 1, borderWidth: 0, backgroundColor: 'transparent', paddingHorizontal: 0, height: 50 }} />
-              <Pressable onPress={() => setShow(!show)} style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name={show ? 'visibility_off' : 'visibility'} size={20} color={C.muted} />
-              </Pressable>
+          {card ? (
+            <View style={{ flexDirection: 'row', gap: 10, padding: 14, borderRadius: 18, backgroundColor: card[2] }}>
+              <Icon name={card[0]} size={22} color={card[1]} />
+              <View style={{ flex: 1, gap: 4 }}>
+                <T s={15} w={800} c={card[1]}>{card[3]}</T>
+                <T s={13.5} c={C.body2} lh={1.85}>{card[4]}</T>
+                {card[5] ? (
+                  <Press onPress={card[5][1]} style={{ alignSelf: 'flex-start', marginTop: 6, height: 38, paddingHorizontal: 14, borderRadius: 19, backgroundColor: '#fff', justifyContent: 'center' }}>
+                    <T s={13.5} w={700} c={C.pinkDark}>{card[5][0]}</T>
+                  </Press>
+                ) : null}
+              </View>
             </View>
-          </Field>
-          {isS ? (
+          ) : null}
+          {showPass ? (
+            <Field label={completing ? tr('یه رمز عبور برای خودت بساز') : tr('رمز عبور')} error={err.pass}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', height: 52, borderRadius: 14, backgroundColor: 'rgba(255,255,255,.75)', borderWidth: 1, borderColor: err.pass ? C.errRing : 'rgba(42,31,45,.07)', paddingRight: 16, paddingLeft: 6 }}>
+                <Input value={f.pass} onChangeText={upd('pass')} secureTextEntry={!show} placeholder={tr('حداقل ۸ کاراکتر')} style={{ flex: 1, borderWidth: 0, backgroundColor: 'transparent', paddingHorizontal: 0, height: 50 }} />
+                <Pressable onPress={() => setShow(!show)} style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name={show ? 'visibility_off' : 'visibility'} size={20} color={C.muted} />
+                </Pressable>
+              </View>
+            </Field>
+          ) : null}
+          {showProfile ? (
             <>
               <Field label={tr('تکرار رمز عبور')} error={err.pass2}>
                 <Input value={f.pass2} onChangeText={upd('pass2')} secureTextEntry={!show} placeholder={tr('رمز رو دوباره بنویس')} error={!!err.pass2} />
@@ -206,15 +316,15 @@ export function Auth({ openBirth, birth }: { openBirth: () => void; birth: JDate
                 )}
               </Field>
             </>
-          ) : (
+          ) : !isS && showPass ? (
             <Press onPress={() => set({ sheet: 'forgot' })} style={{ alignSelf: 'flex-start', paddingVertical: 2 }}>
               <T s={13.5} w={600} c={C.lilacDeep}>{tr('رمز عبورت رو فراموش کردی؟')}</T>
             </Press>
-          )}
+          ) : null}
         </View>
       </ScrollView>
       <View style={{ paddingTop: 10, paddingHorizontal: 24, paddingBottom: 40 }}>
-        <PrimaryBtn label={busy ? tr('کمی صبر کن…') : isS ? tr('ثبت‌نام') : tr('ورود')} busy={busy} onPress={submit} disabled={busy} />
+        <PrimaryBtn label={cta} busy={busy} onPress={submit} disabled={busy || (isS && note != null && note !== 'none')} />
       </View>
     </View>
   );

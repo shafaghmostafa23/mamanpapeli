@@ -1,4 +1,5 @@
 import { migratePush } from './push.ts';
+import { migrateMembership } from './membership.ts';
 import { isCombinedName, normDifficulty } from '@mp/shared';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -287,6 +288,7 @@ export function openDb(file: string): DB {
   db.exec(SCHEMA);
   migrate(db);
   migratePush(db);
+  migrateMembership(db);
   return db;
 }
 

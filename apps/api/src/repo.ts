@@ -13,6 +13,7 @@ import {
   normDifficultyWeights,
   type AvatarCrop,
   type ExamKind,
+  type SignupMode,
   type Taxonomy,
   jText,
   parseJ,
@@ -46,6 +47,8 @@ export interface Settings {
   questionSources: string[];
   /** «سال سؤال» choices, newest first */
   questionYears: string[];
+  /** student sign-up: open, or only after an admin approves (see membership.ts) */
+  signupMode: SignupMode;
 }
 const SETTING_DEFAULTS: Settings = {
   support: { tg: 'mamanpapli_support', bale: 'mamanpapli' },
@@ -56,6 +59,7 @@ const SETTING_DEFAULTS: Settings = {
   formulaSnippets: {},
   questionSources: [...QUESTION_SOURCES],
   questionYears: DEFAULT_QUESTION_YEARS,
+  signupMode: 'open',
 };
 export function getSetting<K extends keyof Settings>(db: DB, key: K): Settings[K] {
   const r = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined;

@@ -17,7 +17,8 @@ import ocrRoutes from './routes/ocr.ts';
 import { failStaleJobs } from './ocr/jobs.ts';
 
 export async function buildApp(db: DB, cfg: Config, opts: { logger?: boolean } = {}) {
-  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1048576 });
+  // only nginx on this machine is trusted for the visitor's address (X-Forwarded-For): the API listens on localhost
+  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1048576, trustProxy: ['127.0.0.1', '::1'] });
   ensureDefaultAssets(db);
   failStaleJobs(db);
   const uploadsDir = path.resolve(cfg.uploadsDir);

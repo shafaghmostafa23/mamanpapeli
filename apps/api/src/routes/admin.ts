@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { allGroups, board, groupByKey, history, shortDate, weekRange } from '../competition.ts';
-import { ROLES, parseJ, type AdminStudentDTO } from '@mp/shared';
+import { ROLES, en, parseJ, type AdminStudentDTO } from '@mp/shared';
 import type { DB } from '../db.ts';
 import { j, nowIso } from '../db.ts';
 import {
@@ -21,10 +21,11 @@ import {
   type StudentRow,
   pw,
 } from '../core.ts';
-import { birthText, messageDTO, notify, requestDTO, staffDTO, uploadUrl, type MessageRow, type RequestRow, avatarCrop } from '../repo.ts';
+import { birthText, getSetting, messageDTO, notify, requestDTO, setSetting, signupGrades, staffDTO, uploadUrl, type MessageRow, type RequestRow, avatarCrop } from '../repo.ts';
 import { finishedExams, reviewDTO, studentPoints } from '../exams.ts';
 import { saveUpload } from '../uploads.ts';
 import { dropSubscription, leadStaff, notifyStaff, push, saveSubscription } from '../push.ts';
+import { REQUEST_SELECT, requestByPhone, studentRequestDTO, type RequestRow as MRow } from '../membership.ts';
 
 const access = z.object({ bank: z.enum(['none', 'view', 'full']), app: z.enum(['none', 'view', 'full']), team: z.enum(['none', 'view', 'full']) });
 
@@ -235,6 +236,96 @@ export default async function adminRoutes(app: FastifyInstance, { db, uploadsDir
     });
 
     // ---------- chat ----------
+    // ---------- membership (approval sign-up) ----------
+    const canMembers = (me: StaffCtx) => {
+      if (me.role === 'Member') throw forbidden('فقط ادمین‌ها درخواست‌های عضویت رو بررسی می‌کنن.');
+    };
+    r.get('/signup-mode', async () => ({ mode: getSetting(db, 'signupMode') }));
+    r.put('/signup-mode', async (req) => {
+      requireArea(req.staff!, 'team', 'full');
+      const { mode } = z.object({ mode: z.enum(['open', 'approval']) }).parse(req.body);
+      setSetting(db, 'signupMode', mode);
+      return { mode };
+    });
+    r.get('/student-requests', async (req) => {
+      canMembers(req.staff!);
+      const rows = db.prepare(`${REQUEST_SELECT} ORDER BY CASE r.status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 ELSE 2 END, r.id DESC`).all() as MRow[];
+      return rows.map(studentRequestDTO);
+    });
+    r.get('/student-requests/count', async (req) =>
+      ({ pending: req.staff!.role === 'Member' ? 0 : (db.prepare("SELECT COUNT(*) n FROM student_requests WHERE status = 'pending'").get() as { n: number }).n }),
+    );
+    const addOne = (me: StaffCtx, v: { name: string; phone: string; grade?: string | null; field?: string | null; mentorId?: number | null }) => {
+      const phone = normPhone(v.phone);
+      if (!phone) throw bad('شماره‌ی «' + v.phone + '» درست نیست (۱۱ رقم، با ۰۹).');
+      if (v.name.trim().length < 3) throw bad('اسم و فامیل رو کامل بنویس.');
+      if (db.prepare('SELECT 1 FROM students WHERE phone = ?').get(phone)) throw bad('شماره‌ی ' + phone + ' قبلاً دانش‌آموز اپه.');
+      const tx = getSetting(db, 'taxonomy');
+      const grade = v.grade && signupGrades(tx).includes(v.grade) ? v.grade : null;
+      const field = v.field && tx.fields.includes(v.field) ? v.field : null;
+      const mentor = v.mentorId ? (db.prepare("SELECT id FROM staff WHERE id = ? AND status = 'active'").get(v.mentorId) as { id: number } | undefined)?.id ?? null : null;
+      const old = requestByPhone(db, phone);
+      if (old) {
+        db.prepare("UPDATE student_requests SET name = ?, status = 'approved', grade = COALESCE(?, grade), field = COALESCE(?, field), mentor_id = COALESCE(?, mentor_id), decided_by = ?, decided_at = ? WHERE id = ?")
+          .run(v.name.trim().slice(0, 60), grade, field, mentor, me.id, nowIso(), old.id);
+        return old.id;
+      }
+      return Number(db.prepare("INSERT INTO student_requests(phone, name, status, origin, grade, field, mentor_id, decided_by, decided_at) VALUES (?,?, 'approved', 'admin', ?,?,?,?,?)")
+        .run(phone, v.name.trim().slice(0, 60), grade, field, mentor, me.id, nowIso()).lastInsertRowid);
+    };
+    /** add a student before they sign up: their number may finish sign-up right away */
+    r.post('/student-requests', async (req) => {
+      canMembers(req.staff!);
+      const b = z.object({ name: z.string(), phone: z.string(), grade: z.string().nullish(), field: z.string().nullish(), mentorId: z.number().int().nullish() }).parse(req.body);
+      const id = addOne(req.staff!, b);
+      return studentRequestDTO(db.prepare(`${REQUEST_SELECT} WHERE r.id = ?`).get(id) as MRow);
+    });
+    /** many at once: one per line, «اسم و فامیل، شماره» (any order; comma, tab or space between) */
+    r.post('/student-requests/bulk', async (req) => {
+      canMembers(req.staff!);
+      const b = z.object({ text: z.string().max(200_000), grade: z.string().nullish(), field: z.string().nullish(), mentorId: z.number().int().nullish() }).parse(req.body);
+      let added = 0;
+      const skipped: { line: number; text: string; reason: string }[] = [];
+      b.text.split(/\r?\n/).forEach((raw, i) => {
+        const line = raw.trim();
+        if (!line) return;
+        const m = en(line).match(/(?:\+98|0098|0)?9\d{9}/);
+        if (!m) return void skipped.push({ line: i + 1, text: line, reason: 'شماره پیدا نشد' });
+        const name = en(line).replace(m[0], ' ').replace(/[,،;\t|]+/g, ' ').replace(/\s+/g, ' ').trim();
+        try {
+          addOne(req.staff!, { name, phone: m[0], grade: b.grade, field: b.field, mentorId: b.mentorId });
+          added++;
+        } catch (e) {
+          skipped.push({ line: i + 1, text: line, reason: e instanceof Error ? e.message : 'خطا' });
+        }
+      });
+      return { added, skipped };
+    });
+    const loadMember = (id: number) => {
+      const x = db.prepare('SELECT * FROM student_requests WHERE id = ?').get(id) as MRow | undefined;
+      if (!x) throw notFound('درخواست پیدا نشد.');
+      return x;
+    };
+    r.post('/student-requests/:id/approve', async (req) => {
+      canMembers(req.staff!);
+      const x = loadMember(Number((req.params as { id: string }).id));
+      const b = z.object({ mentorId: z.number().int().nullish(), grade: z.string().nullish(), field: z.string().nullish() }).parse(req.body ?? {});
+      addOne(req.staff!, { name: x.name, phone: x.phone, grade: b.grade, field: b.field, mentorId: b.mentorId });
+      return { ok: true };
+    });
+    r.post('/student-requests/:id/reject', async (req) => {
+      canMembers(req.staff!);
+      const x = loadMember(Number((req.params as { id: string }).id));
+      db.prepare("UPDATE student_requests SET status = 'rejected', decided_by = ?, decided_at = ? WHERE id = ?").run(req.staff!.id, nowIso(), x.id);
+      return { ok: true };
+    });
+    r.delete('/student-requests/:id', async (req) => {
+      canMembers(req.staff!);
+      const x = loadMember(Number((req.params as { id: string }).id));
+      db.prepare('DELETE FROM student_requests WHERE id = ?').run(x.id);
+      return { ok: true };
+    });
+
     r.get('/students/:id/chat', async (req) => {
       const id = Number((req.params as { id: string }).id);
       assertStudentVisible(db, req.staff!, id);

@@ -52,6 +52,7 @@ import { liveAssets } from './assets.ts';
 import { board, groupOf, history, shortDate, weekRange } from '../competition.ts';
 import { saveUpload } from '../uploads.ts';
 import { dropSubscription, leadStaff, notifyStaff, saveSubscription } from '../push.ts';
+import { limiter, membershipStaff, phoneState, requestByPhone } from '../membership.ts';
 
 const jdate = z.object({ y: z.number().int(), m: z.number().int().min(1).max(12), d: z.number().int().min(1).max(31) });
 
@@ -106,13 +107,60 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
       signupGrades: signupGrades(tx),
       texts: allTexts(db),
       kinds: { mcq: kinds.mcq ?? 0, desc: kinds.desc ?? 0 },
+      signupMode: getSetting(db, 'signupMode'),
     };
   };
 
   // ---------- public ----------
   app.get('/config', async () => config(null));
 
+  // ---------- sign-up ----------
+  // checks shared by open sign-up and «finish sign-up» of an approved number
+  const profileErrors = (b: { password: string; password2?: string; birth: { y: number; m: number; d: number } | null; grade: string; field: string }) => {
+    const e: Record<string, string> = {};
+    if (b.password.length < 8) e.pass = 'رمز عبور باید حداقل ۸ کاراکتر باشه.';
+    if (b.password2 != null && b.password2 !== b.password) e.pass2 = 'تکرار رمز با رمز عبور یکی نیست.';
+    if (!b.birth) e.birth = 'تاریخ تولدت رو انتخاب کن.';
+    const tx = getSetting(db, 'taxonomy');
+    if (!signupGrades(tx).includes(b.grade)) e.grade = 'مقطع معتبر نیست.';
+    if (!tx.fields.includes(b.field)) e.field = 'رشته معتبر نیست.';
+    return e;
+  };
+  const createStudent = async (v: { name: string; phone: string; password: string; birth: { y: number; m: number; d: number }; grade: string; field: string; mentorId?: number | null }) => {
+    const grade = v.grade === GRADUATE ? 'دوازدهم' : v.grade;
+    const hash = await bcrypt.hash(pw(v.password), 10);
+    // the mentor the admin chose, else the one with the fewest students who serves this field
+    const chosen = v.mentorId ? (db.prepare("SELECT id FROM staff WHERE id = ? AND status = 'active'").get(v.mentorId) as { id: number } | undefined) : undefined;
+    const mentor = chosen ?? (db
+      .prepare(
+        `SELECT s.id FROM staff s WHERE s.status='active' AND (s.fields = '[]' OR s.fields LIKE ?)
+         ORDER BY (SELECT COUNT(*) FROM students x WHERE x.mentor_id = s.id), s.id LIMIT 1`,
+      )
+      .get('%"' + v.field + '"%') as { id: number } | undefined);
+    const r = db
+      .prepare('INSERT INTO students(code, name, phone, pass_hash, birth, grade, field, mentor_id) VALUES (?,?,?,?,?,?,?,?)')
+      .run(nextStudentCode(db), v.name.trim(), v.phone, hash, jIso(v.birth), grade, v.field, mentor?.id ?? null);
+    const s = getStudent(db, Number(r.lastInsertRowid));
+    db.prepare('INSERT INTO notifications(student_id, kind, title, body, icon) VALUES (?,?,?,?,?)').run(
+      s.id, 'welcome', 'به مامان پاپلی خوش اومدی', 'از بخش راهنما هر وقت خواستی آموزش اپ رو دوباره ببین.', 'favorite',
+    );
+    return s;
+  };
+  const phoneOf = (raw: string) => {
+    const phone = normPhone(raw);
+    if (!raw) throw bad('شماره موبایل رو وارد کن.', { phone: 'شماره موبایل رو وارد کن.' });
+    if (!phone) throw bad(PHONE_MSG, { phone: PHONE_MSG });
+    return phone;
+  };
+  const approvalMode = () => getSetting(db, 'signupMode') === 'approval';
+  // generous: a whole class may sign up from one school Wi-Fi (one IP)
+  const lookups = limiter(120, 10 * 60_000);
+  const asks = limiter(60, 60 * 60_000);
+  const slow = () => new HttpError(429, 'too_many', 'چند دقیقه دیگه دوباره امتحان کن.');
+
   app.post('/auth/signup', async (req) => {
+    // in approval mode, the app asks for name + phone only (/auth/request)
+    if (approvalMode()) throw new HttpError(403, 'approval_required', 'ثبت‌نام با تأیید ادمینه؛ اسم و شماره‌ات رو بفرست تا تأیید بشه.');
     const body = z
       .object({ name: z.string(), phone: z.string(), password: z.string(), password2: z.string().optional(), birth: jdate.nullable(), grade: z.string(), field: z.string() })
       .parse(req.body);
@@ -121,30 +169,63 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
     const phone = normPhone(body.phone);
     if (!body.phone) e.phone = 'شماره موبایل رو وارد کن.';
     else if (!phone) e.phone = PHONE_MSG;
-    if (body.password.length < 8) e.pass = 'رمز عبور باید حداقل ۸ کاراکتر باشه.';
-    if (body.password2 != null && body.password2 !== body.password) e.pass2 = 'تکرار رمز با رمز عبور یکی نیست.';
-    if (!body.birth) e.birth = 'تاریخ تولدت رو انتخاب کن.';
-    const tx = getSetting(db, 'taxonomy');
-    if (!signupGrades(tx).includes(body.grade)) e.grade = 'مقطع معتبر نیست.';
-    if (!tx.fields.includes(body.field)) e.field = 'رشته معتبر نیست.';
+    Object.assign(e, profileErrors(body));
     if (phone && db.prepare('SELECT 1 FROM students WHERE phone = ?').get(phone)) e.phone = 'با این شماره قبلاً ثبت‌نام شده؛ وارد شو.';
     if (Object.keys(e).length) throw bad(Object.values(e)[0]!, e);
-    const grade = body.grade === GRADUATE ? 'دوازدهم' : body.grade;
-    const hash = await bcrypt.hash(pw(body.password), 10);
-    // new students are assigned to the mentor with the fewest students who serves this field
-    const mentor = db
-      .prepare(
-        `SELECT s.id FROM staff s WHERE s.status='active' AND (s.fields = '[]' OR s.fields LIKE ?)
-         ORDER BY (SELECT COUNT(*) FROM students x WHERE x.mentor_id = s.id), s.id LIMIT 1`,
-      )
-      .get('%"' + body.field + '"%') as { id: number } | undefined;
-    const r = db
-      .prepare('INSERT INTO students(code, name, phone, pass_hash, birth, grade, field, mentor_id) VALUES (?,?,?,?,?,?,?,?)')
-      .run(nextStudentCode(db), body.name.trim(), phone, hash, jIso(body.birth!), grade, body.field, mentor?.id ?? null);
-    const s = getStudent(db, Number(r.lastInsertRowid));
-    db.prepare('INSERT INTO notifications(student_id, kind, title, body, icon) VALUES (?,?,?,?,?)').run(
-      s.id, 'welcome', 'به مامان پاپلی خوش اومدی', 'از بخش راهنما هر وقت خواستی آموزش اپ رو دوباره ببین.', 'favorite',
-    );
+    const s = await createStudent({ name: body.name, phone: phone!, password: body.password, birth: body.birth!, grade: body.grade, field: body.field });
+    db.prepare('DELETE FROM student_requests WHERE phone = ?').run(phone);
+    return { token: sign(s), user: studentProfile(db, s) };
+  });
+
+  /** where a number stands (sign-in screen, approval mode): has an account / may finish sign-up / waiting / refused / unknown */
+  app.post('/auth/phone', async (req) => {
+    if (!lookups(req.ip)) throw slow();
+    const phone = phoneOf(z.object({ phone: z.string() }).parse(req.body).phone);
+    const st = phoneState(db, phone);
+    const r = st === 'approved' ? requestByPhone(db, phone) : undefined;
+    // an approved number gets what the admin already filled in, to finish sign-up with
+    return { state: st, mode: getSetting(db, 'signupMode'), ...(r ? { name: r.name, grade: r.grade, field: r.field } : {}) };
+  });
+
+  /** approval mode: «ثبت‌نام» = name + phone; waits for an admin unless the number was already added */
+  app.post('/auth/request', async (req) => {
+    if (!approvalMode()) throw bad('ثبت‌نام آزاده؛ از فرم ثبت‌نام استفاده کن.');
+    const b = z.object({ name: z.string(), phone: z.string() }).parse(req.body);
+    const e: Record<string, string> = {};
+    if (b.name.trim().length < 3) e.name = 'نام و نام خانوادگیت رو کامل بنویس.';
+    const phone = normPhone(b.phone);
+    if (!b.phone) e.phone = 'شماره موبایل رو وارد کن.';
+    else if (!phone) e.phone = PHONE_MSG;
+    if (Object.keys(e).length) throw bad(Object.values(e)[0]!, e);
+    const st = phoneState(db, phone!);
+    if (st === 'active' || st === 'approved' || st === 'rejected') return { state: st };
+    if (!asks(req.ip)) throw slow();
+    if (st === 'pending') {
+      db.prepare('UPDATE student_requests SET name = ? WHERE phone = ?').run(b.name.trim().slice(0, 60), phone);
+      return { state: 'pending' as const };
+    }
+    db.prepare("INSERT INTO student_requests(phone, name, status, origin) VALUES (?,?, 'pending', 'app')").run(phone, b.name.trim().slice(0, 60));
+    notifyStaff(db, membershipStaff(db), 'membership', 'درخواست عضویت دانش‌آموز', b.name.trim() + ' (' + phone + ') می‌خواد عضو اپ بشه.', 'students/requests');
+    return { state: 'pending' as const };
+  });
+
+  /** an approved number finishes sign-up: password, birth date, grade, field (name from the request unless given) */
+  app.post('/auth/complete', async (req) => {
+    if (!lookups(req.ip)) throw slow();
+    const b = z
+      .object({ phone: z.string(), name: z.string().optional(), password: z.string(), password2: z.string().optional(), birth: jdate.nullable(), grade: z.string(), field: z.string() })
+      .parse(req.body);
+    const phone = phoneOf(b.phone);
+    const st = phoneState(db, phone);
+    if (st === 'active') throw bad('با این شماره قبلاً ثبت‌نام شده؛ با رمزت وارد شو.', { phone: 'با این شماره قبلاً ثبت‌نام شده؛ با رمزت وارد شو.' });
+    if (st !== 'approved') throw new HttpError(403, 'not_approved', st === 'pending' ? 'درخواستت هنوز تأیید نشده.' : 'این شماره تأیید نشده.');
+    const rq = requestByPhone(db, phone)!;
+    const name = (b.name ?? '').trim() || rq.name;
+    const e = profileErrors(b);
+    if (name.length < 3) e.name = 'نام و نام خانوادگیت رو کامل بنویس.';
+    if (Object.keys(e).length) throw bad(Object.values(e)[0]!, e);
+    const s = await createStudent({ name, phone, password: b.password, birth: b.birth!, grade: b.grade, field: b.field, mentorId: rq.mentor_id });
+    db.prepare('DELETE FROM student_requests WHERE phone = ?').run(phone);
     return { token: sign(s), user: studentProfile(db, s) };
   });
 

@@ -22,7 +22,7 @@ interface Ctx {
   acc: (a: AccessArea) => 'none' | 'view' | 'full';
   ownerish: boolean;
   setTitle: (t: string, sub?: string) => void;
-  badges: { requests: number; unread: number };
+  badges: { requests: number; unread: number; members: number };
   refreshBadges: () => void;
 }
 const AdminCtx = createContext<Ctx | null>(null);
@@ -52,7 +52,7 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
   const [back, setBack] = useState<Page>('dash');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [title, setTitleS] = useState<[string, string]>(['', '']);
-  const [badges, setBadges] = useState({ requests: 0, unread: 0 });
+  const [badges, setBadges] = useState({ requests: 0, unread: 0, members: 0 });
   const [meOpen, setMeOpen] = useState(false);
   const [menu, setMenu] = useState(false);
   const mobile = useMobile();
@@ -82,8 +82,8 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
 
   const refreshBadges = useCallback(async () => {
     try {
-      const [reqs, mentees] = await Promise.all([get<{ status: string }[]>('/requests'), get<{ unread: number }[]>('/mentees')]);
-      setBadges({ requests: reqs.filter((r) => r.status === 'pending').length, unread: mentees.filter((m) => m.unread > 0).length });
+      const [reqs, mentees, mem] = await Promise.all([get<{ status: string }[]>('/requests'), get<{ unread: number }[]>('/mentees'), get<{ pending: number }>('/student-requests/count').catch(() => ({ pending: 0 }))]);
+      setBadges({ requests: reqs.filter((r) => r.status === 'pending').length, unread: mentees.filter((m) => m.unread > 0).length, members: mem.pending });
     } catch {
       /* ignore */
     }
@@ -115,7 +115,7 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
   const ctx: Ctx = { me, setMe, page, param: route.param, back, go, toast, fail, acc, ownerish, setTitle, badges, refreshBadges };
 
   const navItems = NAV.filter(([k]) => allowed[k]);
-  const badgeOf = (k: Page) => (k === 'dash' ? badges.requests : k === 'mentees' ? badges.unread : 0);
+  const badgeOf = (k: Page) => (k === 'dash' ? badges.requests : k === 'mentees' ? badges.unread : k === 'students' ? badges.members : 0);
   const Badge = ({ n, small }: { n: number; small?: boolean }) =>
     n > 0 ? <span style={{ minWidth: small ? 17 : 20, height: small ? 17 : 20, padding: '0 5px', borderRadius: 10, background: '#C23174', color: '#fff', fontSize: small ? 10.5 : 11.5, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{fa(n)}</span> : null;
 
@@ -220,7 +220,7 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
           </div>
           {NAV.filter(([k]) => allowed[k]).map(([k, l, ic]) => {
             const a = curNav === k;
-            const b = k === 'dash' ? badges.requests : k === 'mentees' ? badges.unread : 0;
+            const b = badgeOf(k);
             return (
               <button key={k} className="hov" onClick={() => go(k)} style={{ display: 'flex', alignItems: 'center', gap: 10, height: 38, padding: '0 10px', border: 0, borderRadius: 9, background: a ? 'rgba(194,49,116,.09)' : 'transparent', color: a ? '#A52862' : '#4E4250', cursor: 'pointer', textAlign: 'right' }}>
                 <Icon name={ic} size={20} color={a ? '#C23174' : '#6E5F6F'} fill={a ? 1 : 0} />

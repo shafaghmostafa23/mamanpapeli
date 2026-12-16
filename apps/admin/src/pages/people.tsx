@@ -16,6 +16,7 @@ import {
   type ProfileRequestDTO,
 } from '@mp/shared';
 import { useAdmin } from '../app';
+import { Membership } from './members';
 import { RichStem, RichText } from './bank';
 import { ApiError, fileUrl, get, post, put } from '../api';
 import { Avatar, DateFilter, Dialog, Empty, FilterRow, Icon, Labeled, MultiFilter, Seg, btnGhost, btnPrimary, card, inDate, input, linkBtn, type DateVal, useMobile } from '../ui';
@@ -225,7 +226,35 @@ function useMentors() {
   return m;
 }
 
+/** «دانش‌آموزان»: the list, and (for admins) «درخواست‌های عضویت» — #/students/requests */
 export function Students() {
+  const { me, param, go, badges, setTitle } = useAdmin();
+  const staff = me.role !== 'Member';
+  const req = staff && param === 'requests';
+  useEffect(() => {
+    if (req) setTitle('دانش‌آموزان', 'درخواست‌های عضویت و افزودن دانش‌آموز');
+  }, [req, setTitle]);
+  return (
+    <div style={{ ...wrap, gap: 14 }}>
+      {staff ? (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {([['', 'لیست دانش‌آموزها', 'school', 0], ['requests', 'درخواست‌های عضویت', 'how_to_reg', badges.members]] as const).map(([k, l, ic, n]) => {
+            const on = (param ?? '') === k || (!k && param !== 'requests');
+            return (
+              <button key={k} onClick={() => go('students', k || undefined)} style={{ height: 40, padding: '0 16px', borderRadius: 20, border: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, fontSize: 14, fontWeight: 700, background: on ? '#C23174' : '#fff', color: on ? '#fff' : '#4E4250', boxShadow: on ? 'none' : '0 0 0 1px rgba(42,31,45,.1)' }}>
+                <Icon name={ic} size={19} color={on ? '#fff' : '#C23174'} />{l}
+                {n ? <span style={{ minWidth: 20, height: 20, padding: '0 6px', borderRadius: 10, background: on ? '#fff' : '#C23174', color: on ? '#C23174' : '#fff', fontSize: 11.5, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{fa(n)}</span> : null}
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+      {req ? <Membership /> : <StudentList />}
+    </div>
+  );
+}
+
+function StudentList() {
   const { setTitle, go, toast, fail, me, ownerish } = useAdmin();
   const mobile = useMobile();
   const [rows, setRows] = useState<AdminStudentDTO[] | null>(null);
