@@ -19,6 +19,7 @@ import { findGutter, pageLines, parsePages, splitOptions, normalizeFa } from '..
 import { compareTexts } from '../src/ocr/compare.ts';
 import { parsePageList } from '../src/ocr/jobs.ts';
 import { popplerVersion } from '../src/ocr/poppler.ts';
+import { good } from '../src/ocr/imagebooklet.ts';
 
 const KEY = 'test-key-1234567890-SECRET';
 
@@ -188,6 +189,17 @@ test('page list parsing', () => {
   assert.deepEqual(parsePageList('', 3), [1, 2, 3]);
   assert.match(parsePageList('50', 40) as string, /۴۰|40/);
   assert.equal(typeof parsePageList('a', 4), 'string');
+});
+
+test('image-booklet line gate: a bare variable stays text, a misread "word" still falls back to a picture', () => {
+  // a real printed line keeps a short Latin variable name («a») inline with its Persian prose
+  assert.equal(good({ text: 'از تقسیم اندازه قطر یک مستطیل a به طول آن می‌شود', conf: 0.9, minConf: 0.8 }), true);
+  // a 3+ letter Latin run inside Persian prose is Tesseract's English dictionary "correcting" a
+  // misread Persian word (e.g. «آن» → «Job»): still rejected, so it falls back to a picture
+  assert.equal(good({ text: 'مجذور نسبت Job به عرض مستطیل', conf: 0.9, minConf: 0.8 }), false);
+  // low confidence or stray OCR noise symbols are rejected regardless
+  assert.equal(good({ text: 'یک سوال با متن خوب', conf: 0.6, minConf: 0.8 }), false);
+  assert.equal(good({ text: 'خط دارای نماد ~ عجیب', conf: 0.95, minConf: 0.9 }), false);
 });
 
 // ---------- end to end ----------

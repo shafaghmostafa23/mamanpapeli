@@ -416,12 +416,15 @@ function looksLikeText(g: Gray, r: R, lineH: number): boolean {
   return bs.length >= 2 && bs.every((b) => Hh(b) <= lineH * 1.6);
 }
 
-function good(t: { text: string; conf: number; minConf: number }, min = 0.85): boolean {
+export function good(t: { text: string; conf: number; minConf: number }, min = 0.85): boolean {
   if (!t.text.trim()) return false;
   if (t.conf < min || t.minConf < 0.55) return false;
-  // Latin letters inside a Persian line are usually a misread formula
-  if (/[A-Za-z]/.test(t.text) && /[؀-ۿ]/.test(t.text)) return false;
-  if (/[A-Za-z]{1,2}\b/.test(t.text) && !/[؀-ۿ]/.test(t.text)) return false;
+  const hasFa = /[؀-ۿ]/.test(t.text);
+  // a 3+ letter Latin "word" inside Persian prose is almost always a misread word, not a real variable
+  // name (those print as one or two bare letters: «a», «x», «AB»), so only the long runs mean trouble
+  if (hasFa && /[A-Za-z]{3,}/.test(t.text)) return false;
+  // a line with no Persian at all but a short stray Latin bit is noise (should've read as a formula)
+  if (/[A-Za-z]{1,2}\b/.test(t.text) && !hasFa) return false;
   if (/[|\\{}[\]<>~^_@#$%&*=¢]/.test(t.text)) return false;
   return true;
 }
@@ -439,9 +442,15 @@ export function tesseractReaders(pdfFile: string, page: number, langs = 'fas+eng
     const k = OCR_DPI / 72;
     return renderPage(pdfFile, page, { dpi: OCR_DPI, format: 'png', gray: true, crop: { x: b.x * k, y: b.y * k, w: (b.x2 - b.x) * k, h: (b.y2 - b.y) * k } });
   };
+  // a plain Persian line is read with the Persian model alone: with «eng» also loaded, Tesseract's
+  // English dictionary routinely "corrects" ordinary Persian words into fake Latin ones (e.g. «آن» → «Job»),
+  // which then looks exactly like a misread formula and sends perfectly good text to the image fallback.
+  // A genuine formula (real Latin letters, e.g. f(x)) still won't read as clean Persian either way, so it
+  // keeps falling back to a picture, same as before — only the false alarms on real Persian text go away.
+  const lineLangs = 'fas';
   return {
     readLine: async (b) => {
-      const r = await tesseractOcr(await img(b), { langs, psm: 7, timeoutMs: 30_000 });
+      const r = await tesseractOcr(await img(b), { langs: lineLangs, psm: 7, timeoutMs: 30_000 });
       const cs = r.words.map((w) => w.conf ?? 0);
       if (!cs.length) return null;
       return { text: r.words.map((w) => w.text).join(' ').replace(/\s+/g, ' ').trim(), conf: cs.reduce((a, c) => a + c, 0) / cs.length, minConf: Math.min(...cs) };
