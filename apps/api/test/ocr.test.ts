@@ -17,7 +17,7 @@ import { seed, DEMO_PASSWORD } from '../src/seed.ts';
 import { farazinOcr, normalizeOcrResponse, toBox, OcrError } from '../src/ocr/farazin.ts';
 import { findGutter, pageLines, parsePages, splitOptions, normalizeFa } from '../src/ocr/parse.ts';
 import { compareTexts } from '../src/ocr/compare.ts';
-import { parsePageList } from '../src/ocr/jobs.ts';
+import { parsePageList, insertBadges } from '../src/ocr/jobs.ts';
 import { popplerVersion } from '../src/ocr/poppler.ts';
 
 const KEY = 'test-key-1234567890-SECRET';
@@ -314,4 +314,42 @@ test('admin flow: write-only key, settings, background OCR of selected pages, ke
     await app.close();
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('parser: a question number with no dash (an isolated margin badge, see jobs.ts marginBadges)', () => {
+  // the badge sits alone on its own line, exactly as `insertBadges` places a recovered one
+  const page1 = ['۱', 'سؤال اول چیست؟', '۱) آ', '۲) ب', '۳) ج', '۴) د', '۲', 'سؤال دوم چیست؟', '۱) آ', '۲) ب', '۳) ج', '۴) د'];
+  const qs = parsePages([{ page: 1, lines: page1.map((text) => ({ text, box: null })) }], { lessons: ['ریاضی'], defaultGrade: 'دهم', defaultLesson: 'ریاضی' });
+  assert.deepEqual(qs.map((q) => q.srcNum), [1, 2]);
+  assert.equal(qs[0]!.text, 'سؤال اول چیست؟');
+  assert.equal(qs[1]!.text, 'سؤال دوم چیست؟');
+  assert.equal(qs[0]!.options.length, 4);
+  assert.equal(qs[1]!.options.length, 4);
+
+  // a bare number only starts a question when it is exactly the next one expected — never a stray digit,
+  // and never while still mid-way through collecting a question's four options
+  const notNext = ['۱', 'اول', '۱) آ', '۲) ب', '۳) ج', '۴) د', '۹', 'نهم اما نهم انتظار نمی‌رفت'];
+  const q2 = parsePages([{ page: 1, lines: notNext.map((text) => ({ text, box: null })) }], { lessons: ['ریاضی'], defaultGrade: 'دهم', defaultLesson: 'ریاضی' });
+  assert.equal(q2.length, 1, 'the stray «۹» is not mistaken for a new question');
+  assert.match(q2[0]!.options[3]!, /نهم/);
+
+  const midOptions = ['۱', 'اول', '۱) آ', '۲', '۲) ب', '۳) ج', '۴) د'];
+  const q3 = parsePages([{ page: 1, lines: midOptions.map((text) => ({ text, box: null })) }], { lessons: ['ریاضی'], defaultGrade: 'دهم', defaultLesson: 'ریاضی' });
+  assert.equal(q3.length, 1, 'a bare «۲» mid-options is an option marker, not question 2');
+  assert.equal(q3[0]!.options.length, 4);
+});
+
+test('jobs: insertBadges slots a recovered margin number right before the line it precedes, without reordering anything else', () => {
+  const lines = [
+    { text: 'سطر اول', box: { x: 0, y: 100, w: 10, h: 20 } },
+    { text: 'سطر دوم', box: { x: 0, y: 300, w: 10, h: 20 } },
+    { text: 'سطر سوم', box: { x: 0, y: 500, w: 10, h: 20 } },
+  ];
+  const badges = [{ text: '۲', box: { x: 900, y: 290, w: 5, h: 10 } }];
+  const out = insertBadges(lines, badges);
+  assert.deepEqual(out.map((l) => l.text), ['سطر اول', '۲', 'سطر دوم', 'سطر سوم']);
+  // a badge after every line lands at the end instead of being dropped
+  const out2 = insertBadges(lines, [{ text: '۹', box: { x: 900, y: 999, w: 5, h: 10 } }]);
+  assert.deepEqual(out2.map((l) => l.text), ['سطر اول', 'سطر دوم', 'سطر سوم', '۹']);
+  assert.deepEqual(insertBadges(lines, []), lines);
 });

@@ -40,16 +40,19 @@ export function parseTesseractTsv(tsv: string): { text: string; words: OcrWord[]
   return { text: [...lines.values()].map((l) => l.join(' ')).join('\n'), words };
 }
 
-export async function tesseractOcr(image: Buffer, o: { langs?: string; timeoutMs?: number; psm?: number } = {}): Promise<OcrResult> {
+export async function tesseractOcr(image: Buffer, o: { langs?: string; timeoutMs?: number; psm?: number; whitelist?: string } = {}): Promise<OcrResult> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-tess-'));
   const t0 = Date.now();
   try {
     const file = path.join(dir, 'page.img');
     fs.writeFileSync(file, image);
     const tsv = await new Promise<string>((resolve, reject) => {
+      const args = [file, 'stdout', '-l', o.langs || 'fas+eng', '--psm', String(o.psm ?? 3), '--oem', '1'];
+      if (o.whitelist) args.push('-c', `tessedit_char_whitelist=${o.whitelist}`);
+      args.push('tsv');
       execFile(
         'tesseract',
-        [file, 'stdout', '-l', o.langs || 'fas+eng', '--psm', String(o.psm ?? 3), '--oem', '1', 'tsv'],
+        args,
         { encoding: 'utf8', maxBuffer: 32 * 1048576, timeout: o.timeoutMs ?? 180_000, env: { ...process.env, OMP_THREAD_LIMIT: '1' } },
         (err, stdout, stderr) => {
           if (err) {
