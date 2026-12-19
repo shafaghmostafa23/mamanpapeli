@@ -233,8 +233,22 @@ async function readQuestion(g: Gray, hi: Gray, ink: R, page: number, o: ImageBoo
     const box = { x: r.x - p, y: r.y - p, x2: r.x2 + p, y2: r.y2 + p };
     return { k: 'png', buf: cutPng(hi, box, HI_DPI / DPI), w: W(box) * scale, h: Hh(box) * scale, box: toPt(box, 0) };
   };
-  // a line as its words, right to left, each a small picture: it wraps on a phone like text
-  const words = (b: R): StemPiece[] => (Hh(b) > lineH * 1.35 && W(b) < lineH * 8 ? [png(b)] : segsOf(g, b, 4).sort((a, c) => c.x2 - a.x2).map(png));
+  // a line that failed to read as a whole often fails over just one inline symbol («t = ۶», a bare
+  // variable): reading each visual word on its own keeps the clean Persian words as text and crops
+  // only the word(s) that still don't read, instead of turning the entire sentence into pictures
+  const wordsMixed = async (b: R): Promise<StemPiece[]> => {
+    if (Hh(b) > lineH * 1.35 && W(b) < lineH * 8) return [png(b)];
+    const out: StemPiece[] = [];
+    for (const seg of segsOf(g, b, 4).sort((a, c) => c.x2 - a.x2)) {
+      const t = Hh(seg) <= lineH * 1.6 && o.readLine ? await o.readLine(toPt(seg, 3)).catch(() => null) : null;
+      if (t && good(t)) {
+        const last = out[out.length - 1];
+        if (last?.k === 'text') last.t += ' ' + t.text;
+        else out.push({ k: 'text', t: t.text });
+      } else out.push(png(seg));
+    }
+    return out;
+  };
   const tall = (r: R) => Hh(r) > lineH * 2.6;
 
   // flatten: a band holding a tall block (figure) beside other blocks → figure + the others' lines
@@ -325,7 +339,7 @@ async function readQuestion(g: Gray, hi: Gray, ink: R, page: number, o: ImageBoo
       if (last?.k === 'text') last.t += ' ' + t.text;
       else q.stem.push({ k: 'text', t: t.text });
     } else {
-      q.stem.push(...words(b));
+      q.stem.push(...(await wordsMixed(b)));
       q.hasFormula = true;
     }
   }
@@ -362,7 +376,7 @@ async function readQuestion(g: Gray, hi: Gray, ink: R, page: number, o: ImageBoo
     }
     if (!piece) {
       const bands = gr.map((b) => (b === gr[0] ? body : b)).map((b) => clip(b, body));
-      piece = { text: '', pieces: bands.flatMap(words) };
+      piece = { text: '', pieces: (await Promise.all(bands.map(wordsMixed))).flat() };
       q.hasFormula = true;
     }
     q.options.push(piece);
