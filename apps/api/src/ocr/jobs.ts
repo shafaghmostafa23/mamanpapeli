@@ -24,7 +24,7 @@ import { renderPage } from './poppler.ts';
 import { cleanLayerText, hasTextLayer, readPageLayout, type Box, type PageLayout } from './textlayer.ts';
 import { parseBookletPage, type BookletQuestion, type OptPiece, type StemPiece } from './booklet.ts';
 import { lessonFromHeading } from './lessons.ts';
-import { tesseractInfo, tesseractOcr } from './tesseract.ts';
+import { tesseractInfo } from './tesseract.ts';
 import { parseImageBookletPage, tesseractReaders, type ImageBookletPage } from './imagebooklet.ts';
 
 export interface PageState {
@@ -116,80 +116,6 @@ interface JobDeps {
   fetchImpl?: typeof fetch;
 }
 
-const FA_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
-
-/**
- * Rescues question-number badges that sit alone in a page's right margin, well clear of the body
- * text (a common konkur-booklet template): a lone 1–3 digit glyph surrounded by a lot of white
- * space often doesn't look like a text block to full-page layout analysis under the engine's usual
- * settings, so it is silently dropped from the main OCR pass, and the parser then never sees a
- * question start at all. Two passes, both self-hosted Tesseract regardless of which engine read
- * the body text (it is the one running right here, free to call again):
- *   1. locate: the whole page again, in a layout mode ("assume one block") that is more willing to
- *      notice an isolated mark than the engine's usual settings — just to find WHERE a mark sits in
- *      the margin, its reading there is often wrong (too little context to tell digits apart).
- *   2. confirm: a tight crop of just that mark, read again on its own with a digits-only pass,
- *      which is reliably correct once nothing else is competing for the engine's attention.
- * A template with no such badge simply has nothing in the margin to find, so nothing changes.
- */
-export async function marginBadges(pdfFile: string, page: number, dpi: number, size: { w: number; h: number }, langs: string, bodyWords: OcrWord[]): Promise<Line[]> {
-  const x0 = size.w * 0.78;
-  const isolationGap = size.w * 0.035; // a badge sits well clear of the body text; an option marker or stray word does not
-  if (size.w < 100 || size.h < 20) return [];
-  let located: OcrResult;
-  try {
-    const img = await renderPage(pdfFile, page, { dpi, format: 'jpeg', gray: true });
-    located = await tesseractOcr(img, { langs, psm: 6, timeoutMs: 40_000 });
-  } catch {
-    return [];
-  }
-  // reject anything with body text (the question's own stem/options, or the header) close to its
-  // left at the same height — only a mark truly isolated in the margin is a candidate badge
-  const isIsolated = (b: { x: number; y: number; w: number; h: number }) =>
-    !bodyWords.some((w) => w.box && w.box.y < b.y + b.h && w.box.y + w.box.h > b.y && w.box.x + w.box.w > b.x - isolationGap);
-  const candidates = located.words.filter((w) => w.box && w.box.x >= x0 && w.box.w < size.w * 0.1 && w.box.h < size.w * 0.1 && w.text.trim() && isIsolated(w.box)).slice(0, 60);
-  const out: Line[] = [];
-  for (const c of candidates) {
-    const b = c.box!;
-    // a very thin glyph (just «۱», often a bare stroke) reads better with almost no margin around it
-    // and a mode that does not try to find text blocks at all; anything thicker does better the usual
-    // way, with a bit more room and still only one pass over the whole (tiny) crop
-    const attempts: [number, number][] = [[12, 13], [20, 6]];
-    for (const [pad, psm] of attempts) {
-      const cx = Math.max(0, Math.round(b.x - pad));
-      const cy = Math.max(0, Math.round(b.y - pad));
-      const cw = Math.min(size.w - cx, Math.round(b.w + pad * 2));
-      const ch = Math.min(size.h - cy, Math.round(b.h + pad * 2));
-      if (cw < 10 || ch < 10) continue;
-      try {
-        const crop = await renderPage(pdfFile, page, { dpi, format: 'jpeg', gray: true, crop: { x: cx, y: cy, w: cw, h: ch } });
-        const r = await tesseractOcr(crop, { langs, psm, whitelist: FA_DIGITS + '0123456789', timeoutMs: 15_000 });
-        const hit = r.words.find((w) => w.box && /^[0-9۰-۹]{1,3}$/.test(w.text.trim()));
-        if (hit) {
-          out.push({ text: hit.text.trim(), box: { x: cx + hit.box!.x, y: cy + hit.box!.y, w: hit.box!.w, h: hit.box!.h } });
-          break;
-        }
-      } catch {
-        // try the next setting; or, if this was the last one, leave this one candidate out
-      }
-    }
-  }
-  return out;
-}
-
-/** Inserts rescued margin badges right before the line they precede, without disturbing the
- *  existing reading order elsewhere (a full re-sort by y would scramble a genuine two-column page). */
-export function insertBadges(lines: Line[], badges: Line[]): Line[] {
-  if (!badges.length) return lines;
-  const out = [...lines];
-  for (const b of badges) {
-    const by = b.box?.y ?? 0;
-    const idx = out.findIndex((l) => (l.box?.y ?? Infinity) >= by - 20);
-    out.splice(idx < 0 ? out.length : idx, 0, b);
-  }
-  return out;
-}
-
 export function startOcrJob(d: JobDeps, id: number) {
   if (running.has(id)) return Promise.resolve();
   running.add(id);
@@ -228,7 +154,6 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
   const layouts = new Map<number, PageLayout>();
   const picBooklets = new Map<number, ImageBookletPage>();
   const results = new Map<number, PageOcr>();
-  const marginLinesMap = new Map<number, Line[]>();
   let fatal: string | null = null;
   let next = 0;
   const worker = async () => {
@@ -278,10 +203,6 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
         Object.assign(st, { status: 'done', source: 'ocr', ms: res.ms, chars: res.text.length, boxes: res.words.length });
         meta.format = res.format;
         results.set(st.page, { page: st.page, text: res.text, words: res.words, w: size.w, h: size.h });
-        if (await tesseractOk()) {
-          const badges = await marginBadges(pdfFile, st.page, s.dpi, size, s.tesseractLangs, res.words).catch(() => []);
-          if (badges.length) marginLinesMap.set(st.page, badges);
-        }
       } catch (e) {
         st.status = 'failed';
         st.error = e instanceof OcrError ? e.message : String((e as Error).message).slice(0, 300);
@@ -366,7 +287,7 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
       genericPages.push({ page: p, lines: pageLines('', words, l.w).map((x) => ({ ...x, text: cleanLayerText(x.text) })), scale: 72, ocr: false });
     } else {
       const r = results.get(p);
-      if (r) genericPages.push({ page: p, lines: insertBadges(pageLines(r.text, r.words, r.w), marginLinesMap.get(p) ?? []), scale: s.dpi, ocr: true });
+      if (r) genericPages.push({ page: p, lines: pageLines(r.text, r.words, r.w), scale: s.dpi, ocr: true });
     }
   }
 

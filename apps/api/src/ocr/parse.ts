@@ -52,11 +52,6 @@ const GRADE_WORDS: [RegExp, string][] = [
 ];
 
 const Q_START = /^\s*([0-9۰-۹٠-٩]{1,3})\s*[-–—ـ.]\s*(.*)$/;
-/** a line that is only a number (optionally with a trailing mark): a question-number badge that sits alone,
- *  with no dash, often because it was recovered separately from a page's right margin (see jobs.ts `marginBadges`)
- *  or because the template never uses a dash to begin with. Matched only as the exact next number, to avoid
- *  mistaking a stray digit elsewhere on the page for a new question. */
-const Q_BARE = /^\s*([0-9۰-۹٠-٩]{1,3})\s*[).]?\s*$/;
 const STATEMENT = /^\s*\(?\s*(الف|ب|ج|د)\s*[)\-–]\s*(.*)$/;
 const OPT_MARK = /(^|\s)(?:\(\s*([1-4۱-۴])(?=\s)|([1-4۱-۴])\s*\))/g;
 
@@ -120,28 +115,13 @@ export function parsePages(pages: { page: number; lines: Line[] }[], ctx: ParseC
       const q = Q_START.exec(line);
       const qn = q ? Number(asciiDigits(q[1]!)) : null;
       // a number at the start is a new question unless it is obviously an option or a lower number inside a question
-      const midOptions = !!(cur && (cur as ParsedQuestion).options.length > 0 && (cur as ParsedQuestion).options.length < 4);
-      if (q && qn != null && qn > 0 && (lastNum == null || qn > lastNum) && !(midOptions && qn <= 4)) {
+      if (q && qn != null && qn > 0 && (lastNum == null || qn > lastNum) && !(cur && (cur as ParsedQuestion).options.length > 0 && (cur as ParsedQuestion).options.length < 4 && qn <= 4)) {
         finish();
         cur = { srcNum: qn, page, grade, lesson, text: q[2]!, statements: [], options: [], boxes: [], warnings: [] };
         lastNum = qn;
         tail = 'stem';
         add(ln.box);
         continue;
-      }
-      // the whole line is just a number: only a question-start if it is exactly the next one expected
-      // (a much stricter rule than above, since there is no dash to tell it apart from a stray digit)
-      if (!q) {
-        const bareNum = Q_BARE.exec(line);
-        const bn = bareNum ? Number(asciiDigits(bareNum[1]!)) : null;
-        if (bn != null && bn > 0 && bn === (lastNum ?? 0) + 1 && !midOptions) {
-          finish();
-          cur = { srcNum: bn, page, grade, lesson, text: '', statements: [], options: [], boxes: [], warnings: [] };
-          lastNum = bn;
-          tail = 'stem';
-          add(ln.box);
-          continue;
-        }
       }
       if (!cur || (cur as ParsedQuestion).options.length === 4) {
         const lb = labelOf(line, ctx.lessons);
