@@ -4,6 +4,7 @@ import type { DB } from './db.ts';
 import { j } from './db.ts';
 
 export interface Config {
+  externalOcr?: boolean;
   dbFile: string;
   uploadsDir: string;
   jwtSecret: string;
@@ -21,6 +22,7 @@ export function loadConfig(env = process.env): Config {
   if (!secret) throw new Error('JWT_SECRET is required in production');
   if (env.NODE_ENV === 'production' && secret.length < 32) throw new Error('JWT_SECRET must be at least 32 characters in production');
   return {
+    externalOcr: env.OCR_EXTERNAL === '1',
     dbFile: env.DB_FILE ?? 'data/mamanpapli.db',
     uploadsDir: env.UPLOADS_DIR ?? 'uploads',
     jwtSecret: secret,

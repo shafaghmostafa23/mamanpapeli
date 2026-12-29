@@ -89,12 +89,22 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
 
   const lessonInfo = (field: string | null) =>
     lessonsForField(db, field).map((l) => ({ name: l.name, seconds: l.seconds, accPts: l.acc_pts, spdPts: l.spd_pts, fields: lessonFields(l) }));
+  const cached = new Map<string | null, AppConfig>();
+  const version = db.prepare('SELECT total_changes() AS local, data_version AS external FROM pragma_data_version');
+  let lastVersion = '';
   const config = (field: string | null): AppConfig => {
+    const current = JSON.stringify(version.get());
+    if (current !== lastVersion) {
+      cached.clear();
+      lastVersion = current;
+    }
+    const hit = cached.get(field);
+    if (hit) return hit;
     const tx = getSetting(db, 'taxonomy');
     const kinds = Object.fromEntries(
       (db.prepare("SELECT kind k, COUNT(*) n FROM questions WHERE status = 'approved' GROUP BY kind").all() as { k: string; n: number }[]).map((r) => [r.k, r.n]),
     );
-    return {
+    const result: AppConfig = {
       support: getSetting(db, 'support'),
       lessons: lessonInfo(field),
       difficultyWeights: getSetting(db, 'difficultyWeights'),
@@ -109,6 +119,8 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
       kinds: { mcq: kinds.mcq ?? 0, desc: kinds.desc ?? 0 },
       signupMode: getSetting(db, 'signupMode'),
     };
+    if (cached.size < 64) cached.set(field, result);
+    return result;
   };
 
   // ---------- public ----------
@@ -236,7 +248,7 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
     if (!phone) throw bad(PHONE_MSG, { phone: PHONE_MSG });
     if (!body.password) throw bad('رمز عبور رو وارد کن.', { pass: 'رمز عبور رو وارد کن.' });
     const s = db.prepare('SELECT * FROM students WHERE phone = ?').get(phone) as StudentRow | undefined;
-    if (!s || !(await bcrypt.compare(pw(body.password), s.pass_hash))) {
+    if (!s || !(await app.checkPassword(pw(body.password), s.pass_hash))) {
       throw new HttpError(401, 'invalid_credentials', 'شماره یا رمز عبور اشتباهه.', { pass: 'شماره یا رمز عبور اشتباهه.' });
     }
     return { token: sign(s), user: studentProfile(db, s) };

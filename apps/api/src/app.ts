@@ -1,4 +1,5 @@
 import { vapidKey } from './push.ts';
+import { registerPasswords } from './passwords.ts';
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import jwt from '@fastify/jwt';
@@ -14,15 +15,19 @@ import adminRoutes from './routes/admin.ts';
 import bankRoutes from './routes/bank.ts';
 import assetRoutes, { ensureDefaultAssets } from './routes/assets.ts';
 import ocrRoutes from './routes/ocr.ts';
-import { failStaleJobs } from './ocr/jobs.ts';
+import { startQueue } from './ocr/queue.ts';
 
 export async function buildApp(db: DB, cfg: Config, opts: { logger?: boolean } = {}) {
   // only nginx on this machine is trusted for the visitor's address (X-Forwarded-For): the API listens on localhost
   const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1048576, trustProxy: ['127.0.0.1', '::1'] });
+  registerPasswords(app);
   ensureDefaultAssets(db);
-  failStaleJobs(db);
   const uploadsDir = path.resolve(cfg.uploadsDir);
   fs.mkdirSync(uploadsDir, { recursive: true });
+  if (!cfg.externalOcr) {
+    const queue = startQueue({ db, cfg, uploadsDir });
+    app.addHook('onClose', async () => queue.stop());
+  }
 
   await app.register(cors, { origin: cfg.corsOrigins, methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] });
   await app.register(jwt, { secret: cfg.jwtSecret });

@@ -9,6 +9,7 @@
     "seed": "tsx src/seed.ts",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test test/*.test.ts",
+    "benchmark:local": "tsx scripts/load-benchmark.ts",
     "cli": "tsx src/cli.ts",
     "ocr-test": "tsx src/ocr-test.ts"
   },

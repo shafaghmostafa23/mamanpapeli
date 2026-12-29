@@ -84,7 +84,7 @@ export default async function adminRoutes(app: FastifyInstance, { db, uploadsDir
     if (!phone) throw bad(PHONE_MSG, { phone: PHONE_MSG });
     const s = db.prepare('SELECT * FROM staff WHERE phone = ?').get(phone) as StaffRow | undefined;
     if (s && s.status === 'invited') throw bad('این شماره هنوز ثبت‌نام نکرده؛ از «ثبت‌نام با دعوت» وارد شو.');
-    if (!s || s.status !== 'active' || !s.pass_hash || !(await bcrypt.compare(pw(b.password), s.pass_hash))) {
+    if (!s || s.status !== 'active' || !s.pass_hash || !(await app.checkPassword(pw(b.password), s.pass_hash))) {
       throw new HttpError(401, 'invalid_credentials', 'شماره یا رمز عبور اشتباهه.');
     }
     return { token: sign(s), user: staffDTO(s) };

@@ -101,36 +101,18 @@ export function parsePageList(v: string, total: number): number[] | string {
   return [...out].sort((x, y) => x - y);
 }
 
-const running = new Set<number>();
-export const isRunning = (id: number) => running.has(id);
-
-/** On start-up, imports left 'processing' by a restart can't finish: mark them failed. */
-export function failStaleJobs(db: DB) {
-  db.prepare("UPDATE pdf_imports SET status = 'failed', error = 'پردازش با ری‌استارت سرور نیمه‌کاره موند. دوباره بارگذاری کن.' WHERE status = 'processing'").run();
-}
-
-interface JobDeps {
+export interface JobDeps {
   db: DB;
   cfg: Config;
   uploadsDir: string;
   fetchImpl?: typeof fetch;
 }
 
-export function startOcrJob(d: JobDeps, id: number) {
-  if (running.has(id)) return Promise.resolve();
-  running.add(id);
-  return runJob(d, id)
-    .catch((e) => {
-      d.db.prepare("UPDATE pdf_imports SET status = 'failed', error = ? WHERE id = ?").run('خوندن PDF متوقف شد: ' + String((e as Error).message).slice(0, 300), id);
-    })
-    .finally(() => running.delete(id));
-}
-
 /** Crops render at this resolution; tokens carry the display size (≈ 1.33 px per PDF point). */
 const CROP_DPI = 220;
 const PX_PER_PT = 1.33;
 
-async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
+export async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
   const row = db.prepare('SELECT * FROM pdf_imports WHERE id = ?').get(id) as { path: string; meta: string } | undefined;
   if (!row) return;
   const meta = j<ImportMeta>(row.meta, { grade: '', lesson: '', pages: [] });
@@ -144,7 +126,10 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
   const tesseractOk = () => (fallbackChecked ??= tesseractInfo().then((x) => !!x).catch(() => false));
   const pdfFile = path.resolve(uploadsDir, row.path);
   const states: PageState[] = meta.pages.map((page) => ({ page, status: 'waiting' }));
+  const active = db.prepare("SELECT 1 FROM pdf_imports WHERE id=? AND status='processing'");
+  const check = () => { if (!active.get(id)) throw new Error('پردازش لغو شد.'); };
   const save = () => {
+    check();
     const done = states.filter((x) => x.status !== 'waiting').length;
     const failed = states.filter((x) => x.status === 'failed').length;
     db.prepare('UPDATE pdf_imports SET meta = ? WHERE id = ?').run(JSON.stringify({ ...meta, engine, pageStates: states, progress: { total: states.length, done, failed } }), id);
@@ -212,17 +197,19 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
       save();
     }
   };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(4, s.concurrency)) }, worker));
+  await worker();
+  check();
 
   const ocrPages = meta.pages.map((p) => results.get(p)).filter((x): x is PageOcr => !!x);
   db.prepare('UPDATE pdf_imports SET ocr = ? WHERE id = ?').run(JSON.stringify(ocrPages.map((p) => ({ page: p.page, text: p.text, w: p.w, h: p.h, words: p.words.length }))), id);
   if (!ocrPages.length && !layouts.size && !picBooklets.size) {
-    db.prepare("UPDATE pdf_imports SET status = 'failed', error = ? WHERE id = ?").run(fatal ?? states.find((x) => x.error)?.error ?? 'هیچ صفحه‌ای خونده نشد.', id);
+    db.prepare("UPDATE pdf_imports SET status = 'failed', error = ? WHERE id = ? AND status = 'processing'").run(fatal ?? states.find((x) => x.error)?.error ?? 'هیچ صفحه‌ای خونده نشد.', id);
     return;
   }
 
   const lessonNames = allLessons(db).map((l) => l.name);
   const crop = async (page: number, b: Box, dpi = CROP_DPI, format: 'png' | 'jpeg' = 'png') => {
+    check();
     const k = dpi / 72;
     const buf = await renderPage(pdfFile, page, { dpi, format, crop: { x: Math.max(0, b.x * k), y: Math.max(0, b.y * k), w: (b.x2 - b.x) * k, h: (b.y2 - b.y) * k } });
     const p = writeBuffer(uploadsDir, 'figures', buf, format === 'png' ? '.png' : '.jpg');
@@ -238,6 +225,7 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
   let order = 0;
   let lastNum = 0;
   for (const p of meta.pages) {
+    check();
     const ib = picBooklets.get(p);
     if (ib) {
       if (ib.carry && items.length && items[items.length - 1]!.page === p - 1) {
@@ -246,6 +234,7 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
         prev.warnings.push('ادامه‌ی این سؤال در صفحه‌ی بعد بود؛ چکش کن');
       }
       for (const q of ib.questions) {
+        check();
         // numbers run on from the previous question; the printed one wins when it was read and fits
         const n = q.numRead && q.numRead > lastNum && q.numRead <= lastNum + 3 ? q.numRead : lastNum + 1;
         lastNum = n;
@@ -271,6 +260,7 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
         prev.warnings.push('ادامه‌ی این سؤال در صفحه‌ی بعد بود؛ چکش کن');
       }
       for (const q of bp.questions) {
+        check();
         if (q.heading) heading = q.heading;
         try {
           items.push({ ...(await bookletItem(q, heading ?? q.heading, meta, lessonNames, crop, token)), _order: order++ });
@@ -331,7 +321,7 @@ async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: number) {
       Object.assign(it, { lesson: picks[0]!.lesson, grade: picks[0]!.grade || it.grade });
     }
   }
-  db.prepare("UPDATE pdf_imports SET status = 'extracted', items = ?, error = ? WHERE id = ?").run(JSON.stringify(items.map(({ _order, ...x }) => x)), err, id);
+  db.prepare("UPDATE pdf_imports SET status = 'extracted', items = ?, error = ? WHERE id = ? AND status = 'processing'").run(JSON.stringify(items.map(({ _order, ...x }) => x)), err, id);
 }
 
 async function bookletItem(

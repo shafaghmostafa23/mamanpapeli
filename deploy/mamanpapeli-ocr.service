@@ -1,0 +1,21 @@
+[Unit]
+Description=Maman Papeli PDF processing
+After=mamanpapeli-api.service
+
+[Service]
+Type=simple
+WorkingDirectory=/root/mamanpapeli/apps/api
+EnvironmentFile=/etc/mamanpapeli.env
+Environment=OCR_EXTERNAL=1
+ExecStart=/usr/bin/flock -n -F /run/mamanpapeli-ocr.lock /usr/bin/env node --import tsx src/ocr/worker.ts
+Restart=always
+RestartSec=5
+Nice=12
+CPUQuota=60%
+CPUWeight=10
+MemoryMax=800M
+TasksMax=48
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

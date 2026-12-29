@@ -12,7 +12,6 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import type { BookletQuestion, OptPiece, StemPiece } from './booklet.ts';
 import type { Box } from './textlayer.ts';
-import { renderPage } from './poppler.ts';
 import { tesseractOcr } from './tesseract.ts';
 
 /** analysis resolution: enough for lines and gaps, cheap to scan */
@@ -164,9 +163,13 @@ export interface ImageBookletPage {
   carry: Box | null;
 }
 
+type LineRead = {
+  text: string; conf: number; minConf: number;
+  words?: { text:string; conf:number; x:number; x2:number }[];
+};
 export interface ImageBookletOpts {
   /** reads a small area (PDF points) as one line of text; null when not sure */
-  readLine?: (b: Box) => Promise<{ text: string; conf: number; minConf: number } | null>;
+  readLine?: (b: Box) => Promise<LineRead | null>;
   readNumber?: (b: Box) => Promise<number | null>;
 }
 
@@ -236,11 +239,20 @@ async function readQuestion(g: Gray, hi: Gray, ink: R, page: number, o: ImageBoo
   // a line that failed to read as a whole often fails over just one inline symbol («t = ۶», a bare
   // variable): reading each visual word on its own keeps the clean Persian words as text and crops
   // only the word(s) that still don't read, instead of turning the entire sentence into pictures
-  const wordsMixed = async (b: R): Promise<StemPiece[]> => {
+  const wordsMixed = async (b: R, line?: LineRead | null): Promise<StemPiece[]> => {
     if (Hh(b) > lineH * 1.35 && W(b) < lineH * 8) return [png(b)];
     const out: StemPiece[] = [];
-    for (const seg of segsOf(g, b, 4).sort((a, c) => c.x2 - a.x2)) {
-      const t = Hh(seg) <= lineH * 1.6 && o.readLine ? await o.readLine(toPt(seg, 3)).catch(() => null) : null;
+    const segments = segsOf(g, b, 4).reverse();
+    for (let i=0;i<segments.length;i++) {
+      const seg = segments[i]!;
+      // A failed line can still contain reliable Persian words. Only reuse a
+      // word when both ends agree with real gaps in the ink, in reading order.
+      const word = line?.words?.find(w=>Math.abs(w.x2-seg.x2)<=2 && w.conf>=0.88 &&
+        /[آ-غف-يپچژگکی]/.test(w.text) && good({...w,minConf:w.conf}));
+      const end = word ? segments.findIndex((s,j)=>j>=i && Math.abs(s.x-word.x)<=2) : -1;
+      const t = end>=i && word ? {...word,minConf:word.conf} :
+        Hh(seg) <= lineH * 1.6 && o.readLine ? await o.readLine(toPt(seg, 3)).catch(() => null) : null;
+      if (end>=i) i=end;
       if (t && good(t)) {
         const last = out[out.length - 1];
         if (last?.k === 'text') last.t += ' ' + t.text;
@@ -321,6 +333,18 @@ async function readQuestion(g: Gray, hi: Gray, ink: R, page: number, o: ImageBoo
       break;
     }
   }
+  if (!opts) {
+    // A faint chart may be split across several text bands. Recover the original
+    // column across the full grid before attempting to OCR its axis labels.
+    const grid = optionGrid(g, ink, first, lineH);
+    if (grid) {
+      opts = grid.options.map(cell => [cell]);
+      seq.splice(0, seq.length, ...grid.stem);
+      figures.splice(0, figures.length, ...grid.charts);
+      used = 0;
+      q.warnings.push('چیدمان گزینه‌ها از روی ستون‌ها تشخیص داده شد. ترتیب را بررسی کن.');
+    }
+  }
   if (!opts) q.warnings.push('گزینه‌ها پیدا نشدن؛ چکش کن');
   if (!opts && process.env.IMGBK_DEBUG) console.log('FAIL p' + page, 'lineH', lineH, seq.map((b) => `${b.y}-${b.y2}:${b.x}-${b.x2}[${cut(b).length}]`).join(' '), 'figs', figures.length);
 
@@ -339,7 +363,7 @@ async function readQuestion(g: Gray, hi: Gray, ink: R, page: number, o: ImageBoo
       if (last?.k === 'text') last.t += ' ' + t.text;
       else q.stem.push({ k: 'text', t: t.text });
     } else {
-      q.stem.push(...(await wordsMixed(b)));
+      q.stem.push(...(await wordsMixed(b,t)));
       q.hasFormula = true;
     }
   }
@@ -358,8 +382,13 @@ async function readQuestion(g: Gray, hi: Gray, ink: R, page: number, o: ImageBoo
     }
     const multi = gr.length > 1;
     let piece: OptPiece | null = null;
-    if (!multi && Hh(body) <= lineH * 1.6 && o.readLine) {
+    let optionRead: LineRead | null = null;
+    if (!multi && Hh(body) > lineH * 2.6 && !looksLikeText(g,body,lineH)) {
+      piece = { text:'', pieces:[png(body)] };
+      q.hasImage = true;
+    } else if (!multi && Hh(body) <= lineH * 1.6 && o.readLine) {
       const t = await o.readLine(toPt(body, 3)).catch(() => null);
+      optionRead = t;
       if (t && good(t, 0.88)) piece = { text: t.text };
     } else if (multi && o.readLine) {
       const parts: string[] = [];
@@ -376,15 +405,59 @@ async function readQuestion(g: Gray, hi: Gray, ink: R, page: number, o: ImageBoo
     }
     if (!piece) {
       const bands = gr.map((b) => (b === gr[0] ? body : b)).map((b) => clip(b, body));
-      piece = { text: '', pieces: (await Promise.all(bands.map(wordsMixed))).flat() };
+      const pieces: StemPiece[] = [];
+      for (const band of bands) pieces.push(...await wordsMixed(band,optionRead));
+      piece = { text: '', pieces };
       q.hasFormula = true;
     }
     q.options.push(piece);
   }
   if (opts && q.options.length !== 4) q.warnings.push(`${q.options.length} گزینه پیدا شد (باید ۴ تا باشه)`);
+  if (q.stem.some(x=>x.k==='png') || q.options.some(x=>x.pieces?.some(p=>p.k==='png'))) {
+    q.warnings.push('بخش‌هایی از متن یا فرمول به صورت تصویر حفظ شده‌اند. با فایل اصلی مقایسه کن.');
+  }
   // display pixels per PDF point: a printed line shows about as tall as the app's text
   q.unit = scale / K;
   return q;
+}
+
+function optionGrid(g: Gray, ink: R, lines: R[], h: number) {
+  const gap = Math.max(19, Math.round(h*1.45));
+  for (const line of lines.slice(0,-1)) {
+    const body = inkBox(g, {...ink, y:line.y2});
+    if (!body) continue;
+    const cols = segsOf(g, body, gap).reverse();
+    const stem = lines.filter(b=>b.y2 <= line.y2);
+    if (cols.length >= 2 && Hh(body) > 2*h) {
+      const right = bandsOf(g,cols[0]!,Math.ceil(h*1.3));
+      const left = bandsOf(g,cols[1]!,Math.ceil(h*1.3));
+      if (right.length === 2 && left.length === 2 &&
+          right.every((r,i)=>Math.abs(r.y-left[i]!.y)<h && Hh(r)>h/2 && Hh(left[i]!)>h/2) &&
+          [right,left].every(pair=>Math.abs(pair[0]!.x2-pair[1]!.x2)<=3) &&
+          Math.abs(right[0]!.x2-ink.x2)<h && right[0]!.x2-left[0]!.x2>h*5) {
+        const charts = cols.slice(2);
+        // A left-side chart can extend upwards into the question text.
+        const across = segsOf(g,ink,gap);
+        if (across.length>1 && across.at(-1)!.x <= cols[1]!.x && across.at(-1)!.x2===ink.x2) {
+          const chart = union(across.slice(0,-1));
+          if (Hh(chart)>h*3 && chart.y<line.y2 && chart.y2>line.y2) {
+            const text = inkBox(g,{...ink,x:across.at(-1)!.x,y2:line.y2});
+            if (text) return {stem:bandsOf(g,text),options:[right[0]!,left[0]!,right[1]!,left[1]!],charts:[chart]};
+          }
+        }
+        return {stem,options:[right[0]!,left[0]!,right[1]!,left[1]!],charts};
+      }
+    }
+    // Four equally spaced graphs in one row, each with its own number.
+    if (cols.length===8 && Hh(body)>h*3) {
+      const cells = [0,2,4,6].map(i=>union([cols[i]!,cols[i+1]!]));
+      const pitch = (cells[0]!.x2-cells[3]!.x2)/3;
+      if (pitch>h*6 && cells.every((c,i)=>Math.abs(c.x2+i*pitch-cells[0]!.x2)<h &&
+          Math.abs(c.y-body.y)<h && Math.abs(c.y2-body.y2)<h && W(c)<pitch))
+        return {stem,options:cells,charts:[]};
+    }
+  }
+  return null;
 }
 
 const clip = (b: R, body: R): R => ({ x: Math.max(b.x, body.x), y: b.y, x2: Math.min(b.x2, body.x2 + 1), y2: b.y2 });
@@ -452,9 +525,22 @@ function median(xs: number[]): number {
 
 const OCR_DPI = 300;
 export function tesseractReaders(pdfFile: string, page: number, langs = 'fas+eng'): Required<ImageBookletOpts> {
-  const img = (b: Box) => {
+  // Render once for all lines on this page. Tesseract reads binary PGM directly.
+  let pagePixels: Promise<Gray> | undefined;
+  const img = async (b: Box) => {
+    const g = await (pagePixels ??= renderGray(pdfFile, page, OCR_DPI));
     const k = OCR_DPI / 72;
-    return renderPage(pdfFile, page, { dpi: OCR_DPI, format: 'png', gray: true, crop: { x: b.x * k, y: b.y * k, w: (b.x2 - b.x) * k, h: (b.y2 - b.y) * k } });
+    const x = Math.max(0, Math.floor(b.x*k)), y = Math.max(0, Math.floor(b.y*k));
+    const w = Math.min(g.w, Math.ceil(b.x2*k)) - x, h = Math.min(g.h, Math.ceil(b.y2*k)) - y;
+    if (w <= 0 || h <= 0) throw new Error('Empty OCR region');
+    const header = Buffer.from('P5\n'+w+' '+h+'\n255\n');
+    const out = Buffer.alloc(header.length + w*h);
+    out.set(header);
+    for (let i = 0; i < h; i++) {
+      const offset = (y+i)*g.w+x;
+      out.set(g.d.subarray(offset, offset+w), header.length+i*w);
+    }
+    return out;
   };
   // a plain Persian line is read with the Persian model alone: with «eng» also loaded, Tesseract's
   // English dictionary routinely "corrects" ordinary Persian words into fake Latin ones (e.g. «آن» → «Job»),
@@ -467,7 +553,13 @@ export function tesseractReaders(pdfFile: string, page: number, langs = 'fas+eng
       const r = await tesseractOcr(await img(b), { langs: lineLangs, psm: 7, timeoutMs: 30_000 });
       const cs = r.words.map((w) => w.conf ?? 0);
       if (!cs.length) return null;
-      return { text: r.words.map((w) => w.text).join(' ').replace(/\s+/g, ' ').trim(), conf: cs.reduce((a, c) => a + c, 0) / cs.length, minConf: Math.min(...cs) };
+      const origin = Math.floor(b.x * OCR_DPI / 72);
+      const words = r.words.flatMap(w=>w.box ? [{
+        text:w.text, conf:w.conf ?? 0,
+        x:(origin+w.box.x)*DPI/OCR_DPI,
+        x2:(origin+w.box.x+w.box.w)*DPI/OCR_DPI,
+      }] : []);
+      return { words, text: r.words.map((w) => w.text).join(' ').replace(/\s+/g, ' ').trim(), conf: cs.reduce((a, c) => a + c, 0) / cs.length, minConf: Math.min(...cs) };
     },
     readNumber: async (b) => {
       const r = await tesseractOcr(await img(b), { langs, psm: 7, timeoutMs: 20_000 });

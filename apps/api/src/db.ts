@@ -135,6 +135,12 @@ CREATE TABLE IF NOT EXISTS questions (
   created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS q_grade_lesson ON questions(grade, lesson_id);
+CREATE INDEX IF NOT EXISTS q_created_id ON questions(created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS q_grade_created_id ON questions(grade, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS q_lesson_created_id ON questions(lesson_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS q_chapter_created_id ON questions(chapter_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS q_topic ON questions(topic_id);
+CREATE INDEX IF NOT EXISTS q_pdf_import ON questions(pdf_import);
 
 CREATE TABLE IF NOT EXISTS staff (
   id         INTEGER PRIMARY KEY,
@@ -204,6 +210,9 @@ CREATE TABLE IF NOT EXISTS exam_items (
   PRIMARY KEY (exam_id, idx)
 );
 
+CREATE INDEX IF NOT EXISTS exam_items_question ON exam_items(question_id);
+CREATE INDEX IF NOT EXISTS q_source ON questions(source);
+
 CREATE TABLE IF NOT EXISTS messages (
   id          INTEGER PRIMARY KEY,
   student_id  INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
@@ -257,7 +266,7 @@ CREATE TABLE IF NOT EXISTS pdf_imports (
   id         INTEGER PRIMARY KEY,
   file       TEXT NOT NULL,
   path       TEXT NOT NULL,
-  status     TEXT NOT NULL,                 -- processing | extracted | committed | failed
+  status     TEXT NOT NULL,                 -- queued | processing | cancelling | cancelled | extracted | committed | failed
   items      TEXT NOT NULL DEFAULT '[]',    -- JSON extracted questions
   meta       TEXT NOT NULL DEFAULT '{}',    -- JSON: grade, lesson, pages, OCR progress per page
   ocr        TEXT NOT NULL DEFAULT '[]',    -- JSON: OCR text per page
@@ -265,6 +274,8 @@ CREATE TABLE IF NOT EXISTS pdf_imports (
   created_by INTEGER REFERENCES staff(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
+CREATE INDEX IF NOT EXISTS pdf_import_status_id ON pdf_imports(status, id);
+CREATE INDEX IF NOT EXISTS pdf_import_owner_status_id ON pdf_imports(created_by, status, id);
 
 CREATE TABLE IF NOT EXISTS comp_groups (
   id     INTEGER PRIMARY KEY,
@@ -280,11 +291,16 @@ CREATE TABLE IF NOT EXISTS comp_members (
 );
 `;
 
-export function openDb(file: string): DB {
+export function openDb(file: string, worker = false): DB {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const driver = process.env.SQLITE_DRIVER ?? 'node';
   const db = driver === 'better' ? openBetter(file) : openNode(file);
   db.exec('PRAGMA busy_timeout = 5000;');
+  if (worker) {
+    db.exec('PRAGMA foreign_keys = ON');
+    db.prepare('SELECT attempts FROM pdf_imports LIMIT 0').all();
+    return db;
+  }
   db.exec(SCHEMA);
   migrate(db);
   migratePush(db);
@@ -308,12 +324,16 @@ function migrate(db: DB) {
   add('exams', 'mode', "TEXT NOT NULL DEFAULT 'timed'"); // timed | practice (mcq)
   add('lessons', 'fields', "TEXT NOT NULL DEFAULT '[]'"); // JSON string[]; [] = every field
   add('students', 'avatar_crop', 'TEXT'); // JSON AvatarCrop
+  add('pdf_imports', 'attempts', 'INTEGER NOT NULL DEFAULT 0');
+  add('pdf_imports', 'fingerprint', 'TEXT');
+  db.exec(`CREATE TABLE IF NOT EXISTS pdf_turns (owner INTEGER PRIMARY KEY, turn INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS pdf_owner_id ON pdf_imports(created_by, id DESC);`);
   add('pdf_imports', 'ocr', "TEXT NOT NULL DEFAULT '[]'"); // JSON OCR text per page
   add('questions', 'fields', "TEXT NOT NULL DEFAULT '[]'"); // JSON string[]; [] = every field
   // several years per question (JSON string[], newest first); `year` keeps the newest for old readers
   add('questions', 'years', "TEXT NOT NULL DEFAULT '[]'");
   db.exec("UPDATE questions SET years = json_array(year) WHERE years = '[]' AND year IS NOT NULL AND year <> ''");
-  db.exec('CREATE INDEX IF NOT EXISTS q_kind ON questions(kind)');
+  db.exec('CREATE INDEX IF NOT EXISTS q_kind ON questions(kind); CREATE INDEX IF NOT EXISTS q_status_kind ON questions(status, kind)');
   // where each picture cut from a PDF came from, so the admin can cut it again (bigger or smaller)
   db.exec(`CREATE TABLE IF NOT EXISTS pdf_crops (
     path TEXT PRIMARY KEY, import_id INTEGER NOT NULL, page INTEGER NOT NULL,

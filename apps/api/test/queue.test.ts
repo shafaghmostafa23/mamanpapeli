@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { openDb } from '../src/db.ts';
+import { checkRoom, claim, recover, waiting } from '../src/ocr/queue.ts';
+
+test('PDF queue limits by owner, rotates owners, and recovers interruptions', t => {
+  const db = openDb(':memory:');
+  t.after(() => db.close());
+  db.exec("INSERT INTO staff(id,phone,role,access) VALUES(1,'1','owner','{}'),(2,'2','owner','{}')");
+  const enqueue = db.prepare("INSERT INTO pdf_imports(created_by,file,path,status) VALUES(?,'test.pdf','pdf/test.pdf','queued')");
+  for (let i=0;i<5;i++) enqueue.run(1);
+  assert.throws(()=>checkRoom(db,1));
+  checkRoom(db,2);
+  enqueue.run(2);
+  assert.deepEqual(waiting(db).map(x=>x.id),[1,6,2,3,4,5]);
+  assert.equal(claim(db),1);
+  checkRoom(db,1);
+  assert.equal(claim(db),undefined);
+  db.exec("UPDATE pdf_imports SET status='cancelling' WHERE id=1");
+  recover(db);
+  const status = (id:number) => (db.prepare('SELECT status FROM pdf_imports WHERE id=?').get(id) as {status:string}).status;
+  assert.equal(status(1),'cancelled');
+  assert.equal(claim(db),6);
+  recover(db);
+  assert.equal(status(6),'queued');
+  assert.equal(claim(db),2);
+  db.exec("UPDATE pdf_imports SET attempts=3 WHERE id=2");
+  recover(db);
+  assert.equal(status(2),'failed');
+  assert.equal(claim(db),6);
+  for (let i=0;i<96;i++) enqueue.run(1);
+  assert.throws(()=>checkRoom(db,2));
+});

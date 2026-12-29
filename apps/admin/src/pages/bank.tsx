@@ -1,5 +1,5 @@
 // «بانک سؤال»: questions (+ phone preview, add, Excel/PDF import), structure, time/points/weights.
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   COMBO_GRADE,
   DIFFICULTIES,
@@ -28,10 +28,11 @@ import {
 import { useAdmin } from '../app';
 import { ApiError, fileUrl, get, post, put, upload } from '../api';
 import { DateFilter, Dialog, Empty, FilterRow, Icon, Labeled, MultiFilter, Seg, btnGhost, btnPrimary, card, input, linkBtn, type DateVal, useMobile } from '../ui';
-import { PdfModal } from './pdf';
 import { RichArea, TokenField } from '../formula';
 import { RichDoc } from '../doc';
 import { MetaPanel, SourcePicker, YearsPicker, type QuestionMeta } from '../meta';
+
+const PdfModal = lazy(() => import('./pdf').then((m) => ({ default: m.PdfModal })));
 
 const wrap: React.CSSProperties = { maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 20, animation: 'adIn .25s ease' };
 const sel: React.CSSProperties = { ...input, appearance: 'auto' };
@@ -173,7 +174,8 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
   const { toast, fail } = useAdmin();
   const [f, setF] = useState({ d: 'all' as DateVal, k: 'all' as 'all' | 'mcq' | 'desc', g: [] as string[], l: [] as string[], c: [] as string[], s: [] as string[], y: [] as string[], df: [] as string[] });
   const [q, setQ] = useState('');
-  const [limit, setLimit] = useState(15);
+  const requestId = useRef(0);
+  const [more, setMore] = useState(false);
   const [data, setData] = useState<{ total: number; items: AdminQuestionDTO[]; chapters: string[]; sources?: string[] } | null>(null);
   const [open, setOpen] = useState<number | null>(null);
   const [modal, setModal] = useState<null | 'add' | 'xl' | 'pdf' | 'desc'>(null);
@@ -199,11 +201,17 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
     if (q) p.set('q', q);
     return p;
   }, [f, q]);
-  const load = useCallback(() => {
+  const load = useCallback((offset = 0) => {
+    const current = ++requestId.current;
+    setMore(true);
     const p = filterParams();
-    p.set('limit', String(limit));
-    get<{ total: number; items: AdminQuestionDTO[]; chapters: string[]; sources?: string[] }>('/questions?' + p.toString()).then(setData).catch(fail);
-  }, [filterParams, limit, fail]);
+    p.set('limit', offset ? '20' : '15');
+    p.set('offset', String(offset));
+    get<{ total: number; items: AdminQuestionDTO[]; chapters: string[]; sources?: string[] }>('/questions?' + p.toString()).then(next => {
+      if (current !== requestId.current) return;
+      setData(old => offset && old ? {...next, items:[...old.items,...next.items.filter(x=>!old.items.some(y=>y.id===x.id))]} : next);
+    }).catch(fail).finally(()=>{ if(current === requestId.current) setMore(false); });
+  }, [filterParams, fail]);
   useEffect(() => setSel(new Set()), [f, q]);
   const doDelete = async () => {
     if (!confirm) return;
@@ -222,7 +230,9 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
     }
   };
   useEffect(() => {
-    const t = setTimeout(load, q ? 250 : 0);
+    ++requestId.current;
+    setData(null);
+    const t = setTimeout(() => load(), q ? 250 : 0);
     return () => clearTimeout(t);
   }, [load, q]);
   const items = data?.items ?? [];
@@ -331,7 +341,7 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
         {data && !items.length ? <Empty icon="inventory_2" text="سؤالی با این فیلتر نیست." /> : null}
         {data && data.total > items.length ? (
           <div style={{ padding: 10, textAlign: 'center' }}>
-            <button onClick={() => setLimit(limit + 20)} style={linkBtn}>نمایش بیشتر</button>
+            <button disabled={more} onClick={() => load(items.length)} style={linkBtn}>نمایش بیشتر</button>
           </div>
         ) : null}
       </div>
@@ -356,7 +366,11 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
       {modal === 'add' ? <AddQuestion struct={struct} initGrade={f.g[0]} initLesson={f.l[0]} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
       {modal === 'desc' ? <DescModal struct={struct} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
       {modal === 'xl' ? <ExcelModal kind="questions" onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
-      {modal === 'pdf' ? <PdfModal lessons={struct.lessons} tree={struct.tree} fields={struct.taxonomy.fields} lessonFields={struct.lessonFields} qmeta={struct.meta} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} /> : null}
+      {modal === 'pdf' ? (
+        <Suspense fallback={<div style={{ position: 'fixed', inset: 0, zIndex: 100, display: 'grid', placeItems: 'center', background: 'rgba(42,31,45,.28)' }}>در حال بارگذاری ابزار PDF…</div>}>
+          <PdfModal lessons={struct.lessons} tree={struct.tree} fields={struct.taxonomy.fields} lessonFields={struct.lessonFields} qmeta={struct.meta} onClose={() => setModal(null)} onDone={() => (setModal(null), load(), onChanged())} />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

@@ -184,7 +184,7 @@ export function OcrSettings() {
       <div data-cols style={{ display: 'grid', gridTemplateColumns: 'repeat(4,minmax(0,1fr))', gap: 12 }}>
         <Labeled text="کیفیت (DPI)"><input value={fa(draft.dpi)} onChange={(e) => setDraft({ ...draft, dpi: n(e.target.value) })} inputMode="numeric" style={input} /></Labeled>
         <Labeled text="حداکثر صفحه در هر بار"><input value={fa(draft.maxPages)} onChange={(e) => setDraft({ ...draft, maxPages: n(e.target.value) })} inputMode="numeric" style={input} /></Labeled>
-        <Labeled text="درخواست هم‌زمان"><select value={draft.concurrency} onChange={(e) => setDraft({ ...draft, concurrency: Number(e.target.value) })} style={sel}>{[1, 2, 3, 4].map((x) => <option key={x} value={x}>{fa(x)}</option>)}</select></Labeled>
+        <div>هر بار یک صفحه از یک فایل پردازش می‌شود.</div>
         <Labeled text="بریدن خودکار شکل"><select value={draft.figures ? '1' : '0'} onChange={(e) => setDraft({ ...draft, figures: e.target.value === '1' })} style={sel}><option value="1">روشن (اگه مختصات برگرده)</option><option value="0">خاموش</option></select></Labeled>
       </div>
       <Labeled text="فیلدهای اضافه‌ی درخواست (JSON، اختیاری)"><input value={draft.extra} onChange={(e) => setDraft({ ...draft, extra: e.target.value })} placeholder='{"detail": true}' style={{ ...input, direction: 'ltr', textAlign: 'left' }} /></Labeled>

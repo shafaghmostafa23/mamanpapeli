@@ -24,7 +24,7 @@ interface ApiItem {
 interface Item extends ApiItem { inc: boolean; chapterId: number | null; topicId: number | null; difficulty: string; suggested: boolean; fields: string[] }
 interface PageState { page: number; status: 'waiting' | 'done' | 'failed'; source?: 'text' | 'ocr'; ms?: number; chars?: number; error?: string; imageUrl: string | null }
 interface Stats { total: number; withImage: number; withFormula: number; both: number; warnings: number; duplicates: number; textPages: number; ocrPages: number }
-interface ImportDTO { id: number; file: string; status: 'processing' | 'extracted' | 'failed' | 'committed'; error: string | null; engine: string | null; progress: { total: number; done: number; failed: number } | null; pages: PageState[]; stats: Stats; items: ApiItem[] }
+interface ImportDTO { id: number; file: string; draft?: string; status: 'cancelled' | 'cancelling' | 'queued' | 'processing' | 'extracted' | 'failed' | 'committed'; queuePosition: number | null; error: string | null; engine: string | null; progress: { total: number; done: number; failed: number } | null; pages: PageState[]; stats: Stats; items: ApiItem[] }
 
 const optText = (o: OptionValue) => (Array.isArray(o) ? o[0] + '/' + o[1] : o);
 const complete = (q: Pick<Item, 'text' | 'options'>) => !!q.text.trim() && q.options.length === 4 && q.options.every((o) => optText(o).trim() && optText(o) !== '/');
@@ -85,7 +85,20 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
 
   const chaptersOf = (grade: string, lesson: string) => tree.find((n) => n.grade === grade && n.lesson === lesson)?.chapters ?? [];
 
+  type Recent = Pick<ImportDTO, 'id'|'file'|'status'|'error'>;
+  const [recent, setRecent] = useState<Recent[]>([]);
+  useEffect(() => {
+    if (step !== 'up') return;
+    let valid = true;
+    const refresh = () => get<Recent[]>('/pdf-imports').then(rows => { if (valid) setRecent(rows); }).catch(() => {});
+    void refresh();
+    const timer = setInterval(refresh, 8000);
+    return () => { valid = false; clearInterval(timer); };
+  }, [step]);
+  const initial = meta;
   const loaded = (r: ImportDTO) => {
+    const meta: typeof initial = r.draft ? JSON.parse(r.draft) : initial;
+    setMeta(meta);
     setJob(r);
     setId(r.id);
     setItems(
@@ -112,12 +125,15 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
   };
   const poll = async (r: ImportDTO) => {
     let cur = r;
-    while (alive.current && cur.status === 'processing') {
-      await new Promise((ok) => setTimeout(ok, 1200));
+    let failures = 0;
+    while (alive.current && ['queued','processing','cancelling'].includes(cur.status)) {
+      await new Promise((ok) => setTimeout(ok, cur.status === 'queued' ? 4000 : 1800));
       try {
         cur = await get<ImportDTO>('/pdf-imports/' + cur.id);
-      } catch {
-        continue; // keep polling through a network blip
+        failures = 0;
+      } catch (e) {
+        if (++failures >= 4 || (e instanceof ApiError && [401,403,404].includes(e.status))) throw e;
+        continue;
       }
       if (alive.current) setJob(cur);
     }
@@ -130,7 +146,23 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
       loaded(cur);
     } else {
       setStep('up');
+      if (cur.status === 'cancelled') return setErr('پردازش لغو شد.');
       setErr(cur.error ?? 'خوندن PDF انجام نشد.');
+    }
+  };
+  const reopen = async (item: Recent) => {
+    setErr(null);
+    setJob(null);
+    setFile(item.file);
+    setStep('work');
+    try {
+      const url = '/pdf-imports/' + item.id;
+      const r = ['failed','cancelled'].includes(item.status) ? await post<ImportDTO>(url+'/retry') : await get<ImportDTO>(url);
+      setJob(r);
+      await poll(r);
+    } catch (e) {
+      setStep('up');
+      setErr(e instanceof ApiError ? e.message : 'دریافت وضعیت فایل انجام نشد.');
     }
   };
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -141,14 +173,14 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
     if (f.size > 20 * 1048576) return setErr('حجم فایل بیشتر از ۲۰ مگابایته.');
     if (!meta.picks.length) return setErr('اول درس و پایه رو انتخاب کن (می‌تونی چند تا انتخاب کنی).');
     setErr(null);
+    setJob(null);
     setFile(f.name);
     setStep('work');
     try {
       const first = splitLessonKey(meta.picks[0]!);
-      const r = await upload<ImportDTO>('/pdf-imports', f, { grade: first.grade ?? meta.grade, lesson: first.lesson, picks: JSON.stringify(meta.picks), fields: JSON.stringify(meta.fields) });
+      const r = await upload<ImportDTO>('/pdf-imports', f, { draft: JSON.stringify(meta), grade: first.grade ?? meta.grade, lesson: first.lesson, picks: JSON.stringify(meta.picks), fields: JSON.stringify(meta.fields) });
       setJob(r);
-      if (r.status === 'processing') await poll(r);
-      else loaded(r);
+      await poll(r);
     } catch (x) {
       setStep('up');
       setErr(x instanceof ApiError ? x.message : 'فایل خونده نشد.');
@@ -543,6 +575,17 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
 
       {step === 'up' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {recent.length > 0 && <details open={recent.some(x=>x.status==='processing'||x.status==='queued')}>
+            <summary style={{cursor:'pointer'}}>فایل‌های اخیر من ({fa(recent.length)})</summary>
+            <div style={{maxHeight:210,overflow:'auto'}}>
+              {recent.map(x => <div key={x.id} style={{display:'flex',alignItems:'center',gap:12,padding:'8px 0',fontSize:13}}>
+                <span style={{flex:1,overflowWrap:'anywhere'}}>{x.file} · {fa(x.id)}
+                  {x.error && <div style={{color:'#9A2E48'}}>{x.error}</div>}
+                </span>
+                <button style={linkBtn} onClick={()=>void reopen(x)}>{{queued:'در صف',processing:'مشاهده پیشرفت',cancelling:'در حال لغو',extracted:'بررسی سؤال‌ها',failed:'تلاش دوباره',cancelled:'شروع دوباره',committed:'ثبت شده'}[x.status]}</button>
+              </div>)}
+            </div>
+          </details>}
           <div style={{ fontSize: 13, color: '#6E5F6F', lineHeight: 1.9 }}>فایل PDF سؤال‌ها رو بده. سیستم کامل می‌خونه، تعداد سؤال‌ها و سؤال‌های تصویردار و فرمول‌دار رو نشون می‌ده، و قبل از ورود به بانک همه رو بررسی و تأیید می‌کنی.</div>
           <details style={{ borderRadius: 14, background: '#FAF6F9', padding: '10px 14px' }}>
             <summary style={{ cursor: 'pointer', fontSize: 13.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8, listStyle: 'none' }}>
@@ -616,7 +659,9 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
             )}
           </div>
           <div style={{ fontSize: 12.5, color: '#6E5F6F' }}>
-            {job?.progress
+            {job?.status === 'cancelling' ? 'در حال لغو…' : job?.status === 'queued'
+              ? `در صف پردازش هستی${job.queuePosition ? ` · جایگاه ${fa(job.queuePosition)}` : ''}`
+              : job?.progress
               ? job.progress.done < job.progress.total
                 ? `خوندن صفحه‌ها: ${fa(job.progress.done)} از ${fa(job.progress.total)}${job.progress.failed ? ' · ' + fa(job.progress.failed) + ' خطا' : ''}`
                 : 'جدا کردن سؤال‌ها، شکل‌ها و فرمول‌ها…'
@@ -627,7 +672,12 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
               {job.pages.filter((p) => p.error).slice(0, 3).map((p) => <div key={p.page}>صفحه‌ی {fa(p.page)}: {p.error}</div>)}
             </div>
           ) : null}
-          <div style={{ fontSize: 12, color: '#857685' }}>می‌تونی این پنجره رو باز بذاری؛ برای یه فایل ۳۵ صفحه‌ای حدود یک دقیقه طول می‌کشه.</div>
+          <div style={{ fontSize: 12, color: '#857685' }}>{job ? 'می‌تونی پنجره رو ببندی و بعداً از فایل‌های اخیر من نتیجه رو ببینی.' : 'تا پایان آپلود این پنجره رو باز بذار.'}</div>
+          {job && <button style={btnGhost} onClick={onClose}>ادامه در پس‌زمینه</button>}
+          {job && ['queued','processing'].includes(job.status) && <button style={linkBtn} onClick={async () => {
+            try { await post('/pdf-imports/'+job.id+'/cancel'); }
+            catch (e) { toast(e instanceof ApiError ? e.message : 'لغو انجام نشد'); }
+          }}>لغو پردازش</button>}
         </div>
       ) : null}
 

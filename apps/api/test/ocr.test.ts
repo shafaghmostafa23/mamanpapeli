@@ -258,7 +258,7 @@ test('admin flow: write-only key, settings, background OCR of selected pages, ke
     assert.equal(up.statusCode, 200, up.body);
     const id = up.json().id as number;
     let st = up.json();
-    for (let i = 0; i < 100 && st.status === 'processing'; i++) {
+    for (let i = 0; i < 500 && (st.status === 'queued' || st.status === 'processing'); i++) {
       await new Promise((r) => setTimeout(r, 50));
       st = (await req('GET', '/pdf-imports/' + id, undefined, owner)).body;
     }
@@ -289,7 +289,7 @@ test('admin flow: write-only key, settings, background OCR of selected pages, ke
     mode = 'unauthorized';
     const bad = await upload('/pdf-imports', pdf, 'x.pdf', 'application/pdf', { pages: '1-3' });
     let b = bad.json();
-    for (let i = 0; i < 100 && b.status === 'processing'; i++) {
+    for (let i = 0; i < 500 && (b.status === 'queued' || b.status === 'processing'); i++) {
       await new Promise((r) => setTimeout(r, 50));
       b = (await req('GET', '/pdf-imports/' + b.id, undefined, owner)).body;
     }
@@ -316,7 +316,7 @@ test('admin flow: write-only key, settings, background OCR of selected pages, ke
     const nokey = await upload('/pdf-imports', pdf, 'y.pdf', 'application/pdf', { pages: '1' });
     assert.equal(nokey.statusCode, 200, nokey.body);
     let nk = nokey.json();
-    for (let i = 0; i < 100 && nk.status === 'processing'; i++) {
+    for (let i = 0; i < 500 && (nk.status === 'queued' || nk.status === 'processing'); i++) {
       await new Promise((r) => setTimeout(r, 50));
       nk = (await req('GET', '/pdf-imports/' + nk.id, undefined, owner)).body;
     }

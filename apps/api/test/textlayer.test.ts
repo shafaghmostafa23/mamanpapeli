@@ -117,7 +117,7 @@ test('admin flow: import a text PDF with no OCR engine, stats, key, duplicates b
       const r = await up(fs.readFileSync(FIXTURE));
       assert.equal(r.statusCode, 200, r.body);
       let st = r.json();
-      for (let i = 0; i < 200 && st.status === 'processing'; i++) {
+      for (let i = 0; i < 500 && ['queued','processing'].includes(st.status); i++) {
         await new Promise((ok) => setTimeout(ok, 50));
         st = (await req('GET', '/pdf-imports/' + st.id, undefined, owner)).body;
       }
