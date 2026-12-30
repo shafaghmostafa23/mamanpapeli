@@ -8,7 +8,7 @@ import { loadConfig } from '../src/core.ts';
 import { openDb } from '../src/db.ts';
 import { recover } from '../src/ocr/queue.ts';
 import { markMath, pageLines } from '../src/ocr/parse.ts';
-import { mixInk } from '../src/ocr/imagebooklet.ts';
+import { mixInk, splitIllustratedGrid, keepSymbolGrid } from '../src/ocr/imagebooklet.ts';
 import { seed, DEMO_PASSWORD } from '../src/seed.ts';
 
 test('RTL scans keep prose around a single intact inline formula, including ink omitted by OCR', () => {
@@ -135,4 +135,37 @@ test('PDF inbox handles old files, rejects without publishing and purges only un
   const {nextImportId}=await import('../src/ocr/discard.ts');
   const next=db.prepare('SELECT '+nextImportId+' AS id').get() as {id:number};
   assert.ok(next.id>queued);
+});
+
+test('scanned physics: keep four diagram choices in RTL order and isolate side figures from prose', () => {
+  const g = {w: 600, h: 320, d: new Uint8Array(600*320).fill(255)};
+  const box = (x:number,y:number,w:number,h:number) => {
+    for (let j=y; j<y+h; j++) g.d.fill(0,j*g.w+x,j*g.w+x+w);
+  };
+  const page = {x:0,y:0,x2:g.w,y2:g.h};
+  box(20,10,560,16);
+  for (const y of [65,175]) for (const x of [70,370]) {
+    box(x,y,100,70);
+    box(x+125,y+25,12,12);
+  }
+  const grid = splitIllustratedGrid(g,page);
+  assert.deepEqual(grid.graphs?.map(c=>[c.x,c.y]), [[370,65],[70,65],[370,175],[70,175]]);
+  assert.equal(grid.first.length,1);
+  box(150,90,250,10);
+  assert.equal(splitIllustratedGrid(g,page).graphs,undefined);
+  g.d.fill(255);
+  box(10,10,170,155);
+  for (const y of [15,40,65,90]) box(230,y,350,16);
+  for (const y of [140,190]) for (const x of [285,485]) box(x,y,90,16);
+  const side = splitIllustratedGrid(g,page);
+  assert.equal(side.first.length,6);
+  assert.equal(side.figures.length,1);
+  assert.equal(side.figures[0]?.x2,180);
+});
+
+test('keep mathematical grids intact without replacing prose choices', () => {
+  const cells = [90,100,95,98].map(x2=>({x:0,y:0,x2,y2:16}));
+  assert.ok(keepSymbolGrid(cells,['','','','وه']));
+  assert.ok(!keepSymbolGrid(cells,['','','','افزایش']));
+  assert.ok(!keepSymbolGrid(cells,['الف','ب','پ','ت']));
 });

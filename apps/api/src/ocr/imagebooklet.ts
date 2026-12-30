@@ -234,14 +234,58 @@ export async function parseImageBookletPage(pdfFile: string, page: number, o: Im
 
 type Group = R[];
 
+export function keepSymbolGrid(cells: R[], words: string[]) {
+  if (cells.length !== 4 || words.length !== 4 || words.filter(Boolean).length > 2 ||
+      words.some(t => t.length > 4 || /\s/.test(t))) return false;
+  const widths = cells.map(W), heights = cells.map(Hh);
+  return Math.min(...widths) > 40 && Math.min(...widths) >= Math.max(...widths) * 0.7 &&
+    Math.min(...heights) >= Math.max(...heights) * 0.62 && Math.max(...heights) < 40;
+}
+
+export function splitIllustratedGrid(g: Gray, ink: R) {
+  let first = bandsOf(g, ink);
+  const figures: R[] = [];
+  // A chart overlapping a 2x2 grid can join the whole stem into one
+  // band. Recover the prose column before estimating typical line height.
+  if (first.length === 2 && Hh(first[0]!) > 65 && Hh(first[1]!) < 45) {
+    const parts = segsOf(g, ink, 15);
+    const right = parts.at(-1)!;
+    if (parts.length >= 2 && W(right) > W(ink) * .45 && right.x < first[1]!.x) {
+      const col = bandsOf(g, right);
+      if (col.length >= 3) {
+        const a = segsOf(g, col.at(-2)!, 32), b = segsOf(g, col.at(-1)!, 32);
+        if (a.length === 2 && b.length === 2 && a.every((r,i) => Math.abs(r.x2 - b[i]!.x2) < 12)) {
+          figures.push(union(parts.slice(0, -1)));
+          first = col;
+        }
+      }
+    }
+  }
+  const lineH = pct(first.filter(b => Hh(b) < 40 && Hh(b) > 9).map(Hh), 0.3) || 14;
+  // Two stacked rows of graph choices: each half contains a large plot
+  // and a small isolated option marker. Keep axes and labels together.
+  let graphs: R[] | undefined;
+  if (first.length >= 3 && first.slice(-2).every(b => Hh(b) > lineH * 2.6)) {
+    const cells = first.slice(-2).flatMap(b => {
+      const split = Math.round((b.x + b.x2) / 2);
+      if (colInk(g, b).slice(split - b.x - 6, split - b.x + 6).some(Boolean)) return [];
+      return [inkBox(g, {...b, x:split}), inkBox(g, {...b, x2:split})].filter((r): r is R => !!r);
+    });
+    if (cells.length === 4 && cells.every((c,i) => Hh(c) > lineH * 2.6 && W(c) > lineH * 4 &&
+        Math.abs(c.x2 - cells[i%2]!.x2) < lineH && W(segsOf(g, c, 8).at(-1)!) < lineH * 1.5)) {
+      graphs = cells;
+      first = first.slice(0, -2);
+    }
+  }
+  return { first, figures, graphs, lineH };
+}
+
 async function readQuestion(g: Gray, hi: Gray, ink: R, page: number, o: ImageBookletOpts): Promise<BookletQuestion> {
   const q: BookletQuestion = { srcNum: 0, page, heading: null, stem: [], statements: [], options: [], figure: null, hasImage: false, hasFormula: false, warnings: [], region: { x: 0, y: 0, x2: 0, y2: 0 } };
-  let first = bandsOf(g, ink);
-  const lineH = pct(first.filter((b) => Hh(b) < 40 && Hh(b) > 9).map(Hh), 0.3) || 14;
+  const { figures, graphs, lineH, first: bands } = splitIllustratedGrid(g, ink);
+  let first = bands;
   // A faint chart can be split vertically into many short fragments.
-  // Detect its neighbouring column as a whole before cutting individual rows.
-  const figures: R[] = [];
-  for (const b of first.slice(0, -1)) {
+  for (const b of graphs ? [] : first.slice(0, -1)) {
     const lower = inkBox(g, {...ink, y:b.y2});
     if (!lower || Hh(lower) < 4*lineH) continue;
     const blocks = segsOf(g, lower, Math.round(lineH*3));
@@ -342,7 +386,8 @@ async function readQuestion(g: Gray, hi: Gray, ink: R, page: number, o: ImageBoo
     }
     return cut(b);
   };
-  if (last) {
+  if (graphs) { opts = graphs.map(r => [r]); q.hasImage = true; }
+  else if (last) {
     const s1 = cut4(last);
     if (s1.length === 4) (opts = s1.sort((a, c) => c.x2 - a.x2).map((r) => [r])), (used = 1);
     else if (prev && s1.length === 2) {
@@ -411,6 +456,7 @@ async function readQuestion(g: Gray, hi: Gray, ink: R, page: number, o: ImageBoo
   }
 
   // ---- options: number removed; plain ones as text, the rest as pictures
+  const optionBodies: R[] = [];
   for (const gr of opts ?? []) {
     const body = dropMarker(g, gr, lineH);
     if (!body) {
@@ -418,6 +464,7 @@ async function readQuestion(g: Gray, hi: Gray, ink: R, page: number, o: ImageBoo
       q.warnings.push('یکی از گزینه‌ها خالی خونده شد');
       continue;
     }
+    optionBodies.push(body);
     const pieces: StemPiece[] = [];
     if (gr.length === 1 && tall(body) && !looksLikeText(g, body, lineH)) {
       pieces.push(png(body));
@@ -432,6 +479,17 @@ async function readQuestion(g: Gray, hi: Gray, ink: R, page: number, o: ImageBoo
       if (pieces.some(p => p.k === 'png')) q.hasFormula = true;
     }
     q.options.push({ text:'', pieces });
+  }
+  // The Persian recognizer sometimes inserts one invented syllable into
+  // a row of equations (e.g. between two refractive indices). Keep the
+  // expression intact only when all four single-line choices have matching
+  // dimensions and none contains a substantial phrase.
+  if (optionBodies.length === 4 && opts?.every(group => group.length === 1)) {
+    const words = q.options.map(o => (o.pieces ?? []).map(p => p.k === 'text' ? p.t : '').join('').trim());
+    if (keepSymbolGrid(optionBodies, words)) {
+      q.options.forEach((o, i) => { o.pieces = [png(optionBodies[i]!)]; });
+      q.hasFormula = true;
+    }
   }
   if (opts?.length === 4) {
     const columns = opts.filter(gr => Math.abs(gr[0]!.y - opts![0]![0]!.y) < lineH).length;
