@@ -121,3 +121,36 @@ test('push delivery bounds running and pending work',async()=>{
  await new Promise<void>(r=>setImmediate(r));
  assert.deepEqual(events,[1,2,1,2]);
 });
+
+import {pickQuestions} from '../src/exams.ts';
+test('curriculum cache remains scoped and sees edits across DB connections',async t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'mp-revision-'));
+ const file=path.join(root,'db');
+ const db=openDb(file),other=openDb(file,true);
+ t.after(()=>{other.close();db.close();fs.rmSync(root,{recursive:true,force:true})});
+ db.exec(`INSERT INTO lessons(id,name) VALUES(1,'bio'); INSERT INTO questions(id,grade,lesson_id,text,options,answer,fields) VALUES(1,'یازدهم',1,'example','[]',1,'["science"]')`);
+ const ids=(field:string)=>pickQuestions(db,1,{name:'x',goal:'x',count:1,grades:['یازدهم'],lessons:['bio'],field});
+ assert.deepEqual(ids('science'),[1]);
+ assert.deepEqual(ids('arts'),[]);
+ other.exec("UPDATE questions SET fields='[]'");
+ assert.deepEqual(ids('arts'),[1]);
+ other.exec("DELETE FROM questions");
+ assert.deepEqual(ids('science'),[]);
+});
+
+test('opening a current database preserves editorial line breaks and raw options',t=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'mp-reopen-'));
+ const file=path.join(root,'db');
+ t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+ const db=openDb(file);
+ const text='سؤال\n[[img:figures/x.png|25|22]]\nبعد';
+ const options=JSON.stringify([text,'ب']);
+ db.exec("INSERT INTO lessons(id,name) VALUES(1,'bio')");
+ db.prepare("INSERT INTO questions(id,grade,lesson_id,text,options,answer) VALUES(1,'test',1,?,?,1)").run(text,options);
+ db.close();
+ const reopened=openDb(file);
+ const row=reopened.prepare('SELECT text,options FROM questions WHERE id=1').get() as {text:string;options:string};
+ assert.equal(row.text,text);
+ assert.equal(row.options,options);
+ reopened.close();
+});

@@ -203,6 +203,26 @@ function shuffle<T>(a: T[]): T[] {
   return x;
 }
 
+type Candidate={id:number;grade:string;lesson:string};
+const pools=new WeakMap<DB,{revision:number;until:number;rows:number;entries:Map<string,Candidate[]>}>();
+function candidates(db:DB,w:ReturnType<typeof poolWhere>){
+  const {revision}=db.prepare('SELECT revision FROM curriculum_revision WHERE id=1').get() as {revision:number};
+  let cache=pools.get(db);
+  if(!cache || cache.revision!==revision || cache.until<=Date.now()){
+    cache={revision,until:Date.now()+30000,rows:0,entries:new Map()};
+    pools.set(db,cache);
+  }
+  const key=JSON.stringify([w.sql,w.args]);
+  const hit=cache.entries.get(key);
+  if(hit)return hit;
+  const rows=db.prepare(`SELECT q.id,q.grade,l.name lesson ${BASE} WHERE ${w.sql}`).all(...w.args) as Candidate[];
+  if(cache.entries.size<32 && cache.rows+rows.length<=40000 && key.length<=8192){
+    cache.entries.set(key,rows);
+    cache.rows+=rows.length;
+  }
+  return rows;
+}
+
 /**
  * Picks `count` questions. Mixed-grade exams are split by the admin's grade weights
  * (renormalised over the selected grades); lessons share each grade's quota equally.
@@ -214,14 +234,15 @@ export function pickQuestions(db: DB, studentId: number, b: BuildExamBody): numb
   const gw = getSetting(db, 'gradeWeights');
   const gq = apportion(b.count, grades.map((g) => gw[g] ?? 1));
   const w = poolWhere(b);
-  const rows = db
-    .prepare(
-      `SELECT q.id, q.grade, l.name lesson,
-         (SELECT COUNT(*) FROM exam_items ei JOIN exams e ON e.id = ei.exam_id WHERE ei.question_id = q.id AND e.student_id = ?) seen
-       ${BASE} WHERE ${w.sql}`,
-    )
-    .all(studentId, ...w.args) as { id: number; grade: string; lesson: string; seen: number }[];
-  const ordered = (xs: typeof rows) => shuffle(xs).sort((a, c) => a.seen - c.seen);
+  const rows=candidates(db,w);
+  // Keep student history request-local, including unfinished exams.
+  const history=db.prepare(`SELECT ei.question_id id,COUNT(*) n FROM exams e
+    JOIN exam_items ei ON ei.exam_id=e.id WHERE e.student_id=? GROUP BY ei.question_id`)
+    .all(studentId) as {id:number;n:number}[];
+  const seen=new Map(history.map(r=>[r.id,r.n]));
+  const ordered=(xs:Candidate[])=>history.length
+    ? shuffle(xs).sort((a,c)=>(seen.get(a.id)??0)-(seen.get(c.id)??0))
+    : shuffle(xs);
   const picked = new Set<number>();
   const ls = picksOf(b).map((p) => splitLessonKey(p.lesson));
   // a grade gets its share only if some chosen lesson is in it («ریاضی دوازدهم» is only in دوازدهم)

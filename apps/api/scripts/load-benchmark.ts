@@ -9,6 +9,7 @@ import { loadConfig } from '../src/core.ts';
 import { seed, DEMO_PASSWORD } from '../src/seed.ts';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 
+assert.ok(!process.env.MEDIA_MODE,'Use isolated local storage');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-bench-'));
 const cfg = loadConfig({ NODE_ENV: 'test', OCR_EXTERNAL:'1', PDF_EXTRACTOR:'tesseract', DB_FILE: path.join(tmp,'bench.db'), UPLOADS_DIR: path.join(tmp,'uploads') });
 const db = openDb(cfg.dbFile);
@@ -76,6 +77,12 @@ async function uploads(filename:string) {
 }
 try {
   await app.ready();
+  if(process.env.MIXED){
+    db.exec(`INSERT OR REPLACE INTO settings(key,value) VALUES('ocr','{"engine":"tesseract","textLayer":false,"dpi":200}')`);
+    await uploads('test/fixtures/booklet.pdf');
+    const {mixed}=await import('./mixed.ts');
+    await mixed(app,db,cfg,students.slice(0,Number(process.env.MIXED)),admins,DEMO_PASSWORD);
+  }else{
   const bank=()=>admins.map(t=>()=>read('/admin/questions?limit=15',t));
   const configs=()=>pupils.map(t=>()=>read('/me/config',t));
   await batch('bank',bank());
@@ -91,6 +98,7 @@ try {
   await Promise.all([logins,files]);
   lag.disable();
   console.log({maxLoopDelayMs:Math.round(lag.max/1e6),cpus:os.availableParallelism()});
+  }
 } finally {
   await app.close();
   db.close();

@@ -93,7 +93,7 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
     lessonsForField(db, field).map((l) => ({ name: l.name, seconds: l.seconds, accPts: l.acc_pts, spdPts: l.spd_pts, fields: lessonFields(l) }));
   const cached = new Map<string | null, Buffer>();
   let cachedBytes=0;
-  const version = db.prepare('SELECT total_changes() AS local, data_version AS external FROM pragma_data_version');
+  const version = db.prepare('SELECT revision FROM curriculum_revision WHERE id=1');
   let lastVersion = '',expires=0;
   const config = (field: string | null): Buffer => {
     const current = JSON.stringify(version.get());

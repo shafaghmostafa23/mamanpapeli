@@ -16,16 +16,17 @@ const hash=(s:string)=>createHash('sha256').update(s).digest('hex');
 const mac=(key:string|Buffer,s:string)=>createHmac('sha256',key).update(s).digest();
 const encode=(s:string)=>encodeURIComponent(s).replace(/[!'()*]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase());
 type Verb='GET'|'HEAD'|'PUT'|'DELETE';
-type Options={endpoint:string;bucket:string;region:string;access:string;secret:string;environment:string};
+type Options={endpoint:string;bucket:string;region:string;access:string;secret:string;environment:string;namespace?:'mamanpapeli/staging/uploads'|'mamanpapeli/uploads'};
 export class S3 {
  private origin:string;
  constructor(private opts:Options,private transport:typeof fetch=fetch){
+  if(opts.namespace && opts.namespace!==(opts.environment==='production'?'mamanpapeli/uploads':'mamanpapeli/staging/uploads'))throw Error('Invalid prefix');
   const u=new URL(opts.endpoint);
   if(u.protocol!=='https:' || u.origin!==opts.endpoint || !['staging','production'].includes(opts.environment)
     || !/^[a-z0-9][a-z0-9.-]+$/.test(opts.bucket)||!opts.access||!opts.secret||!opts.region)throw Error('Invalid storage configuration');
   this.origin=u.origin;
  }
- objectKey(key:string){validate(key);return this.opts.environment+'/'+key}
+ objectKey(key:string){validate(key);return (this.opts.namespace??this.opts.environment)+'/'+key}
  // SigV4 query authentication. Only return signed GETs to explicitly authorized consumers.
  private sign(method:Verb,key:string,now=new Date()){
   const o=this.opts, date=now.toISOString().replace(/[:-]|\.\d{3}/g,''),day=date.slice(0,8);
@@ -50,7 +51,7 @@ export class S3 {
    if(res.ok || (method==='HEAD'&&res.status===404))return res;
    await res.body?.cancel();
    throw Object.assign(Error('object request failed'),{status:res.status,wait:retryAfter(res.headers.get('retry-after'))});
-  },120000,e=>{
+  },15000,e=>{
     const err=e as {status?:number;wait?:number;cause?:{code?:string}};
     return [429,502,503,504].includes(err.status??0)||['ECONNRESET','ETIMEDOUT','EAI_AGAIN'].includes(err.cause?.code??'') ? err.wait??0:null;
   });
@@ -75,7 +76,7 @@ export function remote(env=process.env){
  if(env.MEDIA_MODE!=='mirror')return;
  const environment=env.MEDIA_ENV??'';
  if(environment!=='staging')throw Error('Only staging mirror is enabled');
- return new S3({environment,endpoint:env.MEDIA_ENDPOINT??'',bucket:env.MEDIA_BUCKET??'',region:env.MEDIA_REGION??'us-east-1',
+ return new S3({environment,namespace:'mamanpapeli/staging/uploads',endpoint:(env.MEDIA_ENDPOINT??'').replace(/\/$/,''),bucket:env.MEDIA_BUCKET??'',region:env.MEDIA_REGION??'us-east-1',
  access:env.MEDIA_ACCESS??'',secret:env.MEDIA_SECRET??''});
 }
 export async function publish(db:DB,root:string,key:string,store=remote()){

@@ -328,6 +328,19 @@ export function openDb(file: string, worker = false): DB {
    WHEN NEW.status<>OLD.status BEGIN
      INSERT INTO job_event(job_id,status) VALUES(NEW.id,NEW.status);
    END;`);
+  // Writes to exams, audit, worker heartbeat and OCR progress must not evict curriculum caches.
+  db.exec(`CREATE TABLE IF NOT EXISTS curriculum_revision(
+      id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
+    INSERT OR IGNORE INTO curriculum_revision VALUES(1,0);`);
+  for(const table of ['questions','lessons','chapters','topics','settings','assets','asset_live']){
+    for(const event of ['INSERT','DELETE','UPDATE']){
+      const columns=event==='UPDATE' && table==='questions'
+        ? ' OF id,status,kind,grade,lesson_id,chapter_id,topic_id,difficulty,source,years,fields' : '';
+      db.exec(`CREATE TRIGGER IF NOT EXISTS curriculum_${table}_${event}
+        AFTER ${event}${columns} ON ${table}
+        BEGIN UPDATE curriculum_revision SET revision=revision+1 WHERE id=1; END;`);
+    }
+  }
   migratePush(db);
   migrateMembership(db);
   return db;
@@ -335,6 +348,8 @@ export function openDb(file: string, worker = false): DB {
 
 /** Idempotent upgrades of databases created by earlier versions. */
 function migrate(db: DB) {
+  // The previous release already ran the legacy rewrites when it created this table.
+  const upgraded=!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='pdf_id_floor'").get();
   const cols = (t: string) => new Set((db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((c) => c.name));
   const add = (t: string, col: string, def: string): boolean => {
     if (cols(t).has(col)) return false;
@@ -362,7 +377,7 @@ function migrate(db: DB) {
   add('questions', 'fields', "TEXT NOT NULL DEFAULT '[]'"); // JSON string[]; [] = every field
   // several years per question (JSON string[], newest first); `year` keeps the newest for old readers
   add('questions', 'years', "TEXT NOT NULL DEFAULT '[]'");
-  db.exec("UPDATE questions SET years = json_array(year) WHERE years = '[]' AND year IS NOT NULL AND year <> ''");
+  if(!upgraded)db.exec("UPDATE questions SET years = json_array(year) WHERE years = '[]' AND year IS NOT NULL AND year <> ''");
   db.exec('CREATE INDEX IF NOT EXISTS q_kind ON questions(kind); CREATE INDEX IF NOT EXISTS q_status_kind ON questions(status, kind)');
   // where each picture cut from a PDF came from, so the admin can cut it again (bigger or smaller)
   db.exec(`CREATE TABLE IF NOT EXISTS pdf_crops (
@@ -374,6 +389,7 @@ function migrate(db: DB) {
     CREATE TABLE IF NOT EXISTS pdf_cleanup (import_id INTEGER PRIMARY KEY, paths TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS pdf_crop_import ON pdf_crops(import_id);
     CREATE INDEX IF NOT EXISTS q_pdf_import ON questions(pdf_import);`);
+  if(upgraded)return;
   // five difficulty levels → three
   db.exec(`UPDATE questions SET difficulty = CASE
       WHEN difficulty IN ('آسان','نسبتاً ساده','نسبتاً آسان') THEN 'ساده'

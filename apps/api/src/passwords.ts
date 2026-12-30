@@ -13,7 +13,8 @@ declare module 'fastify' {
 
 // Share one bounded pool between student and staff logins. Never run bcrypt on the HTTP thread.
 export function registerPasswords(app: FastifyInstance) {
-  const limit = Math.max(1, Math.min(8, availableParallelism() - 1));
+  const cpus=availableParallelism();
+  const limit=Math.min(cpus,bounded('PASSWORD_WORKERS',Math.max(1,Math.min(8,cpus-1)),8));
   const maxQueue=bounded('LOGIN_QUEUE',96,1100);
   const pending: Check[] = [];
   const workers = new Map<Worker, Check | null>();
