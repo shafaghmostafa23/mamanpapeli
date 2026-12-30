@@ -30,6 +30,7 @@ export interface BookletQuestion {
   stem: StemPiece[];
   statements: StemPiece[][];
   options: OptPiece[];
+  cols?: 1 | 2 | 4;
   figure: Box | null;
   /** display pixels per PDF point for crops, so a cut-out line is as tall as the app's text */
   unit?: number;

@@ -46,10 +46,28 @@ export const post = <T>(p: string, b?: unknown) => req<T>('POST', p, b ?? {});
 export const put = <T>(p: string, b?: unknown) => req<T>('PUT', p, b ?? {});
 export const patch = <T>(p: string, b?: unknown) => req<T>('PATCH', p, b ?? {});
 export const del = <T>(p: string) => req<T>('DELETE', p);
-export const upload = <T>(p: string, f: File, fields: Record<string, string> = {}) => {
+export const upload = <T>(p: string, f: File, fields: Record<string, string> = {}, progress?: (percent: number) => void) => {
   const fd = new FormData();
   // fields first: the server reads them together with the file
   for (const [k, v] of Object.entries(fields)) fd.append(k, v);
   fd.append('file', f);
-  return req<T>('POST', p, fd);
+  if (!progress) return req<T>('POST', p, fd);
+  return new Promise<T>((resolve,reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', BASE + '/api/v1/admin' + p);
+    if (token) xhr.setRequestHeader('authorization', 'Bearer ' + token);
+    xhr.responseType = 'json';
+    xhr.upload.onprogress = e => {
+      if (e.lengthComputable && e.total) progress(Math.floor(100 * e.loaded / e.total));
+    };
+    xhr.timeout = 180000;
+    xhr.ontimeout = xhr.onerror = xhr.onabort = () =>
+      reject(new ApiError(0, 'وضعیت ارسال مشخص نیست. قبل از ارسال دوباره، فایل‌های اخیر را ببین.'));
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300 && xhr.response) return resolve(xhr.response);
+      if (xhr.status === 401 && token) onUnauthorized();
+      reject(new ApiError(xhr.status, xhr.response?.message ?? 'ارسال فایل انجام نشد.', xhr.response?.fields));
+    };
+    xhr.send(fd);
+  });
 };

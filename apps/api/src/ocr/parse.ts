@@ -13,6 +13,7 @@ import type { OcrBox, OcrWord } from './farazin.ts';
 export interface Line {
   text: string;
   box: OcrBox | null;
+  words?: OcrWord[];
 }
 export interface ParsedQuestion {
   /** number printed in the booklet */
@@ -213,7 +214,7 @@ function groupLines(ws: OcrWord[]): Line[] {
     const y = Math.min(...l.map((w) => w.box!.y));
     const x2 = Math.max(...l.map((w) => w.box!.x + w.box!.w));
     const y2 = Math.max(...l.map((w) => w.box!.y + w.box!.h));
-    return { text: ordered.map((w) => w.text).join(' '), box: { x, y, w: x2 - x, h: y2 - y } };
+    return { words: ordered, text: ordered.map((w) => w.text).join(' '), box: { x, y, w: x2 - x, h: y2 - y } };
   });
 }
 
@@ -221,7 +222,8 @@ function groupLines(ws: OcrWord[]): Line[] {
 export function pageLines(text: string, words: OcrWord[], pageWidth: number): Line[] {
   const boxed = words.filter((w) => w.box && w.text.trim());
   // boxes that look like whole lines (few, long) are already lines; words need grouping either way
-  if (boxed.length < 3) return text.split('\n').map((t) => ({ text: t, box: null }));
+  if (boxed.length < 3 && text.trim()) return text.split('\n').map((t) => ({ text: t, box: null }));
+  if (!boxed.length) return [];
   const g = findGutter(boxed, pageWidth);
   if (g == null) return groupLines(boxed);
   const right = boxed.filter((w) => w.box!.x + w.box!.w / 2 >= g);
@@ -245,4 +247,36 @@ export function figureGaps(q: ParsedQuestion, page: number, pageW: number, minGa
     if (gap >= minGap && (!best || gap > best.h)) best = { x: colX, y: top + 4, w: colX2 - colX, h: gap - 8 };
   }
   return best;
+}
+
+// General, non-table layouts. Preserve line/option numbers for parsePages.
+// A run of adjacent mathematical symbols is one crop in visual order.
+export function markMath(line:Line, register:(box:OcrBox, original:string)=>string):string {
+  if (!line.words?.length) return line.text;
+  const result:string[] = [];
+  let run:OcrWord[] = [];
+  const flush = () => {
+    if (!run.length) return;
+    const text = run.map(w=>w.text).join(' ');
+    const boxes = run.map(w=>w.box!);
+    const x = Math.min(...boxes.map(b=>b.x)), y = Math.min(...boxes.map(b=>b.y));
+    const w = Math.max(...boxes.map(b=>b.x+b.w))-x, h = Math.max(...boxes.map(b=>b.y+b.h))-y;
+    const formula = /[A-Za-zα-ωΑ-Ω=+×÷±√∑∫^≤≥∞⁰-₉]/u.test(text) || /\p{N}\s*[-−/]\s*\p{N}/u.test(text);
+    result.push(formula && w>0 && h>0 ? register({x,y,w,h},text) : text);
+    run = [];
+  };
+  for (const word of line.words) {
+    const t = word.text.trim();
+    const prev = run.at(-1)?.box;
+    if (!word.box || /^[A-Za-z]{3,}$/.test(t) || /[آ-غف-يپچژگکی]/u.test(t) || /^(?:\p{N}{1,3}[-–—ـ.]|\p{N}\)|\(\p{N})$/u.test(t) ||
+      !/^[A-Za-zα-ωΑ-Ω\p{N}=+×÷±√∑∫^≤≥∞⁰-₉./()−٪%٫<>-]+$/u.test(t)) {
+      flush();
+      result.push(t);
+    } else {
+      if (prev && prev.x-word.box.x-word.box.w > Math.max(prev.h,word.box.h)) flush();
+      run.push(word);
+    }
+  }
+  flush();
+  return result.join(' ');
 }

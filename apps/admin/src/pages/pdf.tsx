@@ -12,6 +12,7 @@ import { RichDoc } from '../doc';
 import { KEY_PROMPT } from '../key-prompt';
 import { RichArea, TokenField } from '../formula';
 import { SourcePicker, YearsPicker, type QuestionMeta } from '../meta';
+import { FileStatus, Meter, PdfQueue, type JobStatus, type Recent } from './pdf-queue';
 import { CropDialog } from '../crop';
 
 interface TreeNode { grade: string; lesson: string; chapters: { id: number; name: string; topics: { id: number; name: string }[] }[] }
@@ -24,7 +25,7 @@ interface ApiItem {
 interface Item extends ApiItem { inc: boolean; chapterId: number | null; topicId: number | null; difficulty: string; suggested: boolean; fields: string[] }
 interface PageState { page: number; status: 'waiting' | 'done' | 'failed'; source?: 'text' | 'ocr'; ms?: number; chars?: number; error?: string; imageUrl: string | null }
 interface Stats { total: number; withImage: number; withFormula: number; both: number; warnings: number; duplicates: number; textPages: number; ocrPages: number }
-interface ImportDTO { id: number; file: string; draft?: string; status: 'cancelled' | 'cancelling' | 'queued' | 'processing' | 'extracted' | 'failed' | 'committed'; queuePosition: number | null; error: string | null; engine: string | null; progress: { total: number; done: number; failed: number } | null; pages: PageState[]; stats: Stats; items: ApiItem[] }
+interface ImportDTO extends JobStatus { draft?: string; engine: string | null; pages: PageState[]; stats: Stats; items: ApiItem[] }
 
 const optText = (o: OptionValue) => (Array.isArray(o) ? o[0] + '/' + o[1] : o);
 const complete = (q: Pick<Item, 'text' | 'options'>) => !!q.text.trim() && q.options.length === 4 && q.options.every((o) => optText(o).trim() && optText(o) !== '/');
@@ -85,16 +86,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
 
   const chaptersOf = (grade: string, lesson: string) => tree.find((n) => n.grade === grade && n.lesson === lesson)?.chapters ?? [];
 
-  type Recent = Pick<ImportDTO, 'id'|'file'|'status'|'error'>;
-  const [recent, setRecent] = useState<Recent[]>([]);
-  useEffect(() => {
-    if (step !== 'up') return;
-    let valid = true;
-    const refresh = () => get<Recent[]>('/pdf-imports').then(rows => { if (valid) setRecent(rows); }).catch(() => {});
-    void refresh();
-    const timer = setInterval(refresh, 8000);
-    return () => { valid = false; clearInterval(timer); };
-  }, [step]);
+  const [sent, setSent] = useState<number | null>(null);
   const initial = meta;
   const loaded = (r: ImportDTO) => {
     const meta: typeof initial = r.draft ? JSON.parse(r.draft) : initial;
@@ -128,6 +120,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
     let failures = 0;
     while (alive.current && ['queued','processing','cancelling'].includes(cur.status)) {
       await new Promise((ok) => setTimeout(ok, cur.status === 'queued' ? 4000 : 1800));
+      if (!alive.current) return;
       try {
         cur = await get<ImportDTO>('/pdf-imports/' + cur.id);
         failures = 0;
@@ -146,13 +139,14 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
       loaded(cur);
     } else {
       setStep('up');
-      if (cur.status === 'cancelled') return setErr('پردازش لغو شد.');
+      if (cur.status === 'cancelled') return toast('پردازش لغو شد. از فایل‌های اخیر می‌توانی دوباره شروع کنی.');
       setErr(cur.error ?? 'خوندن PDF انجام نشد.');
     }
   };
   const reopen = async (item: Recent) => {
     setErr(null);
     setJob(null);
+    setSent(null);
     setFile(item.file);
     setStep('work');
     try {
@@ -174,11 +168,12 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
     if (!meta.picks.length) return setErr('اول درس و پایه رو انتخاب کن (می‌تونی چند تا انتخاب کنی).');
     setErr(null);
     setJob(null);
+    setSent(0);
     setFile(f.name);
     setStep('work');
     try {
       const first = splitLessonKey(meta.picks[0]!);
-      const r = await upload<ImportDTO>('/pdf-imports', f, { draft: JSON.stringify(meta), grade: first.grade ?? meta.grade, lesson: first.lesson, picks: JSON.stringify(meta.picks), fields: JSON.stringify(meta.fields) });
+      const r = await upload<ImportDTO>('/pdf-imports', f, { draft: JSON.stringify(meta), grade: first.grade ?? meta.grade, lesson: first.lesson, picks: JSON.stringify(meta.picks), fields: JSON.stringify(meta.fields) }, setSent);
       setJob(r);
       await poll(r);
     } catch (x) {
@@ -379,9 +374,11 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
     setStep(s);
   };
   const rules = [
-    ['description', 'اول متن خود PDF', 'PDFی که از ادیتور خروجی گرفته شده متن واقعی داره و دقیق خونده می‌شه. صفحه‌های اسکن‌شده با OCR خونده می‌شن.'],
+    ['upload_file', 'ارسال و نوبت', 'تا پایان ارسال اینجا بمان. بعد از گرفتن نوبت، می‌توانی پنجره را ببندی. تا ۵ فایل در صف خودت جا داری.'],
+    ['help', 'لغو و شروع دوباره', 'در فایل‌های اخیر، «خروج از صف» یا «لغو پردازش» را بزن و تأیید کن. فایل برای شروع دوباره می‌ماند و بانک سؤال تغییری نمی‌کند.'],
+    ['description', 'اول متن خود PDF', 'اگر صفحه متن داشته باشد، همان متن خوانده می‌شود. در اسکن‌ها ممکن است حروف و اعداد اشتباه خوانده شوند. «نمایش بزرگ‌تر» را بزن و اصل سؤال را با نتیجه مقایسه کن.'],
     ['format_list_numbered', 'شماره، درس و چهار گزینه', 'ستون «ردیف»، عنوان درس (مثل «زیست شناسی ۳»)، گزاره‌ها و گزینه‌های ۱) تا ۴) تشخیص داده می‌شن.'],
-    ['functions', 'فرمول و نمودار', 'نمودار و شکل جدا می‌شه؛ فرمول‌هایی که تایپ‌شدنی نیستن عیناً به‌صورت عکس داخل سؤال می‌شینن.'],
+    ['functions', 'فرمول و نمودار', 'فرمول‌ها و قسمت‌های ناخوانا ممکن است به شکل عکس بمانند. به ترتیب گزینه‌ها و محل شکل‌ها دقت کن.'],
     ['fact_check', 'بررسی قبل از ورود', 'تعداد سؤال‌ها، تصویردارها و فرمول‌دارها رو می‌بینی، ویرایش می‌کنی، کلید رو می‌دی و بعد تأیید.'],
     ['menu_book', 'منبع سؤال', 'فقط همونی که خودت توی «مشخصات این مجموعه تست» (یا برای هر سؤال) می‌زنی؛ از اسم یا متن فایل برداشته نمی‌شه. خالی = منبعی نشون داده نمی‌شه.'],
   ];
@@ -425,7 +422,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
           {/* what was printed */}
           {q.srcImageUrl && !final ? (
             <div style={{ flex: '1 1 300px', minWidth: 260, display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <span style={{ fontSize: 11, color: '#857685' }}>در PDF</span>
+              <a href={fileUrl(q.srcImageUrl)!} target="_blank" rel="noopener noreferrer" style={{fontSize:12,color:'#A11F5C'}}>نمایش بزرگ‌تر سؤال اصلی در PDF ↗</a>
               <img src={fileUrl(q.srcImageUrl)!} alt={'سؤال ' + q.num + ' در PDF'} loading="lazy" style={{ width: '100%', borderRadius: 12, boxShadow: 'inset 0 0 0 1px rgba(42,31,45,.08)', background: '#fff' }} />
             </div>
           ) : null}
@@ -575,18 +572,8 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
 
       {step === 'up' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-          {recent.length > 0 && <details open={recent.some(x=>x.status==='processing'||x.status==='queued')}>
-            <summary style={{cursor:'pointer'}}>فایل‌های اخیر من ({fa(recent.length)})</summary>
-            <div style={{maxHeight:210,overflow:'auto'}}>
-              {recent.map(x => <div key={x.id} style={{display:'flex',alignItems:'center',gap:12,padding:'8px 0',fontSize:13}}>
-                <span style={{flex:1,overflowWrap:'anywhere'}}>{x.file} · {fa(x.id)}
-                  {x.error && <div style={{color:'#9A2E48'}}>{x.error}</div>}
-                </span>
-                <button style={linkBtn} onClick={()=>void reopen(x)}>{{queued:'در صف',processing:'مشاهده پیشرفت',cancelling:'در حال لغو',extracted:'بررسی سؤال‌ها',failed:'تلاش دوباره',cancelled:'شروع دوباره',committed:'ثبت شده'}[x.status]}</button>
-              </div>)}
-            </div>
-          </details>}
-          <div style={{ fontSize: 13, color: '#6E5F6F', lineHeight: 1.9 }}>فایل PDF سؤال‌ها رو بده. سیستم کامل می‌خونه، تعداد سؤال‌ها و سؤال‌های تصویردار و فرمول‌دار رو نشون می‌ده، و قبل از ورود به بانک همه رو بررسی و تأیید می‌کنی.</div>
+          <PdfQueue openFile={item=>void reopen(item)} />
+          <div style={{ fontSize: 13, color: '#6E5F6F', lineHeight: 1.9 }}>درس و پایه را انتخاب کن و PDF را بفرست. متن و تصویرها را با اصل سؤال مقایسه کن. فقط بعد از تأیید نهایی، سؤال‌ها وارد بانک می‌شوند.</div>
           <details style={{ borderRadius: 14, background: '#FAF6F9', padding: '10px 14px' }}>
             <summary style={{ cursor: 'pointer', fontSize: 13.5, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8, listStyle: 'none' }}>
               <Icon name="help" size={19} color="#C23174" />
@@ -650,34 +637,18 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
       {step === 'work' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center', padding: '36px 0' }}>
           <Icon name="picture_as_pdf" size={40} color="#C23174" />
-          <div style={{ fontSize: 14.5, fontWeight: 700 }}>{file}</div>
-          <div style={{ width: 280, height: 6, borderRadius: 3, background: 'rgba(42,31,45,.06)', overflow: 'hidden' }}>
-            {job?.progress ? (
-              <div style={{ height: '100%', width: Math.max(4, (job.progress.done / Math.max(1, job.progress.total)) * 100) + '%', background: '#C23174', borderRadius: 3, transition: 'width .4s ease' }} />
-            ) : (
-              <div style={{ height: '100%', width: '60%', background: '#C23174', borderRadius: 3, animation: 'adFade 1s ease infinite alternate' }} />
-            )}
-          </div>
-          <div style={{ fontSize: 12.5, color: '#6E5F6F' }}>
-            {job?.status === 'cancelling' ? 'در حال لغو…' : job?.status === 'queued'
-              ? `در صف پردازش هستی${job.queuePosition ? ` · جایگاه ${fa(job.queuePosition)}` : ''}`
-              : job?.progress
-              ? job.progress.done < job.progress.total
-                ? `خوندن صفحه‌ها: ${fa(job.progress.done)} از ${fa(job.progress.total)}${job.progress.failed ? ' · ' + fa(job.progress.failed) + ' خطا' : ''}`
-                : 'جدا کردن سؤال‌ها، شکل‌ها و فرمول‌ها…'
-              : 'در حال آماده‌سازی…'}
+          <bdi style={{ fontSize:14, fontWeight:700, overflowWrap:'anywhere', maxWidth:'100%' }}>{file}</bdi>
+          <div style={{width:'100%',maxWidth:440}}>
+            {job ? <FileStatus job={job} /> : sent === null ? 'در حال دریافت وضعیت فایل…' :
+              <Meter label={sent===100 ? 'ارسال تمام شد. در حال بررسی فایل…' : 'ارسال فایل'} value={sent}/>}
           </div>
           {job?.pages.some((p) => p.error) ? (
             <div style={{ fontSize: 12, color: '#9A2E48', maxWidth: 520, lineHeight: 1.8, textAlign: 'center' }}>
               {job.pages.filter((p) => p.error).slice(0, 3).map((p) => <div key={p.page}>صفحه‌ی {fa(p.page)}: {p.error}</div>)}
             </div>
           ) : null}
-          <div style={{ fontSize: 12, color: '#857685' }}>{job ? 'می‌تونی پنجره رو ببندی و بعداً از فایل‌های اخیر من نتیجه رو ببینی.' : 'تا پایان آپلود این پنجره رو باز بذار.'}</div>
+          <div style={{ fontSize: 12, color: '#857685' }}>{job || sent===null ? 'می‌تونی پنجره رو ببندی و بعداً از فایل‌های اخیر من نتیجه رو ببینی.' : 'تا پایان آپلود این پنجره رو باز بذار.'}</div>
           {job && <button style={btnGhost} onClick={onClose}>ادامه در پس‌زمینه</button>}
-          {job && ['queued','processing'].includes(job.status) && <button style={linkBtn} onClick={async () => {
-            try { await post('/pdf-imports/'+job.id+'/cancel'); }
-            catch (e) { toast(e instanceof ApiError ? e.message : 'لغو انجام نشد'); }
-          }}>لغو پردازش</button>}
         </div>
       ) : null}
 

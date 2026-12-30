@@ -1127,9 +1127,23 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
 
   app.get('/pdf-imports', async (req) => {
     full(req);
-    return db.prepare(`SELECT id,file,status,error,created_at FROM pdf_imports
-      WHERE created_by=? AND status IN ('queued','processing','cancelling','failed','cancelled','extracted')
-      ORDER BY status IN ('queued','processing','cancelling') DESC,id DESC LIMIT 30`).all(req.staff!.id);
+    // Keep the list small even when the OCR results contain many pages.
+    return db.transaction(() => {
+      const positions = new Map(waiting(db).map((x,i) => [x.id, i+1]));
+      const rows = db.prepare(`SELECT id,file,status,error,created_at,
+          json_array_length(meta,'$.pages') total, json_extract(meta,'$.progress.done') done,
+          json_extract(meta,'$.progress.failed') failed, json_extract(meta,'$.lesson') lesson,
+          CASE WHEN status='extracted' THEN json_array_length(items) END questions
+        FROM pdf_imports WHERE created_by=?
+          AND status IN ('queued','processing','cancelling','failed','cancelled','extracted')
+        ORDER BY status IN ('processing','cancelling') DESC, status='queued' DESC,
+          CASE WHEN status='queued' THEN id END, id DESC LIMIT 30`).all(req.staff!.id) as
+        { id:number; status:string; total:number|null; done:number|null; failed:number|null }[];
+      return rows.map(({total,done,failed,...r}) => ({
+        ...r, queuePosition: positions.get(r.id) ?? null,
+        progress: total ? { total, done:r.status === 'queued' ? 0 : done ?? 0, failed:failed ?? 0 } : null,
+      }));
+    })();
   });
 
   app.post('/pdf-imports/:id/cancel', async (req) => {
@@ -1202,7 +1216,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
         : null,
       error: r.error,
       engine: meta.engine ?? null,
-      progress: meta.progress ?? null,
+      progress: meta.progress ?? (meta.pages?.length ? { total:meta.pages.length, done:0, failed:0 } : null),
       pages: (meta.pageStates ?? []).map((x) => ({ ...x, imageUrl: x.image ? '/uploads/' + x.image : null, image: undefined })),
       stats,
       items: out,

@@ -34,7 +34,7 @@ export function claim(db: DB) {
 export function recover(db: DB) {
   db.exec(`UPDATE pdf_imports SET status='cancelled' WHERE status='cancelling';
     UPDATE pdf_imports SET status='failed', error='پردازش چند بار قطع شد. دوباره تلاش کن.' WHERE status='processing' AND attempts>=3;
-    UPDATE pdf_imports SET status='queued', error=NULL WHERE status='processing';`);
+    UPDATE pdf_imports SET status='queued', error=NULL, meta=json_remove(meta,'$.progress','$.pageStates') WHERE status='processing';`);
 }
 
 export function startQueue(d: JobDeps) {

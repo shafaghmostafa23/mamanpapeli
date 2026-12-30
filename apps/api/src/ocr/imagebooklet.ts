@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import type { BookletQuestion, OptPiece, StemPiece } from './booklet.ts';
+import type { BookletQuestion, StemPiece } from './booklet.ts';
 import type { Box } from './textlayer.ts';
 import { tesseractOcr } from './tesseract.ts';
 
@@ -168,6 +168,7 @@ type LineRead = {
   words?: { text:string; conf:number; x:number; x2:number }[];
 };
 export interface ImageBookletOpts {
+  check?: () => void;
   /** reads a small area (PDF points) as one line of text; null when not sure */
   readLine?: (b: Box) => Promise<LineRead | null>;
   readNumber?: (b: Box) => Promise<number | null>;
@@ -176,27 +177,44 @@ export interface ImageBookletOpts {
 /** Finds the booklet table on a page picture; null when the page isn't laid out that way. */
 export async function parseImageBookletPage(pdfFile: string, page: number, o: ImageBookletOpts = {}): Promise<ImageBookletPage | null> {
   const g = await renderGray(pdfFile, page);
-  const hi = await renderGray(pdfFile, page, HI_DPI);
+
   const vs = lines(g, 'v', g.h * 0.2);
   // the «ردیف» column: two long vertical lines close to the right edge
   const right = vs.filter((v) => v.at > g.w * 0.8).sort((a, b) => b.at - a.at);
-  if (right.length < 2) return null;
-  const outer = right[0]!, sep = right[1]!;
-  if (outer.at - sep.at < g.w * 0.025 || outer.at - sep.at > g.w * 0.14) return null;
+  const outer = right[0];
+  if (!outer) return null;
   const leftLine = vs.filter((v) => v.at < g.w * 0.2).sort((a, b) => a.at - b.at)[0];
   const left = leftLine ? leftLine.at : Math.round(g.w * 0.02);
+  // Some booklets have row rules but no printed separator. Verify the
+  // isolated number in the right margin of each row before accepting it.
+  const borderless = right.length === 1;
+  if (borderless && !leftLine) return null;
+  const sep = right[1] ?? {
+    at: Math.round(outer.at-g.w*0.12), from: Math.min(outer.from,leftLine!.from), to:outer.to
+  };
+  if (outer.at - sep.at < g.w * 0.025 || outer.at - sep.at > g.w * 0.14) return null;
   const top = sep.from, bottom = sep.to;
   const hs = lines(g, 'h', (sep.at - left) * 0.8).filter((h) => h.at >= top - 4 && h.at <= bottom + 4);
   const ys = [...new Set([top, ...hs.map((h) => h.at), bottom])].sort((a, b) => a - b).filter((y, i, a) => i === 0 || y - a[i - 1]! > 6);
   if (ys.length < 2) return null;
 
+  o.check?.();
+  const hi = await renderGray(pdfFile, page, HI_DPI);
   eraseRules(g, Math.round((sep.at - left) * 0.3), Math.round(g.h * 0.15));
   const out: ImageBookletPage = { questions: [], carry: null };
   for (let i = 0; i + 1 < ys.length; i++) {
     const y0 = ys[i]! + 3, y1 = ys[i + 1]! - 2;
     if (y1 - y0 < 10) continue;
-    const numCell: R = { x: sep.at + 3, y: y0, x2: outer.at - 2, y2: y1 };
-    const cell: R = { x: left + 4, y: y0, x2: sep.at - 3, y2: y1 };
+    let split = sep.at;
+    if (borderless) {
+      const row = { x:left+4, y:y0, x2:outer.at-4, y2:y1 };
+      const blocks = segsOf(g,row,Math.round(g.w*0.023)).filter(b => b.x < outer.at-g.w*0.045);
+      const badge = blocks.at(-1), content = blocks.at(-2);
+      if (!badge || !content || badge.x < g.w*0.85 || W(badge)>g.w*0.055 || Hh(badge)>g.h*0.035) continue;
+      split = Math.round((badge.x+content.x2)/2);
+    }
+    const numCell: R = { x: split + 3, y: y0, x2: borderless ? Math.round(outer.at-g.w*0.045) : outer.at - 3, y2: y1 };
+    const cell: R = { x: left + 4, y: y0, x2: split - 3, y2: y1 };
     const numInk = inkBox(g, numCell);
     const ink = inkBox(g, cell);
     if (!ink) continue;
@@ -206,6 +224,7 @@ export async function parseImageBookletPage(pdfFile: string, page: number, o: Im
       if (!out.questions.length) out.carry = toPt(ink, 3);
       continue;
     }
+    o.check?.();
     const numRead = o.readNumber ? await o.readNumber(toPt(numInk, 4)).catch(() => null) : null;
     const q = await readQuestion(g, hi, ink, page, o);
     out.questions.push({ ...q, numRead, region: toPt({ x: cell.x, y: y0, x2: outer.at, y2: y1 }, 0) });
@@ -217,8 +236,25 @@ type Group = R[];
 
 async function readQuestion(g: Gray, hi: Gray, ink: R, page: number, o: ImageBookletOpts): Promise<BookletQuestion> {
   const q: BookletQuestion = { srcNum: 0, page, heading: null, stem: [], statements: [], options: [], figure: null, hasImage: false, hasFormula: false, warnings: [], region: { x: 0, y: 0, x2: 0, y2: 0 } };
-  const first = bandsOf(g, ink);
+  let first = bandsOf(g, ink);
   const lineH = pct(first.filter((b) => Hh(b) < 40 && Hh(b) > 9).map(Hh), 0.3) || 14;
+  // A faint chart can be split vertically into many short fragments.
+  // Detect its neighbouring column as a whole before cutting individual rows.
+  const figures: R[] = [];
+  for (const b of first.slice(0, -1)) {
+    const lower = inkBox(g, {...ink, y:b.y2});
+    if (!lower || Hh(lower) < 4*lineH) continue;
+    const blocks = segsOf(g, lower, Math.round(lineH*3));
+    const column = blocks.at(-1);
+    if (!column || blocks.length < 2 || W(column) > W(ink)*0.55) continue;
+    const chart = union(blocks.slice(0,-1));
+    if (W(chart) > W(ink)*0.48 || Hh(chart) < lineH*2 || W(chart) < lineH*2) continue;
+    const answers = bandsOf(g, column, Math.round(lineH*0.7));
+    if (answers.length !== 4 || !answers.every(a=>Math.abs(a.x2-column.x2)<=4 && Hh(a)>lineH*0.45)) continue;
+    figures.push(chart);
+    first = [...first.filter(r=>r.y2<=b.y2), ...answers];
+    break;
+  }
   // fractions and exponents leave thin gaps inside a line: only a real line gap splits
   const top: R[] = [];
   for (const b of first) {
@@ -236,39 +272,47 @@ async function readQuestion(g: Gray, hi: Gray, ink: R, page: number, o: ImageBoo
     const box = { x: r.x - p, y: r.y - p, x2: r.x2 + p, y2: r.y2 + p };
     return { k: 'png', buf: cutPng(hi, box, HI_DPI / DPI), w: W(box) * scale, h: Hh(box) * scale, box: toPt(box, 0) };
   };
-  // a line that failed to read as a whole often fails over just one inline symbol («t = ۶», a bare
-  // variable): reading each visual word on its own keeps the clean Persian words as text and crops
-  // only the word(s) that still don't read, instead of turning the entire sentence into pictures
-  const wordsMixed = async (b: R, line?: LineRead | null): Promise<StemPiece[]> => {
-    if (Hh(b) > lineH * 1.35 && W(b) < lineH * 8) return [png(b)];
-    const out: StemPiece[] = [];
-    const segments = segsOf(g, b, 4).reverse();
-    for (let i=0;i<segments.length;i++) {
-      const seg = segments[i]!;
-      // A failed line can still contain reliable Persian words. Only reuse a
-      // word when both ends agree with real gaps in the ink, in reading order.
-      const word = line?.words?.find(w=>Math.abs(w.x2-seg.x2)<=2 && w.conf>=0.88 &&
-        /[آ-غف-يپچژگکی]/.test(w.text) && good({...w,minConf:w.conf}));
-      const end = word ? segments.findIndex((s,j)=>j>=i && Math.abs(s.x-word.x)<=2) : -1;
-      const t = end>=i && word ? {...word,minConf:word.conf} :
-        Hh(seg) <= lineH * 1.6 && o.readLine ? await o.readLine(toPt(seg, 3)).catch(() => null) : null;
-      if (end>=i) i=end;
-      if (t && good(t)) {
-        const last = out[out.length - 1];
-        if (last?.k === 'text') last.t += ' ' + t.text;
-        else out.push({ k: 'text', t: t.text });
-      } else out.push(png(seg));
+  // Recognize a complete line for context. Only replace ink covered by
+  // trusted words. Unmatched runs stay together (e.g. a whole equation).
+  const uncertain = new Set<string>();
+  const wordsMixed = async (b: R): Promise<StemPiece[]> => {
+    o.check?.();
+    if (!o.readLine || W(b) < lineH * 1.15 || (Hh(b) > lineH * 1.35 && W(b) < lineH * 8)) return [png(b)];
+    const line = await o.readLine(toPt(b, 3)).catch(() => null);
+    if (!line) return [png(b)];
+    if (!line.words?.length) {
+      return good(line) && line.text.trim().split(/\s+/).every(isProse)
+        ? [{ k:'text', t:line.text }] : [png(b)];
     }
-    return out;
+    const pieces = mixInk(segsOf(g, b, 2).reverse(), line.words, png, uncertain);
+    // Repeated dot loss in scanned Persian units. Restrict corrections to
+    // unambiguous word boundaries and context, never change digits.
+    for (const pc of pieces) if (pc.k === 'text') {
+      pc.t = pc.t.replace(/(^|\s)تانیه(?=$|[\s،.؟])/gu,'$1ثانیه')
+        .replace(/شتاب تابت(?=$|[\s،.؟»])/gu,'شتاب ثابت');
+    }
+    return pieces;
   };
   const tall = (r: R) => Hh(r) > lineH * 2.6;
 
   // flatten: a band holding a tall block (figure) beside other blocks → figure + the others' lines
   const seq: R[] = [];
-  const figures: R[] = [];
   for (const b of top) {
     const segs = segsOf(g, b, segGap);
-    if (tall(b) && segs.length > 1 && segs.some(tall)) {
+    // Axis labels often extend just above the plot into the stem.
+    const prev = seq.at(-1);
+    if (prev && segs.length === 2 && tall(segs[0]!) && tall(segs[1]!)) {
+      const pair = segsOf(g, prev, segGap);
+      if (pair.length === 2 && pair[0]!.x >= segs[0]!.x-lineH && pair[0]!.x2 <= segs[0]!.x2+lineH
+        && W(pair[0]!) < lineH*3 && b.y-prev.y2 < lineH && pair[1]!.x >= segs[1]!.x-lineH) {
+        figures.push(pair[0]!);
+        seq[seq.length-1] = pair[1]!;
+      }
+    }
+    const row = mergeMarkers(segs, lineH);
+    const pitch = row.length === 4 ? (row[0]!.x2-row[3]!.x2)/3 : 0;
+    const graphOptions = pitch > lineH*5 && row.every((cell,i)=>Math.abs(cell.x2+i*pitch-row[0]!.x2)<lineH && tall(cell));
+    if (!graphOptions && tall(b) && segs.length > 1 && segs.some(tall)) {
       // right to left: the text / options column sits at the right, the figure beside it
       const byX = [...segs].sort((a, c) => c.x2 - a.x2);
       const figs = byX.slice(1).filter((s) => tall(s) || !looksLikeText(g, s, lineH));
@@ -346,26 +390,20 @@ async function readQuestion(g: Gray, hi: Gray, ink: R, page: number, o: ImageBoo
     }
   }
   if (!opts) q.warnings.push('گزینه‌ها پیدا نشدن؛ چکش کن');
-  if (!opts && process.env.IMGBK_DEBUG) console.log('FAIL p' + page, 'lineH', lineH, seq.map((b) => `${b.y}-${b.y2}:${b.x}-${b.x2}[${cut(b).length}]`).join(' '), 'figs', figures.length);
 
   // ---- the question text, line by line: clean lines as text, the rest as their words cut out
   // in reading order, so the sentence keeps flowing and every symbol looks as printed
   const stemBands = seq.slice(0, seq.length - used);
   for (const b of stemBands) {
-    if (Hh(b) > lineH * 3.5 && !looksLikeText(g, b, lineH)) {
+    if (q.stem.length) q.stem.push({ k:'text', t:'\n' });
+    if (Hh(b) > Math.max(44, lineH * 3.5) && !looksLikeText(g, b, lineH)) {
       q.stem.push(png(b));
       q.hasImage = true;
       continue;
     }
-    const t = Hh(b) <= lineH * 1.6 && o.readLine ? await o.readLine(toPt(b, 3)).catch(() => null) : null;
-    if (t && good(t)) {
-      const last = q.stem[q.stem.length - 1];
-      if (last?.k === 'text') last.t += ' ' + t.text;
-      else q.stem.push({ k: 'text', t: t.text });
-    } else {
-      q.stem.push(...(await wordsMixed(b,t)));
-      q.hasFormula = true;
-    }
+    const pieces = await wordsMixed(b);
+    q.stem.push(...pieces);
+    if (pieces.some(p => p.k === 'png')) q.hasFormula = true;
   }
   if (figures.length) {
     q.figure = toPt(union(figures), 4);
@@ -380,45 +418,73 @@ async function readQuestion(g: Gray, hi: Gray, ink: R, page: number, o: ImageBoo
       q.warnings.push('یکی از گزینه‌ها خالی خونده شد');
       continue;
     }
-    const multi = gr.length > 1;
-    let piece: OptPiece | null = null;
-    let optionRead: LineRead | null = null;
-    if (!multi && Hh(body) > lineH * 2.6 && !looksLikeText(g,body,lineH)) {
-      piece = { text:'', pieces:[png(body)] };
+    const pieces: StemPiece[] = [];
+    if (gr.length === 1 && tall(body) && !looksLikeText(g, body, lineH)) {
+      pieces.push(png(body));
       q.hasImage = true;
-    } else if (!multi && Hh(body) <= lineH * 1.6 && o.readLine) {
-      const t = await o.readLine(toPt(body, 3)).catch(() => null);
-      optionRead = t;
-      if (t && good(t, 0.88)) piece = { text: t.text };
-    } else if (multi && o.readLine) {
-      const parts: string[] = [];
-      for (const b of gr) {
-        const bb = b === gr[0] ? body : b;
-        const t = Hh(bb) <= lineH * 1.6 ? await o.readLine(toPt(clip(bb, body), 3)).catch(() => null) : null;
-        if (!t || !good(t, 0.88)) {
-          parts.length = 0;
-          break;
-        }
-        parts.push(t.text);
+    } else {
+      for (const band of gr) {
+        const part = gr.length === 1 ? body : inkBox(g, clip(band, body));
+        if (!part) continue;
+        if (pieces.length) pieces.push({ k:'text', t:'\n' });
+        pieces.push(...await wordsMixed(part));
       }
-      if (parts.length === gr.length) piece = { text: parts.join(' ') };
+      if (pieces.some(p => p.k === 'png')) q.hasFormula = true;
     }
-    if (!piece) {
-      const bands = gr.map((b) => (b === gr[0] ? body : b)).map((b) => clip(b, body));
-      const pieces: StemPiece[] = [];
-      for (const band of bands) pieces.push(...await wordsMixed(band,optionRead));
-      piece = { text: '', pieces };
-      q.hasFormula = true;
-    }
-    q.options.push(piece);
+    q.options.push({ text:'', pieces });
+  }
+  if (opts?.length === 4) {
+    const columns = opts.filter(gr => Math.abs(gr[0]!.y - opts![0]![0]!.y) < lineH).length;
+    if (columns === 1 || columns === 2 || columns === 4) q.cols = columns;
   }
   if (opts && q.options.length !== 4) q.warnings.push(`${q.options.length} گزینه پیدا شد (باید ۴ تا باشه)`);
+  if (uncertain.size) {
+    q.warnings.push('این واژه‌ها را با اصل سؤال مقایسه کن — '+[...uncertain].slice(0,5).join('، '));
+  }
   if (q.stem.some(x=>x.k==='png') || q.options.some(x=>x.pieces?.some(p=>p.k==='png'))) {
     q.warnings.push('بخش‌هایی از متن یا فرمول به صورت تصویر حفظ شده‌اند. با فایل اصلی مقایسه کن.');
   }
   // display pixels per PDF point: a printed line shows about as tall as the app's text
   q.unit = scale / K;
   return q;
+}
+
+function isProse(t:string) {
+  return /^[آ-غف-يپچژگکیۀءؤئ\u200c\u064b-\u065f،.؟!…؛:«»]+$/u.test(t) &&
+    (/[آ-غف-يپچژگکی]{2}/u.test(t.replace(/[\u200c\u064b-\u065f]/gu,'')) || t === 'و');
+}
+
+export function mixInk(segments:R[], raw:NonNullable<LineRead['words']>, png:(r:R)=>StemPiece, uncertain?:Set<string>): StemPiece[] {
+  // Oversized RTL TSV boxes sometimes overlap the preceding words.
+  const sorted = [...raw].sort((a,b) => b.x-a.x);
+  const words = sorted.map((w,i) => ({
+    ...w, text:w.text.replace(/[\u200e\u200f]/g,'').trim().replace(/,/g,'،').replace(/ك/g,'ک').replace(/ي/g,'ی'),
+    x2: Math.min(w.x2, sorted[i-1]?.x ?? Infinity),
+  }));
+  const out:StemPiece[] = [];
+  const seen = new Set<number>();
+  const pending:R[] = [];
+  const flush = () => {
+    if (pending.length) out.push(png(union(pending.splice(0))));
+  };
+  for (const seg of segments) {
+    const i = words.findIndex(w => w.x <= seg.x+5 && w.x2 >= seg.x2-5 &&
+      Math.min(w.x2,seg.x2)-Math.max(w.x,seg.x) >= W(seg)*0.55);
+    const word = words[i];
+    if (!word || !isProse(word.text) || (/^(.)\1+$/u.test(word.text) && word.conf<0.85) || word.conf < (word.text.length >= 4 ? 0.5 : 0.65)) {
+      pending.push(seg);
+      continue;
+    }
+    if (seen.has(i)) continue;
+    seen.add(i);
+    if (word.conf < 0.78) uncertain?.add(word.text);
+    flush();
+    const last = out.at(-1);
+    if (last?.k === 'text') last.t += ' ' + word.text;
+    else out.push({k:'text', t:word.text});
+  }
+  flush();
+  return out;
 }
 
 function optionGrid(g: Gray, ink: R, lines: R[], h: number) {
@@ -469,7 +535,7 @@ function mergeMarkers(segs: R[], lineH: number): R[] {
   for (let i = 0; i < s.length; i++) {
     const cur = s[i]!;
     const nxt = s[i + 1];
-    if (nxt && W(cur) <= lineH * 1.3 && Hh(cur) <= lineH * 1.5) {
+    if (nxt && cur.x-nxt.x2 < lineH*2.4 && W(cur) <= lineH * 1.3 && Hh(cur) <= lineH * 1.5) {
       s[i + 1] = union([cur, nxt]);
       continue;
     }
@@ -524,7 +590,7 @@ function median(xs: number[]): number {
 // ---------- Tesseract helpers (a line, a number) ----------
 
 const OCR_DPI = 300;
-export function tesseractReaders(pdfFile: string, page: number, langs = 'fas+eng'): Required<ImageBookletOpts> {
+export function tesseractReaders(pdfFile: string, page: number, langs = 'fas+eng'): Required<Omit<ImageBookletOpts, 'check'>> {
   // Render once for all lines on this page. Tesseract reads binary PGM directly.
   let pagePixels: Promise<Gray> | undefined;
   const img = async (b: Box) => {
@@ -550,7 +616,12 @@ export function tesseractReaders(pdfFile: string, page: number, langs = 'fas+eng
   const lineLangs = 'fas';
   return {
     readLine: async (b) => {
-      const r = await tesseractOcr(await img(b), { langs: lineLangs, psm: 7, timeoutMs: 30_000 });
+      const pixels = await img(b);
+      let r = await tesseractOcr(pixels, { langs: lineLangs, psm: 7, timeoutMs: 30_000 });
+      // Raw-line mode rescues thin scans rejected as empty by normal segmentation.
+      if (!r.words.length && b.x2-b.x > 90) {
+        r = await tesseractOcr(pixels, { langs: lineLangs, psm: 13, timeoutMs: 30_000 });
+      }
       const cs = r.words.map((w) => w.conf ?? 0);
       if (!cs.length) return null;
       const origin = Math.floor(b.x * OCR_DPI / 72);

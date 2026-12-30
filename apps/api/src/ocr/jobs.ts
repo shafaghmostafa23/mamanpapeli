@@ -19,7 +19,7 @@ import { writeBuffer, imageSize } from '../uploads.ts';
 import { engineOf, getOcrSettings, type OcrEngine, type OcrSettings } from './config.ts';
 import { engineProblem, isOcrEngine, ocrImage, ocrKeys, type OcrKeys } from './engine.ts';
 import { OcrError, type OcrResult, type OcrWord } from './farazin.ts';
-import { figureGaps, pageLines, parsePages, type Line } from './parse.ts';
+import { figureGaps, markMath, pageLines, parsePages, type Line } from './parse.ts';
 import { renderPage } from './poppler.ts';
 import { cleanLayerText, hasTextLayer, readPageLayout, type Box, type PageLayout } from './textlayer.ts';
 import { parseBookletPage, type BookletQuestion, type OptPiece, type StemPiece } from './booklet.ts';
@@ -148,8 +148,8 @@ export async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: nu
       try {
         // 1. the page's own text
         if (s.textLayer) {
-          const l = await readPageLayout(pdfFile, st.page);
-          if (hasTextLayer(l)) {
+          const l = await readPageLayout(pdfFile, st.page).catch(() => null);
+          if (l && hasTextLayer(l)) {
             layouts.set(st.page, l);
             st.image = writeBuffer(uploadsDir, `pdf-pages/${id}`, await renderPage(pdfFile, st.page, { dpi: 110, format: 'jpeg' }), '.jpg');
             Object.assign(st, { status: 'done', source: 'text', ms: Date.now() - t0, chars: l.words.reduce((n, w) => n + w.t.length + 1, 0), boxes: l.words.length });
@@ -160,7 +160,8 @@ export async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: nu
         // 2. a booklet table drawn as a picture: read from its layout (text lines by Tesseract when installed)
         if (s.textLayer) {
           const readers = (await tesseractOk()) ? tesseractReaders(pdfFile, st.page, s.tesseractLangs) : {};
-          const ib = await parseImageBookletPage(pdfFile, st.page, readers).catch(() => null);
+          const ib = await parseImageBookletPage(pdfFile, st.page, { ...readers, check }).catch(() => null);
+          check();
           if (ib && ib.questions.length) {
             picBooklets.set(st.page, ib);
             st.image = writeBuffer(uploadsDir, `pdf-pages/${id}`, await renderPage(pdfFile, st.page, { dpi: 110, format: 'jpeg' }), '.jpg');
@@ -282,6 +283,18 @@ export async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: nu
   }
 
   if (genericPages.length) {
+    // Defer actual rasterization until the parser knows which lines belong
+    // to questions. This avoids rendering headers and discarded pages.
+    const formulas: {page:number; box:Box; original:string}[] = [];
+    for (const gp of genericPages) for (const line of gp.lines) {
+      const k = 72 / gp.scale;
+      const marked = markMath(line, (b, original) => {
+        const box = {x:b.x*k-1,y:b.y*k-1,x2:(b.x+b.w)*k+1,y2:(b.y+b.h)*k+1};
+        formulas.push({page:gp.page, box, original});
+        return '\uE000'+(formulas.length-1)+'\uE001';
+      });
+      line.text = gp.ocr ? marked : cleanLayerText(marked);
+    }
     const parsed = parsePages(genericPages.map((g) => ({ page: g.page, lines: g.lines })), { lessons: lessonNames, defaultGrade: meta.grade, defaultLesson: meta.lesson });
     for (const q of parsed) {
       let figure: string | null = null;
@@ -298,8 +311,39 @@ export async function runJob({ db, cfg, uploadsDir, fetchImpl }: JobDeps, id: nu
           }
         }
       }
-      const hasFormula = /[=ρΔ√×÷^⁰¹²³⁴⁵⁶⁷⁸⁹⁻₀₁₂₃₄₅₆₇₈₉]/.test(q.text + q.options.join(' '));
-      items.push({ page: q.page, grade: q.grade, lesson: q.lesson, text: q.text, statements: q.statements, options: q.options, cols: null, figure, answer: null, explanation: '', srcNum: q.srcNum, warnings: q.warnings, hasImage: !!figure, hasFormula, srcImage: null, heading: null, _order: 1e6 + order++ });
+      const restore = async (text:string) => {
+        let out = '', from = 0;
+        for (const m of text.matchAll(/\uE000(\d+)\uE001/g)) {
+          const region = formulas[Number(m[1])];
+          if (!region) continue;
+          check();
+          out += text.slice(from,m.index);
+          try { out += await token(region.page, region.box); }
+          catch {
+            check();
+            out += region.original;
+            q.warnings.push('تصویر فرمول ساخته نشد. متن را با PDF مقایسه کن.');
+          }
+          from = m.index! + m[0].length;
+        }
+        return out + text.slice(from);
+      };
+      q.text = await restore(q.text);
+      for (const list of [q.options,q.statements]) {
+        for (let i=0;i<list.length;i++) list[i] = await restore(list[i]!);
+      }
+      let srcImage:string|null = null;
+      const boxes = q.boxes.filter(b=>b.page===q.page).map(b=>b.box);
+      if (gp && boxes.length) {
+        const k = 72/gp.scale;
+        const region = {
+          x: Math.min(...boxes.map(b=>b.x))*k-3, y:Math.min(...boxes.map(b=>b.y))*k-3,
+          x2:Math.max(...boxes.map(b=>b.x+b.w))*k+3, y2:Math.max(...boxes.map(b=>b.y+b.h))*k+3,
+        };
+        srcImage = await crop(q.page,region,110,'jpeg').catch(()=>null);
+      }
+      const hasFormula = /\[\[img:|[=ρΔ√×÷^⁰¹²³⁴⁵⁶⁷⁸⁹⁻₀₁₂₃₄₅₆₇₈₉]/.test([q.text,...q.statements,...q.options].join(' '));
+      items.push({ page: q.page, grade: q.grade, lesson: q.lesson, text: q.text, statements: q.statements, options: q.options, cols: null, figure, answer: null, explanation: '', srcNum: q.srcNum, warnings: q.warnings, hasImage: !!figure, hasFormula, srcImage, heading: null, _order: 1e6 + order++ });
     }
   }
 
@@ -375,7 +419,7 @@ async function bookletItem(
     text,
     statements,
     options,
-    cols: null,
+    cols: q.cols ?? null,
     figure,
     answer: null,
     explanation: '',
