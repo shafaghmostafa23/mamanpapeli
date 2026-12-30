@@ -31,6 +31,7 @@ import { Q_SELECT, adminQuestionDTO, getSetting, lessonFields, lessonId, lessons
 import { imageSize, readCapped, writeBuffer, removeUpload, extOf } from '../uploads.ts';
 import { readSheet } from '../sheets.ts';
 import { createHash } from 'node:crypto';
+import { discard, nextImportId, originalUrl, pdfCleaner } from '../ocr/discard.ts';
 import { checkRoom, waiting } from '../ocr/queue.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -591,6 +592,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     if (box.x2 - box.x < 2 || box.y2 - box.y < 2) throw bad('کادر خیلی کوچیکه.');
     const k = 220 / 72;
     const png = await renderPage(src.pdf, src.page, { dpi: 220, format: 'png', crop: { x: box.x * k, y: box.y * k, w: (box.x2 - box.x) * k, h: (box.y2 - box.y) * k } });
+    if (!db.prepare('SELECT 1 FROM pdf_imports WHERE id=?').get(src.import_id)) throw notFound();
     const np = writeBuffer(uploadsDir, 'figures', png, '.png');
     rememberCrop(db, np, src.import_id, src.page, box);
     return { path: np, url: '/uploads/' + np, box };
@@ -1069,7 +1071,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
       const p = writeBuffer(uploadsDir, 'pdf', buf, '.pdf');
       const id = Number(
         db
-          .prepare('INSERT INTO pdf_imports(file, path, status, items, error, meta, created_by) VALUES (?,?,?,?,?,?,?)')
+          .prepare(`INSERT INTO pdf_imports(id,file, path, status, items, error, meta, created_by) VALUES (${nextImportId},?,?,?,?,?,?,?)`)
           .run(f.filename, p, res.ok ? 'extracted' : 'failed', JSON.stringify(res.ok ? res.items : []), res.ok ? null : res.error, JSON.stringify(meta), req.staff!.id).lastInsertRowid,
       );
       if (!res.ok) throw bad(res.error);
@@ -1115,7 +1117,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
         const same = db.prepare("SELECT id FROM pdf_imports WHERE created_by=? AND fingerprint=? AND status IN ('queued','processing')").get(req.staff!.id,fingerprint) as {id:number}|undefined;
         if (same) return -same.id;
         checkRoom(db, req.staff!.id);
-        return db.prepare("INSERT INTO pdf_imports(file,path,status,meta,created_by,fingerprint) VALUES (?,?,'queued',?,?,?)").run(f.filename,p,JSON.stringify(meta),req.staff!.id,fingerprint).lastInsertRowid;
+        return db.prepare(`INSERT INTO pdf_imports(id,file,path,status,meta,created_by,fingerprint) VALUES (${nextImportId},?,?,'queued',?,?,?)`).run(f.filename,p,JSON.stringify(meta),req.staff!.id,fingerprint).lastInsertRowid;
       })());
     } catch (e) {
       removeUpload(uploadsDir, p);
@@ -1125,25 +1127,62 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     return importDTO(Math.abs(id));
   }
 
+  const cleaner = pdfCleaner(db,uploadsDir);
+  app.addHook('onClose',async()=>cleaner.stop());
   app.get('/pdf-imports', async (req) => {
     full(req);
-    // Keep the list small even when the OCR results contain many pages.
+    const {group,page} = z.object({
+      group:z.enum(['all','active','pending','closed']).optional(),
+      page:z.coerce.number().int().min(1).max(1000000).default(1),
+    }).parse(req.query);
+    const groups = {
+      active:"status IN ('queued','processing','cancelling')",
+      pending:"status='extracted'",
+      closed:"status IN ('cancelled','failed','rejected','committed')",
+      all:'1',
+    };
+    const owner = req.staff!.id;
+    const limit = group ? 8 : 30;
+    const condition = group ? groups[group] : "status!='committed'";
     return db.transaction(() => {
       const positions = new Map(waiting(db).map((x,i) => [x.id, i+1]));
-      const rows = db.prepare(`SELECT id,file,status,error,created_at,
+      const rows = db.prepare(`SELECT id,file,path,status,error,created_at,
           json_array_length(meta,'$.pages') total, json_extract(meta,'$.progress.done') done,
           json_extract(meta,'$.progress.failed') failed, json_extract(meta,'$.lesson') lesson,
-          CASE WHEN status='extracted' THEN json_array_length(items) END questions
-        FROM pdf_imports WHERE created_by=?
-          AND status IN ('queued','processing','cancelling','failed','cancelled','extracted')
+          CASE WHEN status IN ('extracted','rejected') THEN json_array_length(items)
+               WHEN status='committed' THEN (SELECT count(*) FROM questions WHERE pdf_import=pdf_imports.id) END questions
+        FROM pdf_imports WHERE created_by=? AND ${condition}
         ORDER BY status IN ('processing','cancelling') DESC, status='queued' DESC,
-          CASE WHEN status='queued' THEN id END, id DESC LIMIT 30`).all(req.staff!.id) as
-        { id:number; status:string; total:number|null; done:number|null; failed:number|null }[];
-      return rows.map(({total,done,failed,...r}) => ({
-        ...r, queuePosition: positions.get(r.id) ?? null,
+          CASE WHEN status='queued' THEN id END, id DESC LIMIT ? OFFSET ?`).all(owner,limit,(page-1)*limit) as
+        { id:number; path:string; status:string; total:number|null; done:number|null; failed:number|null }[];
+      const files = rows.map(({total,done,failed,path,...r}) => ({
+        ...r, original:originalUrl(path), queuePosition: positions.get(r.id) ?? null,
         progress: total ? { total, done:r.status === 'queued' ? 0 : done ?? 0, failed:failed ?? 0 } : null,
       }));
+      if (!group) return files;
+      const counts = db.prepare(`SELECT COUNT(*) AS "all", COUNT(*) FILTER (WHERE ${groups.active}) active,
+        COUNT(*) FILTER (WHERE ${groups.pending}) pending, COUNT(*) FILTER (WHERE ${groups.closed}) closed
+        FROM pdf_imports WHERE created_by=?`).get(owner);
+      return {files,counts,limit};
     })();
+  });
+
+  app.post('/pdf-imports/:id/reject',async req=>{
+    full(req);
+    const id = Number((req.params as {id:string}).id);
+    const result = db.prepare(`UPDATE pdf_imports SET status='rejected'
+      WHERE id=? AND created_by=? AND status='extracted'
+        AND NOT EXISTS(SELECT 1 FROM questions WHERE pdf_import=?)`).run(id,req.staff!.id,id);
+    if (!result.changes) throw bad('فقط فایل در انتظار تأیید خودت را می‌توانی رد کنی.');
+    return {ok:true};
+  });
+
+  app.delete('/pdf-imports/:id',async req=>{
+    full(req);
+    const id = Number((req.params as {id:string}).id);
+    const {status} = z.object({status:z.enum(['queued','failed','cancelled','rejected','extracted'])}).parse(req.query);
+    discard(db,id,req.staff!.id,status);
+    return {deleted:true, cleanupPending: !(await cleaner.run(id))};
   });
 
   app.post('/pdf-imports/:id/cancel', async (req) => {
@@ -1163,7 +1202,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
       checkRoom(db,owner);
       const result = db.prepare(`UPDATE pdf_imports SET status='queued', error=NULL, attempts=0,
           meta=json_remove(meta,'$.progress','$.pageStates')
-        WHERE id=? AND created_by=? AND status IN ('failed','cancelled') AND json_array_length(meta,'$.pages')>0
+        WHERE id=? AND created_by=? AND status IN ('failed','cancelled','rejected') AND json_array_length(meta,'$.pages')>0
           AND NOT EXISTS (SELECT 1 FROM pdf_imports other WHERE other.created_by=? AND other.status IN ('processing','queued') AND other.fingerprint=pdf_imports.fingerprint)`).run(id,owner,owner);
       if (!result.changes) throw bad('این فایل قابل تلاش دوباره نیست یا در صف قرار دارد.');
     })();
@@ -1226,14 +1265,16 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
   /** Poll an import while OCR runs. */
   app.get('/pdf-imports/:id', async (req) => {
     view(req);
-    return importDTO(Number((req.params as { id: string }).id));
+    const id = Number((req.params as { id:string }).id);
+    if (!db.prepare('SELECT 1 FROM pdf_imports WHERE id=? AND created_by=?').get(id,req.staff!.id)) throw notFound();
+    return importDTO(id);
   });
 
   /** Step 2: answer key + explanations (CSV/XLSX: question number, answer الف–د, explanation). */
   app.post('/pdf-imports/:id/key', async (req) => {
     full(req);
     const id = Number((req.params as { id: string }).id);
-    const imp = db.prepare("SELECT * FROM pdf_imports WHERE id = ? AND status = 'extracted'").get(id) as { items: string } | undefined;
+    const imp = db.prepare("SELECT * FROM pdf_imports WHERE id = ? AND created_by = ? AND status = 'extracted'").get(id,req.staff!.id) as { items: string } | undefined;
     if (!imp) throw notFound();
     const items = j<{ srcNum?: number | null }[]>(imp.items, []);
     const nums = new Set(items.map((q, i) => q.srcNum ?? i + 1));
@@ -1284,7 +1325,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
   app.post('/pdf-imports/:id/commit', async (req) => {
     full(req);
     const id = Number((req.params as { id: string }).id);
-    const imp = db.prepare("SELECT * FROM pdf_imports WHERE id = ? AND status = 'extracted'").get(id) as { id: number } | undefined;
+    const imp = db.prepare("SELECT * FROM pdf_imports WHERE id = ? AND created_by = ? AND status = 'extracted'").get(id,req.staff!.id) as { id: number } | undefined;
     if (!imp) throw notFound();
     const b = z
       .object({

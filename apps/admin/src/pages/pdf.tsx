@@ -12,7 +12,7 @@ import { RichDoc } from '../doc';
 import { KEY_PROMPT } from '../key-prompt';
 import { RichArea, TokenField } from '../formula';
 import { SourcePicker, YearsPicker, type QuestionMeta } from '../meta';
-import { FileStatus, Meter, PdfQueue, type JobStatus, type Recent } from './pdf-queue';
+import { Decision, FileStatus, Meter, PdfQueue, type JobStatus, type Recent } from './pdf-queue';
 import { CropDialog } from '../crop';
 
 interface TreeNode { grade: string; lesson: string; chapters: { id: number; name: string; topics: { id: number; name: string }[] }[] }
@@ -65,6 +65,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
   const [items, setItems] = useState<Item[]>([]);
   const [kr, setKr] = useState<{ file: string; matched: number; missing: number; missingNums?: number[]; errors: ImportRowError[] } | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [rejecting, setRejecting] = useState(false);
   const [job, setJob] = useState<ImportDTO | null>(null);
   const [edit, setEdit] = useState<number | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
@@ -113,6 +114,10 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
         return it;
       }),
     );
+    setFilter('all');
+    setKr(null);
+    setKeyView('all');
+    setEdit(null);
     setStep('review');
   };
   const poll = async (r: ImportDTO) => {
@@ -151,7 +156,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
     setStep('work');
     try {
       const url = '/pdf-imports/' + item.id;
-      const r = ['failed','cancelled'].includes(item.status) ? await post<ImportDTO>(url+'/retry') : await get<ImportDTO>(url);
+      const r = ['failed','cancelled','rejected'].includes(item.status) ? await post<ImportDTO>(url+'/retry') : await get<ImportDTO>(url);
       setJob(r);
       await poll(r);
     } catch (e) {
@@ -375,7 +380,9 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
   };
   const rules = [
     ['upload_file', 'ارسال و نوبت', 'تا پایان ارسال اینجا بمان. بعد از گرفتن نوبت، می‌توانی پنجره را ببندی. تا ۵ فایل در صف خودت جا داری.'],
-    ['help', 'لغو و شروع دوباره', 'در فایل‌های اخیر، «خروج از صف» یا «لغو پردازش» را بزن و تأیید کن. فایل برای شروع دوباره می‌ماند و بانک سؤال تغییری نمی‌کند.'],
+    ['fact_check', 'در انتظار تأیید', 'بعد از پردازش، تعداد سؤال‌ها و کلید را بررسی کن. با تأیید نهایی سؤال‌های انتخابی وارد بانک می‌شوند. رد فایل آن را بدون ثبت به «بسته‌شده» می‌برد.'],
+    ['help', 'حذف دائمی', 'تا قبل از ثبت در بانک می‌توانی فایل و خروجی‌هایش را پاک کنی. اگر در حال پردازش است، اول لغو کن و منتظر توقف بمان.'],
+    ['help', 'لغو و شروع دوباره', 'در فایل‌های من، «خروج از صف» یا «لغو پردازش» را بزن و تأیید کن. فایل برای شروع دوباره می‌ماند و بانک سؤال تغییری نمی‌کند.'],
     ['description', 'اول متن خود PDF', 'اگر صفحه متن داشته باشد، همان متن خوانده می‌شود. در اسکن‌ها ممکن است حروف و اعداد اشتباه خوانده شوند. «نمایش بزرگ‌تر» را بزن و اصل سؤال را با نتیجه مقایسه کن.'],
     ['format_list_numbered', 'شماره، درس و چهار گزینه', 'ستون «ردیف»، عنوان درس (مثل «زیست شناسی ۳»)، گزاره‌ها و گزینه‌های ۱) تا ۴) تشخیص داده می‌شن.'],
     ['functions', 'فرمول و نمودار', 'فرمول‌ها و قسمت‌های ناخوانا ممکن است به شکل عکس بمانند. به ترتیب گزینه‌ها و محل شکل‌ها دقت کن.'],
@@ -640,20 +647,30 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
           <bdi style={{ fontSize:14, fontWeight:700, overflowWrap:'anywhere', maxWidth:'100%' }}>{file}</bdi>
           <div style={{width:'100%',maxWidth:440}}>
             {job ? <FileStatus job={job} /> : sent === null ? 'در حال دریافت وضعیت فایل…' :
-              <Meter label={sent===100 ? 'ارسال تمام شد. در حال بررسی فایل…' : 'ارسال فایل'} value={sent}/>}
+              <Meter label={sent===100 ? 'ارسال تمام شد. در حال بررسی فایل…' : 'در حال بارگذاری'} value={sent}/>}
           </div>
           {job?.pages.some((p) => p.error) ? (
             <div style={{ fontSize: 12, color: '#9A2E48', maxWidth: 520, lineHeight: 1.8, textAlign: 'center' }}>
               {job.pages.filter((p) => p.error).slice(0, 3).map((p) => <div key={p.page}>صفحه‌ی {fa(p.page)}: {p.error}</div>)}
             </div>
           ) : null}
-          <div style={{ fontSize: 12, color: '#857685' }}>{job || sent===null ? 'می‌تونی پنجره رو ببندی و بعداً از فایل‌های اخیر من نتیجه رو ببینی.' : 'تا پایان آپلود این پنجره رو باز بذار.'}</div>
+          <div style={{ fontSize: 12, color: '#857685' }}>{job || sent===null ? 'می‌تونی پنجره رو ببندی و بعداً از فایل‌های من نتیجه رو ببینی.' : 'تا پایان آپلود این پنجره رو باز بذار.'}</div>
           {job && <button style={btnGhost} onClick={onClose}>ادامه در پس‌زمینه</button>}
         </div>
       ) : null}
 
       {step === 'review' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {job?.status==='extracted' && <div style={{display:'flex',gap:10,alignItems:'center',flexWrap:'wrap',padding:'8px 14px',background:'#FFF8ED',borderRadius:12,fontSize:13}}>
+            <strong style={{color:'#85510A'}}>در انتظار تأیید</strong>
+            <span style={{flex:1,minWidth:180}}>فایل خوانده شد. سؤال‌ها پس از بررسی و تأیید نهایی وارد بانک می‌شوند.</span>
+            <button type="button" style={{...linkBtn,color:'#992538'}} onClick={()=>setRejecting(true)}>رد فایل</button>
+          </div>}
+          {rejecting && job && <Dialog title="رد فایل" width={460} onClose={()=>setRejecting(false)}>
+            <Decision job={job} action="reject" cancel={()=>setRejecting(false)} done={msg=>{
+              setRejecting(false); setJob(null); setId(null); setItems([]); setErr(null); setStep('up'); toast(msg);
+            }}/>
+          </Dialog>}
           {setInfoCard()}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {statCard('all', stats.total, 'سؤال پیدا شد', 'quiz', ['rgba(194,49,116,.08)', '#C23174'])}

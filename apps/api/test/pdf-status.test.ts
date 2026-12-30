@@ -71,3 +71,68 @@ test('non-table math is cropped once without consuming question or option number
   });
   assert.equal(math,'۲۱- حاصل [img] چیست؟ ۱) متن');
 });
+
+test('PDF inbox handles old files, rejects without publishing and purges only unshared files',async t=>{
+  const uploadsDir=fs.mkdtempSync(path.join(os.tmpdir(),'mp-discard-'));
+  const cfg={...loadConfig({NODE_ENV:'test'}),uploadsDir,externalOcr:true,dbFile:':memory:'};
+  const db=openDb(':memory:');
+  await seed(db,cfg);
+  const app=await buildApp(db,cfg);
+  t.after(async()=>{await app.close();db.close();fs.rmSync(uploadsDir,{recursive:true,force:true});});
+  const phone='09121234567';
+  const owner=(db.prepare('SELECT id FROM staff WHERE phone=?').get(phone) as {id:number}).id;
+  const auth=await app.inject({method:'POST',url:'/api/v1/admin/auth/login',payload:{phone,password:DEMO_PASSWORD}});
+  const call=(method:'POST'|'GET'|'DELETE',suffix:string)=>app.inject({method,url:'/api/v1/admin/pdf-imports'+suffix,
+    headers:{authorization:'Bearer '+auth.json().token},payload:method==='POST'?{}:undefined});
+  const add=(status:string,file:string,by:number|null=owner)=>Number(db.prepare(
+    "INSERT INTO pdf_imports(created_by,file,path,status,meta) VALUES(?,'q.pdf',?,?,?)"
+  ).run(by,file,status,JSON.stringify({pages:[1,2]})).lastInsertRowid);
+  const exists=(rel:string)=>fs.existsSync(path.join(uploadsDir,rel));
+  const write=(rel:string)=>{
+    fs.mkdirSync(path.dirname(path.join(uploadsDir,rel)),{recursive:true});
+    fs.writeFileSync(path.join(uploadsDir,rel),'test');
+  };
+  const pdf='pdf/old.pdf';
+  const old=add('extracted',pdf);
+  const other=add('extracted','pdf/other.pdf',null);
+  const locked=add('committed','pdf/bank.pdf');
+  const active=add('processing','pdf/running.pdf');
+  for(let i=0;i<32;i++) add('extracted','pdf/p'+i+'.pdf');
+  const last=(await call('GET','?group=pending&page=5')).json();
+  assert.equal(last.counts.pending,33);
+  assert.equal(last.files[0].id,old);
+  assert.equal(last.files[0].original,'/uploads/pdf/old.pdf');
+  const remove=(id:number,status:string)=>call('DELETE','/'+id+'?status='+status);
+  assert.equal((await remove(other,'extracted')).statusCode,404);
+  assert.equal((await call('GET','/'+other)).statusCode,404);
+  assert.equal((await call('POST','/'+other+'/reject')).statusCode,400);
+  assert.equal((await remove(active,'queued')).statusCode,400);
+  assert.equal((await remove(locked,'extracted')).statusCode,400);
+  assert.equal((await call('POST','/'+old+'/reject')).statusCode,200);
+  assert.equal((await call('POST','/'+old+'/commit')).statusCode,404);
+  assert.equal((await remove(old,'extracted')).statusCode,400);
+  const retry=add('rejected','pdf/retry.pdf');
+  assert.equal((await call('POST','/'+retry+'/retry')).json().status,'queued');
+  const page='pdf-pages/'+old+'/a.jpg';
+  const crop='figures/crop.png', shared='figures/shared.png', sharedPdf='figures/also-used.jpg';
+  for(const rel of [pdf,page,crop,shared,sharedPdf]) write(rel);
+  for(const rel of [crop,shared,sharedPdf]) db.prepare('INSERT INTO pdf_crops VALUES (?,?,1,0,0,1,1)').run(rel,old);
+  db.prepare('UPDATE pdf_imports SET items=? WHERE id=?').run(JSON.stringify([{figure:sharedPdf}]),locked);
+  db.prepare('UPDATE questions SET explanation=? WHERE id=(SELECT min(id) FROM questions)').run('[[img:'+shared+'|40|20]]');
+  const guarded=add('extracted','pdf/protected.pdf');
+  db.prepare('UPDATE questions SET pdf_import=? WHERE id=(SELECT min(id) FROM questions)').run(guarded);
+  assert.equal((await remove(guarded,'extracted')).statusCode,400);
+  assert.deepEqual((await remove(old,'rejected')).json(),{deleted:true,cleanupPending:false});
+  for(const rel of [pdf,page,crop]) assert.equal(exists(rel),false);
+  for(const rel of [shared,sharedPdf]) assert.equal(exists(rel),true);
+  assert.equal((await call('GET','/'+old)).statusCode,404);
+  assert.equal(db.prepare('SELECT 1 FROM pdf_crops WHERE import_id=?').get(old),undefined);
+  assert.equal(db.prepare('SELECT 1 FROM pdf_cleanup').get(),undefined);
+  const queued=add('queued','pdf/queue.pdf');
+  write('pdf/queue.pdf');
+  assert.equal((await remove(queued,'queued')).statusCode,200);
+  assert.equal(exists('pdf/queue.pdf'),false);
+  const {nextImportId}=await import('../src/ocr/discard.ts');
+  const next=db.prepare('SELECT '+nextImportId+' AS id').get() as {id:number};
+  assert.ok(next.id>queued);
+});

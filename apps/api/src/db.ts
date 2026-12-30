@@ -266,7 +266,7 @@ CREATE TABLE IF NOT EXISTS pdf_imports (
   id         INTEGER PRIMARY KEY,
   file       TEXT NOT NULL,
   path       TEXT NOT NULL,
-  status     TEXT NOT NULL,                 -- queued | processing | cancelling | cancelled | extracted | committed | failed
+  status     TEXT NOT NULL,                 -- queued | processing | cancelling | cancelled | extracted | rejected | committed | failed
   items      TEXT NOT NULL DEFAULT '[]',    -- JSON extracted questions
   meta       TEXT NOT NULL DEFAULT '{}',    -- JSON: grade, lesson, pages, OCR progress per page
   ocr        TEXT NOT NULL DEFAULT '[]',    -- JSON: OCR text per page
@@ -338,6 +338,12 @@ function migrate(db: DB) {
   db.exec(`CREATE TABLE IF NOT EXISTS pdf_crops (
     path TEXT PRIMARY KEY, import_id INTEGER NOT NULL, page INTEGER NOT NULL,
     x REAL NOT NULL, y REAL NOT NULL, x2 REAL NOT NULL, y2 REAL NOT NULL)`);
+  // Never let a stale browser tab act on a new PDF with the last deleted id.
+  db.exec(`CREATE TABLE IF NOT EXISTS pdf_id_floor (singleton INTEGER PRIMARY KEY CHECK(singleton=1), last_id INTEGER NOT NULL);
+    INSERT OR IGNORE INTO pdf_id_floor VALUES (1,0);
+    CREATE TABLE IF NOT EXISTS pdf_cleanup (import_id INTEGER PRIMARY KEY, paths TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS pdf_crop_import ON pdf_crops(import_id);
+    CREATE INDEX IF NOT EXISTS q_pdf_import ON questions(pdf_import);`);
   // five difficulty levels → three
   db.exec(`UPDATE questions SET difficulty = CASE
       WHEN difficulty IN ('آسان','نسبتاً ساده','نسبتاً آسان') THEN 'ساده'
