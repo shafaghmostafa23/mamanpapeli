@@ -1,3 +1,6 @@
+import {monitor} from './monitoring.ts';
+import {randomUUID} from 'node:crypto';
+import {limits} from './policy.ts';
 import { vapidKey } from './push.ts';
 import { registerPasswords } from './passwords.ts';
 import Fastify from 'fastify';
@@ -19,11 +22,12 @@ import { startQueue } from './ocr/queue.ts';
 
 export async function buildApp(db: DB, cfg: Config, opts: { logger?: boolean } = {}) {
   // only nginx on this machine is trusted for the visitor's address (X-Forwarded-For): the API listens on localhost
-  const app = Fastify({ logger: opts.logger ?? false, bodyLimit: 2 * 1048576, trustProxy: ['127.0.0.1', '::1'] });
+  const app = Fastify({ requestTimeout:limits.upload, genReqId:()=>randomUUID(),disableRequestLogging:true, logger: opts.logger ?? false, bodyLimit: 2 * 1048576, trustProxy: ['127.0.0.1', '::1'] });
   registerPasswords(app);
   ensureDefaultAssets(db);
   const uploadsDir = path.resolve(cfg.uploadsDir);
   fs.mkdirSync(uploadsDir, { recursive: true });
+  monitor(app,db,uploadsDir,!!cfg.externalOcr);
   if (!cfg.externalOcr) {
     const queue = startQueue({ db, cfg, uploadsDir });
     app.addHook('onClose', async () => queue.stop());
@@ -35,12 +39,13 @@ export async function buildApp(db: DB, cfg: Config, opts: { logger?: boolean } =
   await app.register(fstatic, { root: uploadsDir, prefix: '/uploads/', decorateReply: false });
 
   app.setErrorHandler((err, _req, reply) => {
-    if (err instanceof HttpError) return reply.status(err.status).send({ error: err.code, message: err.message, fields: err.fields });
-    if (err instanceof ZodError) return reply.status(400).send({ error: 'validation', message: 'اطلاعات فرستاده‌شده معتبر نیست.', issues: err.issues });
+    const context={requestId:_req.id,service:'api',operation:_req.routeOptions.url};
+    if (err instanceof HttpError) return reply.status(err.status).send({ ...context,status:err.status,retryable:err.status===429||err.status===503,error: err.code, message: err.message, fields: err.fields });
+    if (err instanceof ZodError) return reply.status(400).send({ ...context,status:400,error: 'validation', message: 'اطلاعات فرستاده‌شده معتبر نیست.' });
     const e = err as { statusCode?: number; code?: string; message: string };
-    if (e.statusCode && e.statusCode < 500) return reply.status(e.statusCode).send({ error: e.code ?? 'bad_request', message: e.message });
-    app.log.error(err);
-    return reply.status(500).send({ error: 'internal', message: 'یه مشکلی پیش اومد. دوباره امتحان کن.' });
+    if (e.statusCode && e.statusCode < 500) return reply.status(e.statusCode).send({ ...context,status:e.statusCode,error:'bad_request',message:'درخواست معتبر نیست.' });
+    app.log.error(context,'internal');
+    return reply.status(500).send({ ...context,status:500,incidentId:_req.id,retryable:false,error: 'internal', message: 'یه مشکلی پیش اومد. دوباره امتحان کن.' });
   });
 
   app.get('/api/v1/health', async () => ({ ok: true }));

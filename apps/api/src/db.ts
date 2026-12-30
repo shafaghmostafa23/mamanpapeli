@@ -1,3 +1,4 @@
+import {limits} from './policy.ts';
 import { migratePush } from './push.ts';
 import { migrateMembership } from './membership.ts';
 import { isCombinedName, normDifficulty } from '@mp/shared';
@@ -80,6 +81,7 @@ function openBetter(file: string): DB {
 
 const SCHEMA = /* sql */ `
 PRAGMA journal_mode = WAL;
+CREATE TABLE IF NOT EXISTS worker_health(id INTEGER PRIMARY KEY,seen INTEGER NOT NULL);
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS settings (
@@ -295,7 +297,7 @@ export function openDb(file: string, worker = false): DB {
   if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const driver = process.env.SQLITE_DRIVER ?? 'node';
   const db = driver === 'better' ? openBetter(file) : openNode(file);
-  db.exec('PRAGMA busy_timeout = 5000;');
+  db.exec('PRAGMA busy_timeout = '+limits.lock);
   if (worker) {
     db.exec('PRAGMA foreign_keys = ON');
     db.prepare('SELECT attempts FROM pdf_imports LIMIT 0').all();

@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {openDb} from '../src/db.ts';
+import {buildApp} from '../src/app.ts';
+import {loadConfig} from '../src/core.ts';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+test('health, private metrics and safe correlation',async t=>{
+ const db=openDb(':memory:');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'mp-observe-'));
+ const app=await buildApp(db,loadConfig({NODE_ENV:'test',OCR_EXTERNAL:'1',UPLOADS_DIR:root}));
+ t.after(async()=>{await app.close();db.close();fs.rmSync(root,{recursive:true,force:true})});
+ app.get('/api/v1/crash',async()=>{throw Error('never-expose')});
+ const r=await app.inject('/api/v1/crash');
+ assert.equal(r.statusCode,500);assert.ok(!r.body.includes('never-expose'));
+ assert.equal(r.json().requestId,r.headers['x-request-id']);
+ assert.match(String(r.headers['cache-control']),/no-store/);
+ assert.equal((await app.inject('/api/v1/admin/system')).statusCode,401);
+ assert.equal((await app.inject('/api/v1/ready')).statusCode,200);
+});
