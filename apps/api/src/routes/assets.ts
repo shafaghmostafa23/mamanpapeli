@@ -1,3 +1,4 @@
+import {publish} from '../storage.ts';
 // App experience assets. Each slot always keeps its default file. Uploading adds a file;
 // the app keeps showing the live file until «ذخیره روی سرور» (PUT live). Deleting removes
 // the file from the server; if it was live the slot falls back to the default.
@@ -67,6 +68,7 @@ export default async function assetRoutes(app: FastifyInstance, { db, uploadsDir
       }
     }
     const p = writeBuffer(uploadsDir, 'assets', buf, isJson ? '.json' : extOf(f));
+    await publish(db,uploadsDir,p);
     db.prepare('INSERT INTO assets(slot, name, path, mime, size) VALUES (?,?,?,?,?)').run(sl.id, f.filename, p, isJson ? 'application/json' : f.mimetype, buf.length);
     return slotDTO(db, sl.id);
   });

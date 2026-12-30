@@ -8,7 +8,7 @@ import { HelpButton } from './pages/help';
 import { registerSw, syncAppAuth } from './push';
 import { UpdateBanner } from './update';
 
-export type Page = 'dash' | 'mentees' | 'students' | 'student' | 'comp' | 'notify' | 'bank' | 'app' | 'team' | 'help';
+export type Page = 'dash' | 'mentees' | 'students' | 'student' | 'comp' | 'notify' | 'bank' | 'app' | 'team' | 'system' | 'help';
 
 interface Ctx {
   me: StaffDTO;
@@ -37,6 +37,7 @@ const NAV: [Page, string, string][] = [
   ['bank', 'بانک سؤال', 'inventory_2'],
   ['app', 'تجربه‌ی اپ', 'smartphone'],
   ['team', 'تیم و تنظیمات', 'group'],
+  ['system', 'وضعیت سیستم', 'space_dashboard'],
   ['help', 'راهنما', 'menu_book'],
 ];
 
@@ -82,8 +83,7 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
 
   const refreshBadges = useCallback(async () => {
     try {
-      const [reqs, mentees, mem] = await Promise.all([get<{ status: string }[]>('/requests'), get<{ unread: number }[]>('/mentees'), get<{ pending: number }>('/student-requests/count').catch(() => ({ pending: 0 }))]);
-      setBadges({ requests: reqs.filter((r) => r.status === 'pending').length, unread: mentees.filter((m) => m.unread > 0).length, members: mem.pending });
+      setBadges(await get<{requests:number;unread:number;members:number}>('/badges'));
     } catch {
       /* ignore */
     }
@@ -103,7 +103,7 @@ export function Shell({ pages }: { pages: Record<Page, React.ComponentType> }) {
 
   const ownerish = me.role === 'Owner' || me.role === 'Super Admin';
   const acc = (a: AccessArea) => (ownerish ? 'full' : me.access[a]);
-  const allowed: Record<Page, boolean> = { dash: true, mentees: true, students: true, student: true, comp: true, notify: true, bank: acc('bank') !== 'none', app: acc('app') !== 'none', team: acc('team') !== 'none', help: true };
+  const allowed: Record<Page, boolean> = { dash: true, mentees: true, students: true, student: true, comp: true, notify: true, bank: acc('bank') !== 'none', app: acc('app') !== 'none', team: acc('team') !== 'none', system:me.role==='Owner', help: true };
   const page: Page = allowed[route.page] ? route.page : 'dash';
   const go = (p: Page, param?: string | number, b?: Page) => {
     if (b) setBack(b);

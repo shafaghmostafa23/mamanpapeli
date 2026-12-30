@@ -1,3 +1,5 @@
+import {jobScope} from '../resilience.ts';
+import {limits} from '../policy.ts';
 // Self-hosted OCR: Tesseract 5 with the Persian model, run on our own server. Nothing leaves it.
 // Install: apt-get install -y tesseract-ocr tesseract-ocr-fas   (deploy.sh does this when missing)
 // Output is TSV: one row per word with its box, which feeds the same layout code as Farazin.
@@ -12,10 +14,10 @@ export class TesseractMissing extends Error {}
 /** Installed version and languages, or null when tesseract isn't on the server. */
 export function tesseractInfo(): Promise<{ version: string; langs: string[] } | null> {
   return new Promise((resolve) => {
-    execFile('tesseract', ['--list-langs'], { timeout: 10_000 }, (err, stdout) => {
+    execFile('tesseract', ['--list-langs'], { signal:jobScope.getStore(), timeout: 10_000 }, (err, stdout) => {
       if (err && (err as NodeJS.ErrnoException).code === 'ENOENT') return resolve(null);
       const langs = String(stdout).split('\n').slice(1).map((x) => x.trim()).filter(Boolean);
-      execFile('tesseract', ['--version'], { timeout: 10_000 }, (_e, out, errOut) => {
+      execFile('tesseract', ['--version'], { signal:jobScope.getStore(), timeout: 10_000 }, (_e, out, errOut) => {
         const v = String(out || errOut).split('\n')[0]?.trim() || 'tesseract';
         resolve({ version: v, langs });
       });
@@ -50,11 +52,11 @@ export async function tesseractOcr(image: Buffer, o: { langs?: string; timeoutMs
       execFile(
         'tesseract',
         [file, 'stdout', '-l', o.langs || 'fas+eng', '--psm', String(o.psm ?? 3), '--oem', '1', 'tsv'],
-        { encoding: 'utf8', maxBuffer: 32 * 1048576, timeout: o.timeoutMs ?? 180_000, env: { ...process.env, OMP_THREAD_LIMIT: '1' } },
+        { encoding: 'utf8', maxBuffer: 32 * 1048576, signal:jobScope.getStore(), timeout: o.timeoutMs ?? limits.tess, env: { ...process.env, OMP_THREAD_LIMIT: '1' } },
         (err, stdout, stderr) => {
           if (err) {
             if ((err as NodeJS.ErrnoException).code === 'ENOENT') return reject(new OcrError('Tesseract روی سرور نصب نیست: apt-get install -y tesseract-ocr tesseract-ocr-fas', null, false));
-            return reject(new OcrError('Tesseract خطا داد: ' + String(stderr || err.message).slice(0, 200), null, false));
+            return reject(new OcrError('خواندن تصویر با Tesseract انجام نشد.', null, false));
           }
           resolve(stdout);
         },

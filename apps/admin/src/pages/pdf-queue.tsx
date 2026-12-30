@@ -4,6 +4,7 @@ import { openDocument, ApiError, del, fileUrl, get, post } from '../api';
 import { linkBtn } from '../ui';
 
 export interface JobStatus {
+  history?: {status:JobStatus['status'];at:number}[];
   id: number;
   file: string;
   status: 'cancelled' | 'cancelling' | 'queued' | 'processing' | 'extracted' | 'failed' | 'committed' | 'rejected';
@@ -43,12 +44,13 @@ export function FileStatus({job, refresh}:{job:JobStatus; refresh?:()=>void}) {
   useEffect(()=>{ if (!active(job)) setStopping(false); },[job]);
   const canStop = !stopping && (status === 'queued' || status === 'processing');
   const action = status === 'queued' ? 'خروج از صف' : 'لغو پردازش';
-  const label = {
+  const labels = {
     queued: 'در صف' + (pos ? ' · نوبت فعلی ' + fa(pos) : ''),
     processing: p && p.done >= p.total ? 'آماده‌سازی سؤال‌ها و شکل‌ها' : 'در حال خواندن صفحه‌ها',
     cancelling:'در حال توقف پردازش…', cancelled:'لغو شد', failed:'پردازش ناموفق',
     committed:'ثبت در بانک', extracted:'در انتظار تأیید', rejected:'رد شد',
-  }[status];
+  };
+  const label=labels[status];
   const stop = async () => {
     setSending(true);
     setError('');
@@ -69,6 +71,12 @@ export function FileStatus({job, refresh}:{job:JobStatus; refresh?:()=>void}) {
       <strong role="status" style={{color,background:color+'0D',padding:'4px 10px',borderRadius:10}}>{stopping && active(job) ? 'در حال توقف…' : label}</strong>
       {canStop && !confirm && <button type="button" style={{...linkBtn,color:'#96304A'}} onClick={()=>setConfirm(true)}>{action}</button>}
     </div>
+    {!!job.history?.length && <details>
+      <summary style={{cursor:'pointer'}}>تاریخچهٔ فایل</summary>
+      <ol>{job.history.map(({status:s,at},i)=><li key={i}>
+        {date.format(at*1000)} · {s==='queued'?'در صف':s==='processing'?'شروع پردازش':labels[s]}
+      </li>)}</ol>
+    </details>}
     {p && p.total > 0 && status === 'processing' && <Meter
       label={fa(p.done)+' از '+fa(p.total)+' صفحه بررسی شده'}
       value={Math.min(100,Math.floor(p.done*100/p.total))} />}

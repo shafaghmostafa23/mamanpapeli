@@ -1,3 +1,5 @@
+import {limits,bounded} from '../policy.ts';
+import {jobScope} from '../resilience.ts';
 import { HttpError } from '../core.ts';
 import type { DB } from '../db.ts';
 import { runJob, type JobDeps } from './jobs.ts';
@@ -15,8 +17,8 @@ export function checkRoom(db: DB, owner: number) {
   const {total, mine} = db.prepare(`SELECT COUNT(*) total,
     COUNT(*) FILTER (WHERE created_by=? AND status='queued') mine
     FROM pdf_imports WHERE status IN ('queued','processing','cancelling')`).get(owner) as {total:number; mine:number};
-  if (mine >= 5) throw new HttpError(429, 'pdf_admin_queue_full', 'پنج فایل در صف داری. صبر کن تا یکی شروع بشه.');
-  if (total >= 100) throw new HttpError(429, 'pdf_queue_full', 'صف PDF پره. چند دقیقه دیگه دوباره تلاش کن.');
+  if (mine >= limits.perAdmin) throw new HttpError(429, 'pdf_admin_queue_full', 'پنج فایل در صف داری. صبر کن تا یکی شروع بشه.');
+  if (total >= limits.jobs) throw new HttpError(429, 'pdf_queue_full', 'صف PDF پره. چند دقیقه دیگه دوباره تلاش کن.');
 }
 
 export function claim(db: DB) {
@@ -46,19 +48,29 @@ export function startQueue(d: JobDeps) {
     if (!db.prepare("SELECT 1 FROM pdf_imports WHERE status='queued' LIMIT 1").get()) return;
     const id = claim(db);
     if (id == null) return;
+    const ctl=new AbortController();
+    const job=db.prepare("SELECT json_array_length(meta,'$.pages') n FROM pdf_imports WHERE id=?").get(id) as {n:number};
+    const budget=Math.min(bounded('JOB_MAX_MS',7200000,86400000),60000+Math.max(1,job.n)*bounded('PAGE_BUDGET_MS',300000));
+    const deadline=setTimeout(()=>ctl.abort(),budget);
+    const watch=setInterval(()=>{
+      try{
+        if(!db.prepare("SELECT 1 FROM pdf_imports WHERE id=? AND status='processing'").get(id))ctl.abort();
+      }catch{ /* transient lock, check next tick */ }
+    },500);
     try {
-      await runJob(d,id);
+      await jobScope.run(ctl.signal,()=>runJob(d,id));
     } catch (e) {
       db.prepare("UPDATE pdf_imports SET status='failed',error=? WHERE id=? AND status='processing'")
-        .run('خوندن PDF متوقف شد. ' + String((e as Error).message).slice(0,300),id);
+        .run(ctl.signal.aborted?'زمان پردازش به پایان رسید. دوباره تلاش کن.':'پردازش فایل متوقف شد. فایل را بررسی کن.',id);
     } finally {
+      clearTimeout(deadline);clearInterval(watch);
       db.prepare("UPDATE pdf_imports SET status='cancelled' WHERE id=? AND status='cancelling'").run(id);
     }
   }
   function pump() {
     if (stopped || current) return;
     current = tick().catch(err => {
-      console.error('PDF dispatcher error',err);
+      console.error('PDF dispatcher error');
       recover(db);
     }).finally(() => { current = undefined; });
   }

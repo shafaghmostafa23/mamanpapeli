@@ -1,3 +1,5 @@
+import {jobScope} from '../resilience.ts';
+import {limits} from '../policy.ts';
 // A PDF's own text layer (no OCR): words with their boxes and the positions of embedded images,
 // read with poppler (`pdftotext -bbox-layout`, `pdftohtml -xml`). Coordinates are PDF points
 // (1/72 inch) from the top-left corner of the page.
@@ -34,7 +36,7 @@ export interface PageLayout {
 
 const run = (cmd: string, args: string[], timeoutMs = 60_000) =>
   new Promise<string>((resolve, reject) => {
-    execFile(cmd, args, { encoding: 'utf8', maxBuffer: 64 * 1048576, timeout: timeoutMs }, (err, stdout, stderr) => {
+    execFile(cmd, args, { encoding: 'utf8', maxBuffer: 64 * 1048576, signal:jobScope.getStore(), timeout: timeoutMs }, (err, stdout, stderr) => {
       if (err) {
         if ((err as NodeJS.ErrnoException).code === 'ENOENT') return reject(new PopplerMissing(cmd));
         return reject(new Error(`${cmd} failed: ${String(stderr || err.message).slice(0, 300)}`));

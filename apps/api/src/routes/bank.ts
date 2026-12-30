@@ -1,3 +1,4 @@
+import {publish} from '../storage.ts';
 // Question bank: questions, structure, time/points/weights, simulator, Excel and PDF imports.
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -28,10 +29,12 @@ import { j } from '../db.ts';
 import { bad, HttpError, makeGuards, notFound, requireArea } from '../core.ts';
 import { FormulaError, saveFormula } from '../formula.ts';
 import { Q_SELECT, adminQuestionDTO, getSetting, lessonFields, lessonId, lessons, questionDTO, rememberMeta, setSetting, type QuestionRow } from '../repo.ts';
-import { imageSize, readCapped, writeBuffer, removeUpload, extOf } from '../uploads.ts';
+import { receivePdfStream, imageSize, readCapped, writeBuffer, removeUpload, extOf } from '../uploads.ts';
 import { readSheet } from '../sheets.ts';
 import { createHash } from 'node:crypto';
 import { discard, nextImportId, originalUrl, pdfCleaner } from '../ocr/discard.ts';
+import {limits} from '../policy.ts';
+import {admission} from '../admission.ts';
 import { checkRoom, waiting } from '../ocr/queue.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -371,6 +374,7 @@ export function deleteQuestions(db: DB, uploadsDir: string, ids: number[]) {
 }
 
 export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir, cfg }: { db: DB; uploadsDir: string; cfg: Config }) {
+  const charge=admission();
   const { staff } = makeGuards(db);
   app.addHook('preHandler', staff);
   const view = (req: { staff?: unknown }) => requireArea((req as { staff: never }).staff, 'bank', 'view');
@@ -382,7 +386,9 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     full(req);
     const b = z.object({ tex: z.string().max(2000) }).parse(req.body);
     try {
-      return saveFormula(uploadsDir, b.tex);
+      const saved=saveFormula(uploadsDir,b.tex);
+      await publish(db,uploadsDir,saved.path);
+      return saved;
     } catch (e) {
       if (e instanceof FormulaError) throw bad(e.message);
       throw e;
@@ -463,6 +469,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
   };
 
   app.get('/questions', async (req) => {
+    charge('bank:'+req.staff!.id,120);
     view(req);
     const q = filterSchema.extend({ order: z.enum(['asc', 'desc']).default('desc'), limit: z.coerce.number().int().min(1).max(200).default(15), offset: z.coerce.number().int().nonnegative().default(0) }).parse(req.query);
     const list = (s?: string) => (s ? s.split(',').filter(Boolean) : []);
@@ -587,6 +594,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     const png = await renderPage(src.pdf, src.page, { dpi: 220, format: 'png', crop: { x: box.x * k, y: box.y * k, w: (box.x2 - box.x) * k, h: (box.y2 - box.y) * k } });
     if (!db.prepare('SELECT 1 FROM pdf_imports WHERE id=?').get(src.import_id)) throw notFound();
     const np = writeBuffer(uploadsDir, 'figures', png, '.png');
+    await publish(db,uploadsDir,np);
     rememberCrop(db, np, src.import_id, src.page, box);
     return { path: np, url: '/uploads/' + np, box };
   });
@@ -598,6 +606,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     const buf = await readCapped(f, 3 * 1048576, 'حجم تصویر زیاده.');
     if (!imageSize(buf)) throw bad('تصویر خونده نشد.');
     const p = writeBuffer(uploadsDir, 'figures', buf, '.png');
+    await publish(db,uploadsDir,p);
     return { path: p, url: '/uploads/' + p };
   });
 
@@ -615,6 +624,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
       if (d.w / d.h > FIGURE_RULES.maxRatio + 0.05) throw bad('شکل خیلی پهنه؛ نسبت حداکثر ۲ به ۱.');
     }
     const p = writeBuffer(uploadsDir, 'figures', buf, extOf(f));
+    await publish(db,uploadsDir,p);
     return { path: p, url: '/uploads/' + p };
   });
 
@@ -998,18 +1008,19 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
 
   // ---------- PDF import (3 steps): upload → OCR (background) → answer key → review & commit ----------
   /** Step 1: upload. Fields: file, pages ("۲۱,۳۱" / "1-10", empty = all), grade, lesson (defaults when no label is found). */
-  // Nginx buffers the incoming body. Read at most four PDFs into Node at once.
+  // Nginx buffers the incoming body. Read at most the configured number of PDFs into Node at once.
   const uploading = new Set<number>();
   const slots: Array<() => void> = [];
   let activeUploads = 0;
   app.post('/pdf-imports', async (req) => {
     full(req);
     const owner = req.staff!.id;
+    charge('upload:'+owner,6);
     const busy = () => new HttpError(429,'pdf_busy','آپلود دیگری در جریانه. کمی بعد دوباره تلاش کن.');
     if (uploading.has(owner) || slots.length >= 20) throw busy();
     uploading.add(owner);
     try {
-      if (activeUploads < 4) activeUploads++;
+      if (activeUploads < limits.uploads) activeUploads++;
       else await new Promise<void>((resolve,reject) => {
         const resume = () => { clearTimeout(timer); resolve(); };
         const timer = setTimeout(() => {
@@ -1033,14 +1044,14 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     const f = await req.file();
     if (!f) throw bad('فایلی نفرستادی.');
     if (!/pdf$/i.test(f.mimetype) && !/\.pdf$/i.test(f.filename)) throw bad('فقط فایل PDF قبول می‌شه.');
-    const buf = await readCapped(f, 20 * 1048576, 'حجم فایل بیشتر از ۲۰ مگابایته.');
-    if (buf.subarray(0, 5).toString('ascii') !== '%PDF-') throw bad('فایل PDF معتبر نیست.');
+    const s = getOcrSettings(db);
+    const engine = engineOf(s,cfg);
+    if(!s.textLayer && engine==='none')throw bad('خواندن متن و OCR خاموش هستند.');
+    const {key:p,hash}=await receivePdfStream(uploadsDir,f,limits.upload);
     const field = (k: string) => {
       const v = (f.fields as Record<string, { value?: unknown } | undefined>)[k];
       return typeof v?.value === 'string' ? v.value.trim() : '';
     };
-    const s = getOcrSettings(db);
-    const engine = engineOf(s, cfg);
     const list = (k: string) => {
       try {
         const v = JSON.parse(field(k) || '[]');
@@ -1059,8 +1070,8 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     const meta = { grade: first?.grade || field('grade') || 'یازدهم', lesson: first?.lesson || field('lesson') || 'زیست‌شناسی', pages: [] as number[], picks, fields };
 
     if (engine === 'sample') {
-      const res = await extractPdf(engine, buf);
-      const p = writeBuffer(uploadsDir, 'pdf', buf, '.pdf');
+      const res = await extractPdf(engine, await fs.promises.readFile(path.join(uploadsDir,p)));
+      await publish(db,uploadsDir,p);
       const id = Number(
         db
           .prepare(`INSERT INTO pdf_imports(id,file, path, status, items, error, meta, created_by) VALUES (${nextImportId},?,?,?,?,?,?,?)`)
@@ -1071,7 +1082,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     }
     // the text layer is read first; the OCR engine (and its key) is only needed for scanned pages
     if (!s.textLayer && engine === 'none') throw bad('خوندن متن PDF و OCR هر دو خاموشن. در «تیم و تنظیمات ← هوش مصنوعی و OCR» یکی رو روشن کن.');
-    const p = writeBuffer(uploadsDir, 'pdf', buf, '.pdf');
+
     let total: number;
     try {
       total = await pageCount(path.resolve(uploadsDir, p));
@@ -1102,9 +1113,13 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
       }).safeParse(j(draft, null));
       if (data.success) Object.assign(meta, {draft:JSON.stringify(data.data)});
     }
-    const fingerprint = createHash('sha256').update(buf).update(JSON.stringify(meta)).digest('hex');
+    const fingerprint = hash.update(JSON.stringify(meta)).digest('hex');
+    const duplicate=db.prepare("SELECT id FROM pdf_imports WHERE created_by=? AND fingerprint=? AND status IN ('queued','processing')").get(req.staff!.id,fingerprint) as {id:number}|undefined;
+    if(duplicate){removeUpload(uploadsDir,p);return importDTO(duplicate.id)}
     let id: number;
     try {
+      checkRoom(db,req.staff!.id);
+      await publish(db,uploadsDir,p);
       id = Number(db.transaction(() => {
         const same = db.prepare("SELECT id FROM pdf_imports WHERE created_by=? AND fingerprint=? AND status IN ('queued','processing')").get(req.staff!.id,fingerprint) as {id:number}|undefined;
         if (same) return -same.id;
@@ -1112,10 +1127,14 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
         return db.prepare(`INSERT INTO pdf_imports(id,file,path,status,meta,created_by,fingerprint) VALUES (${nextImportId},?,?,'queued',?,?,?)`).run(f.filename,p,JSON.stringify(meta),req.staff!.id,fingerprint).lastInsertRowid;
       })());
     } catch (e) {
+      db.prepare("UPDATE media SET status='quarantine' WHERE path=?").run(p);
       removeUpload(uploadsDir, p);
       throw e;
     }
-    if (id < 0) removeUpload(uploadsDir,p);
+    if (id < 0) {
+      db.prepare("UPDATE media SET status='quarantine' WHERE path=?").run(p);
+      removeUpload(uploadsDir,p);
+    }
     return importDTO(Math.abs(id));
   }
 
@@ -1147,8 +1166,13 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
         ORDER BY status IN ('processing','cancelling') DESC, status='queued' DESC,
           CASE WHEN status='queued' THEN id END, id DESC LIMIT ? OFFSET ?`).all(owner,limit,(page-1)*limit) as
         { id:number; path:string; status:string; total:number|null; done:number|null; failed:number|null }[];
+      const history=db.prepare(`SELECT job_id,status,at FROM (
+        SELECT job_id,status,at,row_number() OVER(PARTITION BY job_id ORDER BY id DESC) AS seq
+        FROM job_event WHERE job_id IN (SELECT value FROM json_each(?))
+      ) WHERE seq<=20 ORDER BY job_id,seq`).all(JSON.stringify(rows.map(r=>r.id))) as
+        {job_id:number;status:string;at:number}[];
       const files = rows.map(({total,done,failed,path,...r}) => ({
-        ...r, original:originalUrl(path), queuePosition: positions.get(r.id) ?? null,
+        ...r, history:history.filter(h=>h.job_id===r.id).map(({status,at})=>({status,at})), original:originalUrl(path), queuePosition: positions.get(r.id) ?? null,
         progress: total ? { total, done:r.status === 'queued' ? 0 : done ?? 0, failed:failed ?? 0 } : null,
       }));
       if (!group) return files;
@@ -1243,6 +1267,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
       error: r.error,
       engine: meta.engine ?? null,
       progress: meta.progress ?? (meta.pages?.length ? { total:meta.pages.length, done:0, failed:0 } : null),
+      history:db.prepare('SELECT status,at FROM job_event WHERE job_id=? ORDER BY id DESC LIMIT 20').all(id),
       pages: (meta.pageStates ?? []).map((x) => ({ ...x, imageUrl: x.image ? '/uploads/' + x.image : null, image: undefined })),
       stats,
       items: out,

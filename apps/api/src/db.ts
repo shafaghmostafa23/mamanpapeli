@@ -47,6 +47,7 @@ function openNode(file: string): DB {
           get: (...p) => st.get(...(p as never[])),
           all: (...p) => st.all(...(p as never[])),
         };
+        if(cache.size>=512)cache.delete(cache.keys().next().value!);
         cache.set(sql, s);
       }
       return s;
@@ -81,6 +82,21 @@ function openBetter(file: string): DB {
 
 const SCHEMA = /* sql */ `
 PRAGMA journal_mode = WAL;
+CREATE TABLE IF NOT EXISTS audit_event(
+ id INTEGER PRIMARY KEY,at INTEGER DEFAULT(unixepoch()),actor INTEGER,operation TEXT NOT NULL,
+ request_id TEXT NOT NULL,status INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS job_event(
+ id INTEGER PRIMARY KEY,job_id INTEGER NOT NULL REFERENCES pdf_imports(id) ON DELETE CASCADE,
+ status TEXT NOT NULL,at INTEGER DEFAULT(unixepoch()));
+CREATE INDEX IF NOT EXISTS job_history ON job_event(job_id,id);
+CREATE TABLE IF NOT EXISTS media(
+ path TEXT PRIMARY KEY,provider TEXT NOT NULL,object_key TEXT NOT NULL,mime TEXT NOT NULL,
+ size INTEGER NOT NULL,sha TEXT NOT NULL,status TEXT NOT NULL,created_at INTEGER DEFAULT(unixepoch()));
+CREATE INDEX IF NOT EXISTS media_status ON media(status,created_at);
+CREATE TABLE IF NOT EXISTS pdf_checkpoint(
+ import_id INTEGER NOT NULL REFERENCES pdf_imports(id) ON DELETE CASCADE,
+ page INTEGER NOT NULL, identity TEXT NOT NULL, data BLOB NOT NULL, checksum TEXT NOT NULL,
+ PRIMARY KEY(import_id,page));
 CREATE TABLE IF NOT EXISTS worker_health(id INTEGER PRIMARY KEY,seen INTEGER NOT NULL);
 PRAGMA foreign_keys = ON;
 
@@ -305,6 +321,13 @@ export function openDb(file: string, worker = false): DB {
   }
   db.exec(SCHEMA);
   migrate(db);
+  db.exec(`CREATE TRIGGER IF NOT EXISTS job_start AFTER INSERT ON pdf_imports BEGIN
+     INSERT INTO job_event(job_id,status) VALUES(NEW.id,NEW.status);
+   END;
+   CREATE TRIGGER IF NOT EXISTS job_change AFTER UPDATE OF status ON pdf_imports
+   WHEN NEW.status<>OLD.status BEGIN
+     INSERT INTO job_event(job_id,status) VALUES(NEW.id,NEW.status);
+   END;`);
   migratePush(db);
   migrateMembership(db);
   return db;
@@ -319,6 +342,11 @@ function migrate(db: DB) {
     return true;
   };
   add('questions', 'kind', "TEXT NOT NULL DEFAULT 'mcq'"); // mcq | desc
+  add('questions','stem_v1','TEXT');
+  db.exec(`CREATE INDEX IF NOT EXISTS question_stem ON questions(kind,stem_v1);
+    CREATE TRIGGER IF NOT EXISTS invalidate_stem AFTER UPDATE OF text ON questions
+      WHEN OLD.text IS NOT NEW.text
+      BEGIN UPDATE questions SET stem_v1=NULL WHERE id=NEW.id; END;`);
   add('questions', 'answer_text', 'TEXT'); // descriptive model answer
   add('questions', 'seconds', 'INTEGER'); // descriptive solve time
   add('exams', 'kind', "TEXT NOT NULL DEFAULT 'mcq'");

@@ -1,3 +1,5 @@
+import {combined,retry,retryAfter} from '../resilience.ts';
+import {limits} from '../policy.ts';
 // Farazin («فرازین») Persian OCR client.
 //
 // Public docs (farazinapi.ir → API services → AI → OCR فارسی):
@@ -44,6 +46,7 @@ export class OcrError extends Error {
     public status: number | null,
     /** worth retrying later (rate limit, 5xx, network) */
     public retryable: boolean,
+    public waitMs=0,
   ) {
     super(message);
   }
@@ -68,29 +71,17 @@ export async function farazinOcr(image: Buffer, mime: string, o: FarazinOpts): P
   if (!o.apiKey) throw new OcrError('کلید API فرازین تنظیم نشده.', null, false);
   if (image.length > FARAZIN_MAX_IMAGE_BYTES) throw new OcrError('حجم عکس صفحه بیشتر از ۱۰ مگابایته؛ DPI رو کمتر کن.', null, false);
   const formats: ('base64' | 'dataUri')[] = o.imageFormat === 'auto' ? ['base64', 'dataUri'] : [o.imageFormat];
-  let last: OcrError | null = null;
-  for (const f of formats) {
-    try {
-      return await withRetry(() => once(image, mime, f, o), o);
-    } catch (e) {
-      last = e instanceof OcrError ? e : new OcrError(String((e as Error).message), null, false);
-      // only a rejected request body is worth trying in the other format
-      if (!(last.status === 400 || last.status === 415 || last.status === 422)) throw last;
+  let format=0;
+  return retry(async remaining=>{
+    try {return await once(image,mime,formats[format]!,{...o,timeoutMs:remaining})}
+    catch(e){
+      if(e instanceof OcrError && [400,415,422].includes(e.status??0) && format+1<formats.length){
+        format++;
+        throw new OcrError('قالب تصویر پشتیبانی نشد.',e.status,true);
+      }
+      throw e;
     }
-  }
-  throw last!;
-}
-
-async function withRetry<T>(fn: () => Promise<T>, o: FarazinOpts): Promise<T> {
-  const waits = [2000, 5000, 12000].slice(0, o.retries ?? 3);
-  for (let i = 0; ; i++) {
-    try {
-      return await fn();
-    } catch (e) {
-      if (!(e instanceof OcrError) || !e.retryable || i >= waits.length) throw e;
-      await (o.sleep ?? defaultSleep)(waits[i]!);
-    }
-  }
+  },o.timeoutMs??limits.remote,e=>e instanceof OcrError && e.retryable && e.status!==null ? e.waitMs:null,o.retries??2,o.sleep??defaultSleep);
 }
 
 async function once(image: Buffer, mime: string, format: 'base64' | 'dataUri', o: FarazinOpts): Promise<OcrResult> {
@@ -98,22 +89,24 @@ async function once(image: Buffer, mime: string, format: 'base64' | 'dataUri', o
   const body = { ...(o.extra ?? {}), image: format === 'dataUri' ? `data:${mime};base64,${b64}` : b64 };
   const t0 = Date.now();
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), o.timeoutMs ?? 120_000);
+  const timer = setTimeout(() => ctl.abort(), o.timeoutMs ?? limits.remote);
+  let textBody:string;
   let res: Response;
   try {
     res = await (o.fetchImpl ?? fetch)(o.endpoint, {
       method: 'POST',
       headers: { 'X-API-Key': o.apiKey, 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(body),
-      signal: ctl.signal,
+      signal: combined(ctl.signal),
     });
+    textBody=await res.text();
   } catch (e) {
     const aborted = (e as Error).name === 'AbortError';
-    throw new OcrError(aborted ? 'سرویس OCR در زمان مجاز جواب نداد.' : 'اتصال به سرویس OCR برقرار نشد: ' + mask(String((e as Error).message), o.apiKey), null, true);
+    throw new OcrError(aborted ? 'سرویس OCR در زمان مجاز جواب نداد.' : 'اتصال به سرویس OCR برقرار نشد.', null, true);
   } finally {
     clearTimeout(timer);
   }
-  const textBody = await res.text();
+
   let json: unknown = null;
   try {
     json = JSON.parse(textBody);
@@ -127,11 +120,11 @@ async function once(image: Buffer, mime: string, format: 'base64' | 'dataUri', o
       : res.status === 402 ? 'اعتبار حساب فرازین کافی نیست.'
       : res.status === 429 ? 'تعداد درخواست‌ها از سقف مجاز بیشتر شد.'
       : 'سرویس OCR خطا داد.';
-    throw new OcrError(`${hint} (HTTP ${res.status}${msg ? ': ' + msg : ''})`, res.status, res.status === 429 || res.status >= 500);
+    throw new OcrError(`${hint} (HTTP ${res.status})`, res.status, [429,502,503,504].includes(res.status),retryAfter(res.headers.get('retry-after')));
   }
   if (json == null) throw new OcrError('پاسخ سرویس OCR قابل خوندن نبود.', res.status, false);
   const failed = explicitFailure(json);
-  if (failed) throw new OcrError('سرویس OCR خطا داد: ' + mask(failed, o.apiKey), res.status, false);
+  if (failed) throw new OcrError('سرویس OCR خطا داد.', res.status, false);
   const n = normalizeOcrResponse(json);
   const rawStr = JSON.stringify(json);
   return { ...n, format, ms: Date.now() - t0, raw: trimRaw(rawStr.includes(o.apiKey) ? JSON.parse(mask(rawStr, o.apiKey)) : json) };

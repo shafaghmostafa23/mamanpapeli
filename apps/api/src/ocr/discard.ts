@@ -86,6 +86,7 @@ async function cleanup(db:DB, uploads:string, id:number) {
     if (!source.test(rel) && !figure.test(rel) && !(path.dirname(rel)===dir && picture.test(path.basename(rel)))) {
       throw new Error('Unexpected cleanup key');
     }
+    db.prepare("UPDATE media SET status='quarantine' WHERE path=?").run(rel);
     if (safeFolder(root,path.dirname(rel))) fs.rmSync(path.join(root,rel),{force:true});
     if (++removed%32===0) await yieldTurn();
   }

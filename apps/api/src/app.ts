@@ -1,10 +1,12 @@
+import {indexBatch} from './ocr/lessons.ts';
 import {protectUploads} from './media-access.ts';
 import {monitor} from './monitoring.ts';
 import {randomUUID} from 'node:crypto';
+import {jobScope} from './resilience.ts';
 import {limits} from './policy.ts';
 import { vapidKey } from './push.ts';
 import { registerPasswords } from './passwords.ts';
-import Fastify from 'fastify';
+import Fastify, {LogController} from 'fastify';
 import cors from '@fastify/cors';
 import jwt from '@fastify/jwt';
 import multipart from '@fastify/multipart';
@@ -23,8 +25,22 @@ import { startQueue } from './ocr/queue.ts';
 
 export async function buildApp(db: DB, cfg: Config, opts: { logger?: boolean } = {}) {
   // only nginx on this machine is trusted for the visitor's address (X-Forwarded-For): the API listens on localhost
-  const app = Fastify({ requestTimeout:limits.upload, genReqId:()=>randomUUID(),disableRequestLogging:true, logger: opts.logger ?? false, bodyLimit: 2 * 1048576, trustProxy: ['127.0.0.1', '::1'] });
+  const app = Fastify({ requestTimeout:limits.upload, genReqId:()=>randomUUID(),logController:new LogController({disableRequestLogging:true}), logger: opts.logger ?? false, bodyLimit: 2 * 1048576, trustProxy: ['127.0.0.1', '::1'] });
+  app.addHook('onRoute', route => {
+    if (!route.url.startsWith('/api/v1/')) return;
+    const upload = route.method === 'POST' && route.url.endsWith('/pdf-imports');
+    route.handlerTimeout ??= upload ? limits.upload : route.url.startsWith('/api/v1/admin/') ? limits.admin : limits.standard;
+  });
+  app.addHook('onRequest',(req,_reply,done)=>jobScope.run(req.signal,done));
   registerPasswords(app);
+  let timer:NodeJS.Timeout;
+  const fill=()=>{
+    let more=false;
+    try{more=indexBatch(db)>0}catch{app.log.warn('question index delayed')}
+    timer=setTimeout(fill,more?50:30000).unref();
+  };
+  timer=setTimeout(fill,1000).unref();
+  app.addHook('onClose',async()=>{clearTimeout(timer)});
   ensureDefaultAssets(db);
   const uploadsDir = path.resolve(cfg.uploadsDir);
   fs.mkdirSync(uploadsDir, { recursive: true });
@@ -42,9 +58,11 @@ export async function buildApp(db: DB, cfg: Config, opts: { logger?: boolean } =
 
   app.setErrorHandler((err, _req, reply) => {
     const context={requestId:_req.id,service:'api',operation:_req.routeOptions.url};
+    if(err instanceof HttpError && err.status===429)reply.header('retry-after',err.code==='rate_limit'?'60':'3');
     if (err instanceof HttpError) return reply.status(err.status).send({ ...context,status:err.status,retryable:err.status===429||err.status===503,error: err.code, message: err.message, fields: err.fields });
     if (err instanceof ZodError) return reply.status(400).send({ ...context,status:400,error: 'validation', message: 'اطلاعات فرستاده‌شده معتبر نیست.' });
     const e = err as { statusCode?: number; code?: string; message: string };
+    if (e.code==='FST_ERR_HANDLER_TIMEOUT') return reply.status(503).send({...context,status:503,error:'deadline',retryable:_req.method==='GET',message:'زمان درخواست تمام شد. قبل از تکرار، وضعیت را بررسی کن.'});
     if (e.statusCode && e.statusCode < 500) return reply.status(e.statusCode).send({ ...context,status:e.statusCode,error:'bad_request',message:'درخواست معتبر نیست.' });
     app.log.error(context,'internal');
     return reply.status(500).send({ ...context,status:500,incidentId:_req.id,retryable:false,error: 'internal', message: 'یه مشکلی پیش اومد. دوباره امتحان کن.' });

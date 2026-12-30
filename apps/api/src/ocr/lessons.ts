@@ -68,10 +68,21 @@ export function descriptiveKeys(db: DB) {
 }
 
 type Row = Omit<Content, 'options' | 'statements'> & { id: number; options: string; statements: string };
+// Narrow candidates only. The existing content comparison remains authoritative.
+const stem = (text:string)=>normalize(plainText(text,'□'));
+const stemHash = (normalized:string)=>createHash('sha256').update(normalized).digest('hex');
+export function indexBatch(db:DB){
+  const rows=db.prepare("SELECT id,text FROM questions WHERE kind='mcq' AND stem_v1 IS NULL LIMIT 100").all() as {id:number;text:string}[];
+  if(!rows.length)return 0;
+  const batch=rows.map(r=>({...r,key:stemHash(stem(r.text))}));
+  const update=db.prepare('UPDATE questions SET stem_v1=? WHERE id=? AND text=? AND stem_v1 IS NULL');
+  db.transaction(()=>{for(const r of batch)update.run(r.key,r.id,r.text)})();
+  return rows.length;
+}
 export async function duplicates(db: DB, dir: string, items: Content[]) {
   if (!items.length) return [];
   // Only inspect image bytes for otherwise matching questions. Never scan the uploads directory.
-  const stem = (text: string) => normalize(plainText(text, '□'));
+
   const stems = new Set(items.map(x => stem(x.text)));
   const shape = (q: Content) => normKey({ ...q, answer: null }, () => '*');
   const shapes = items.map(shape);
@@ -83,11 +94,14 @@ export async function duplicates(db: DB, dir: string, items: Content[]) {
     if (seen.has(k)) repeated.add(k);
     seen.add(k);
   }
-  const detail = db.prepare('SELECT id,text,statements,options,figure,answer,explanation FROM questions WHERE id=?');
-  const sql = "SELECT id,text FROM questions WHERE kind='mcq' ORDER BY id";
-  for (const entry of db.prepare(sql).all() as {id: number; text: string}[]) {
-    if (!stems.has(stem(entry.text))) continue;
-    const row = detail.get(entry.id) as Row;
+  const columns='id,text,statements,options,figure,answer,explanation';
+  const keys=JSON.stringify([...stems].map(stemHash));
+  const indexed=db.prepare(`SELECT ${columns} FROM questions
+    WHERE kind='mcq' AND stem_v1 IN (SELECT value FROM json_each(?))`).all(keys) as Row[];
+  const pending=db.prepare("SELECT id,text FROM questions WHERE kind='mcq' AND stem_v1 IS NULL").all() as {id:number;text:string}[];
+  const missing=pending.filter(r=>stems.has(stem(r.text))).map(r=>r.id);
+  if(missing.length)indexed.push(...db.prepare(`SELECT ${columns} FROM questions WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(missing)) as Row[]);
+  for(const row of indexed.sort((a,b)=>a.id-b.id)){
     const q = { ...row, statements: j<string[]>(row.statements, []), options: j<OptionValue[]>(row.options, []) };
     const k = shape(q);
     if (wanted.has(k)) {

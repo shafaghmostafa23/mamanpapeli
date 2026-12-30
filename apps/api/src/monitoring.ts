@@ -15,6 +15,12 @@ export function monitor(app:FastifyInstance,db:DB,root:string,external:boolean){
    if(req.url.startsWith('/api/')) rep.header('cache-control','private, no-store');
  });
  app.addHook('onResponse',async(req,rep)=>{
+   if(req.staff && !['GET','HEAD','OPTIONS'].includes(req.method) && req.routeOptions.url){
+     try{
+       db.prepare('INSERT INTO audit_event(actor,operation,request_id,status) VALUES(?,?,?,?)')
+         .run(req.staff.id,req.method+' '+req.routeOptions.url,req.id,rep.statusCode);
+     }catch{app.log.warn({requestId:req.id},'audit unavailable')}
+   }
    times[count++%2048]=rep.elapsedTime;
    if(rep.statusCode>=500){
      errors++;
@@ -41,7 +47,8 @@ export function monitor(app:FastifyInstance,db:DB,root:string,external:boolean){
    if(req.staff?.role!=='Owner')return rep.code(403).send({error:'forbidden'});
    const sorted=[...times].sort((a,b)=>a-b);
    const pct=(n:number)=>Math.round(sorted[Math.ceil(n*sorted.length)-1]??0);
-   return {...await health(),count,errors,incidents,rps:count*1000/Math.max(1,Date.now()-started),
+   const media=db.prepare("SELECT count(*) FILTER(WHERE status='failed') failed,coalesce(sum(size) FILTER(WHERE status='ready'),0) bytes FROM media").get();
+   return {...await health(),media,count,errors,incidents,rps:count*1000/Math.max(1,Date.now()-started),
      p50:pct(.5),p95:pct(.95),p99:pct(.99),lagMs:Math.round(lag.percentile(99)/1e6),
      rss:process.memoryUsage().rss,cpu:process.cpuUsage()};
  });

@@ -80,3 +80,32 @@ export function imageSize(buf: Buffer): { w: number; h: number } | null {
   }
   return null;
 }
+
+// Write to a private, exclusive inode. Only a complete valid PDF gets a public key.
+export async function receivePdfStream(root:string,f:MultipartFile,ms:number){
+  const dir=path.join(root,'pdf');
+  await fs.promises.mkdir(dir,{recursive:true});
+  const name=crypto.randomBytes(16).toString('hex');
+  const tmp=path.join(dir,'.'+name+'.part'),target=path.join(dir,name+'.pdf');
+  const hash=crypto.createHash('sha256');
+  const prefix=Buffer.alloc(5);
+  const fh=await fs.promises.open(tmp,'wx',0o600);
+  let size=0;
+  const timer=setTimeout(()=>f.file.destroy(bad('مهلت ارسال فایل تمام شد.')),ms);
+  try{
+    try{
+      for await(const chunk of f.file){
+        const b=Buffer.from(chunk);
+        if(size<5)b.copy(prefix,size,0,Math.min(b.length,5-size));
+        size+=b.length;
+        if(size>20*1048576)throw bad('حجم فایل بیشتر از ۲۰ مگابایته.');
+        hash.update(b);
+        await fh.writeFile(b);
+      }
+      if(f.file.truncated || prefix.toString('ascii')!=='%PDF-')throw bad('فایل PDF معتبر نیست.');
+      await fh.sync();
+    }finally{clearTimeout(timer);await fh.close()}
+    await fs.promises.rename(tmp,target);
+    return {key:'pdf/'+name+'.pdf',hash};
+  }catch(err){await fs.promises.rm(tmp,{force:true});throw err}
+}

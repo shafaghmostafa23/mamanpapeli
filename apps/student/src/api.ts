@@ -68,22 +68,30 @@ let onUnauthorized: () => void = () => {};
 export const setUnauthorizedHandler = (fn: () => void) => (onUnauthorized = fn);
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const session=token;
+  const ctl=new AbortController();
+  const timer=setTimeout(()=>ctl.abort(),body instanceof FormData?180000:20000);
   let res: Response;
+  let data;
   try {
     res = await fetch(API_URL + '/api/v1' + path, {
-      method,
+      method, signal:ctl.signal,
       headers: {
         ...(body instanceof FormData ? {} : body !== undefined ? { 'content-type': 'application/json' } : {}),
         ...(token ? { authorization: 'Bearer ' + token } : {}),
       },
       body: body instanceof FormData ? body : body !== undefined ? JSON.stringify(body) : undefined,
     });
+    data = res.status === 204 ? null : await res.json().catch(()=>null);
+    if(ctl.signal.aborted) throw Error('deadline');
+    if(res.ok && data===null && res.status!==204) throw new Error('Invalid response');
   } catch {
-    throw new ApiError(0, 'اتصال به سرور برقرار نشد. اینترنتت رو چک کن.');
+    throw new ApiError(0,ctl.signal.aborted?'پاسخ دیر رسید. قبل از تکرار، وضعیت را بررسی کن.':'پاسخ سرور دریافت نشد. اتصال را بررسی کن.');
+  } finally {
+    clearTimeout(timer);
   }
-  const data = res.status === 204 ? null : await res.json().catch(() => null);
   if (!res.ok) {
-    if (res.status === 401 && token) onUnauthorized();
+    if (res.status === 401 && token && token===session) onUnauthorized();
     throw new ApiError(res.status, data?.message ?? 'یه مشکلی پیش اومد.', data?.fields);
   }
   return data as T;

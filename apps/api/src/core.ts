@@ -91,6 +91,7 @@ export function assertStudentVisible(db: DB, s: StaffCtx, studentId: number) {
 declare module 'fastify' {
   interface FastifyRequest {
     studentId?: number;
+    studentField?: string | null;
     staff?: StaffCtx;
   }
 }
@@ -106,9 +107,10 @@ export function makeGuards(db: DB) {
   const student = async (req: FastifyRequest, _rep: FastifyReply) => {
     const p = await verify(req);
     if (p.kind !== 'student') throw unauthorized();
-    const row = db.prepare('SELECT token_ver FROM students WHERE id = ?').get(p.id) as { token_ver: number } | undefined;
+    const row = db.prepare('SELECT token_ver,field FROM students WHERE id = ?').get(p.id) as { token_ver: number; field:string|null } | undefined;
     if (!row || row.token_ver !== p.v) throw unauthorized();
     req.studentId = p.id;
+    req.studentField = row.field;
   };
   const staff = async (req: FastifyRequest, _rep: FastifyReply) => {
     const p = await verify(req);

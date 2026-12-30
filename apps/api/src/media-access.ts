@@ -8,7 +8,9 @@ export function protectUploads(app:FastifyInstance,db:DB) {
     if(!req.routeOptions.url?.startsWith('/uploads/'))return;
     rep.header('cache-control','private, no-store');
     const key=(req.params as Record<string,string>)['*'] ?? '';
-    if(!key || /[%\\\x00]/.test(key) || key.split('/').some(x=>!x||x==='.'||x==='..'))throw notFound();
+    if(!key || key.includes('/.') || /[%\\\x00]/.test(key) || key.split('/').some(x=>!x||x==='.'||x==='..'))throw notFound();
+    const m=db.prepare('SELECT status FROM media WHERE path=?').get(key) as {status:string}|undefined;
+    if(m&&m.status!=='ready')throw notFound();
     if(!/^(pdf|pdf-pages)\//i.test(key))return;
     await staff(req,rep);
     requireArea(req.staff!,'bank','full');

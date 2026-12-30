@@ -1,3 +1,5 @@
+import {publish} from '../storage.ts';
+import {admission} from '../admission.ts';
 import type { FastifyInstance } from 'fastify';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
@@ -78,15 +80,19 @@ export default async function adminRoutes(app: FastifyInstance, { db, uploadsDir
   };
 
   // ---------- public: login + accept invite ----------
+  const chargeLogin=admission();
   app.post('/auth/login', async (req) => {
+    chargeLogin('ip:'+req.ip,120);
     const b = z.object({ phone: z.string(), password: z.string() }).parse(req.body);
     const phone = normPhone(b.phone);
     if (!phone) throw bad(PHONE_MSG, { phone: PHONE_MSG });
+    chargeLogin('account:'+phone,12);
     const s = db.prepare('SELECT * FROM staff WHERE phone = ?').get(phone) as StaffRow | undefined;
     if (s && s.status === 'invited') throw bad('این شماره هنوز ثبت‌نام نکرده؛ از «ثبت‌نام با دعوت» وارد شو.');
     if (!s || s.status !== 'active' || !s.pass_hash || !(await app.checkPassword(pw(b.password), s.pass_hash))) {
       throw new HttpError(401, 'invalid_credentials', 'شماره یا رمز عبور اشتباهه.');
     }
+    chargeLogin('account:'+phone,0);
     return { token: sign(s), user: staffDTO(s) };
   });
 
@@ -117,6 +123,14 @@ export default async function adminRoutes(app: FastifyInstance, { db, uploadsDir
   app.register(async (r) => {
     r.addHook('preHandler', staff);
 
+    r.get('/badges',async req=>{
+      const staff=req.staff!;
+      return db.prepare(`SELECT
+        (SELECT count(*) FROM profile_requests p JOIN students s ON s.id=p.student_id WHERE p.status='pending' AND (? IS NULL OR s.mentor_id=?)) requests,
+        (SELECT count(*) FROM students s WHERE s.mentor_id=? AND EXISTS(SELECT 1 FROM messages m WHERE m.student_id=s.id AND from_student=1 AND read_at IS NULL)) unread,
+        (SELECT count(*) FROM student_requests WHERE status='pending' AND ?) members`)
+        .get(scopeFilter(staff),staff.id,staff.id,Number(staff.role!=='Member'));
+    });
     // ---------- me ----------
     r.get('/me', async (req) => staffDTO(getStaff(req.staff!.id)));
     r.patch('/me', async (req) => {
@@ -142,6 +156,7 @@ export default async function adminRoutes(app: FastifyInstance, { db, uploadsDir
       const f = await req.file();
       if (!f || !f.mimetype.startsWith('image/')) throw bad('فقط تصویر');
       const p = await saveUpload(uploadsDir, 'staff', f, 2 * 1048576, 'حجم عکس باید کمتر از ۲ مگابایت باشه.');
+      await publish(db,uploadsDir,p);
       db.prepare('UPDATE staff SET photo = ? WHERE id = ?').run(p, req.staff!.id);
       return staffDTO(getStaff(req.staff!.id));
     });

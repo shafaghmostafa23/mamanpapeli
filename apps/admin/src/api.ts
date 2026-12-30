@@ -23,6 +23,7 @@ export async function req<T>(method: string, path: string, body?: unknown): Prom
   let res: Response;
   try {
     res = await fetch(BASE + '/api/v1/admin' + path, {
+      signal:AbortSignal.timeout(body instanceof FormData ? 190000 : 40000),
       method,
       headers: {
         ...(body instanceof FormData || body === undefined ? {} : { 'content-type': 'application/json' }),
@@ -33,10 +34,13 @@ export async function req<T>(method: string, path: string, body?: unknown): Prom
   } catch {
     throw new ApiError(0, 'اتصال به سرور برقرار نشد.');
   }
-  const data = await res.json().catch(() => null);
+  const data = await res.json().catch(() => {
+    if(res.ok && res.status!==204)throw new ApiError(0,'پاسخ کامل دریافت نشد. قبل از ارسال مجدد، وضعیت را بررسی کنید.');
+    return null;
+  });
   if (!res.ok) {
     if (res.status === 401 && token) onUnauthorized();
-    throw new ApiError(res.status, data?.message ?? 'یه مشکلی پیش اومد.', data?.fields);
+    throw new ApiError(res.status, (data?.message ?? 'پاسخ سرور کامل نبود.')+(data?.incidentId?' · کد پیگیری '+data.incidentId:''), data?.fields);
   }
   return data as T;
 }
@@ -60,7 +64,7 @@ export const upload = <T>(p: string, f: File, fields: Record<string, string> = {
     xhr.upload.onprogress = e => {
       if (e.lengthComputable && e.total) progress(Math.floor(100 * e.loaded / e.total));
     };
-    xhr.timeout = 180000;
+    xhr.timeout = 190000;
     xhr.ontimeout = xhr.onerror = xhr.onabort = () =>
       reject(new ApiError(0, 'وضعیت ارسال مشخص نیست. قبل از ارسال دوباره، فایل‌های اخیر را ببین.'));
     xhr.onload = () => {

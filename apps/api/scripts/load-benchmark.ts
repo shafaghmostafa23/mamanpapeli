@@ -33,16 +33,16 @@ const read = (url:string, token:string) => app.inject({url:'/api/v1'+url,headers
 const lag = monitorEventLoopDelay({resolution:10});
 async function batch(label:string, tasks:(()=>PromiseLike<{statusCode:number}>)[]) {
   const start=performance.now();
-  let errors=0;
-  const ms = await Promise.all(tasks.map(async task=>{
-    try { if ((await task()).statusCode!==200) errors++; } catch {errors++;}
+  let errors=0,limited=0;
+  const timings = await Promise.all(tasks.map(async task=>{
+    try { const code=(await task()).statusCode; if(code===429) {limited++;return null;} if(code!==200) {errors++;return null;} } catch {errors++;return null;}
     return Math.round(performance.now()-start);
   }));
   const elapsedMs=performance.now()-start;
-  ms.sort((a,b)=>a-b);
-  const p=(x:number)=>ms[Math.ceil(x*ms.length)-1];
-  console.log(JSON.stringify({label,n:ms.length,errors,elapsedMs:Math.round(elapsedMs),rps:Math.round(ms.length*1000/elapsedMs),p50:p(.5),p95:p(.95),p99:p(.99)}));
-  if(errors) process.exitCode=1;
+  const ms=timings.filter((v):v is number=>v!==null).sort((a,b)=>a-b);
+  const p=(x:number)=>ms[Math.ceil(x*ms.length)-1] ?? null;
+  console.log(JSON.stringify({label,n:tasks.length,accepted:ms.length,errors,limited,elapsedMs:Math.round(elapsedMs),rps:Math.round(ms.length*1000/elapsedMs),p50:p(.5),p95:p(.95),p99:p(.99)}));
+  if(errors||limited) process.exitCode=1;
 }
 // Optional real PDFs exercise multipart parsing and queue admission. No OCR runs here.
 async function uploads(filename:string) {

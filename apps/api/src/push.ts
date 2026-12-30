@@ -51,18 +51,42 @@ export function saveSubscription(db: DB, who: PushWho, ownerId: number, s: { end
 }
 export const dropSubscription = (db: DB, endpoint: string) => db.prepare('DELETE FROM push_subs WHERE endpoint = ?').run(endpoint);
 
+// Bound outbound sockets across simultaneous broadcasts. In-app notifications remain durable.
+export function pushPool(concurrency=4,capacity=4096){
+  let running=0;
+  const pending:(()=>Promise<void>)[]=[];
+  const pump=()=>{
+    while(running<concurrency && pending.length){
+      const task=pending.shift()!;
+      running++;
+      void Promise.resolve().then(task).catch(()=>console.warn('push failed')).finally(()=>{running--;pump()});
+    }
+  };
+  return (task:()=>Promise<void>)=>{
+    if(pending.length>=capacity)return false;
+    pending.push(task);
+    pump();
+    return true;
+  };
+}
+const schedule=pushPool();
 /** Sends to every browser of these people; never throws, never waits for the answer. */
 export function push(db: DB, who: PushWho, ids: number[], p: PushPayload) {
   if (!ready || !ids.length || process.env.NODE_ENV === 'test') return;
   const subs = db.prepare(`SELECT * FROM push_subs WHERE who = ? AND owner_id IN (${ids.map(() => '?').join(',')})`).all(who, ...ids) as { endpoint: string; p256dh: string; auth: string }[];
   const body = JSON.stringify(p);
-  for (const s of subs)
-    void webpush
-      .sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, body, { TTL: 3 * 86400 })
+  let overflow=0;
+  for (const s of subs) {
+    if(!schedule(async()=>{
+      await webpush
+      .sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, body, { TTL: 3 * 86400, timeout:10000 })
       .catch((e: { statusCode?: number }) => {
         // the browser dropped the subscription (uninstalled, permission removed)
         if (e?.statusCode === 404 || e?.statusCode === 410) dropSubscription(db, s.endpoint);
       });
+    }))overflow++;
+  }
+  if(overflow)console.warn('push queue full',overflow);
 }
 
 /** A bell notification (and push) for some staff members. */

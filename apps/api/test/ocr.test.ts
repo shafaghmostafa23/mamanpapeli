@@ -1,7 +1,7 @@
 // OCR: Farazin client, response normalisation, question parser, layout, comparison, and the
 // full admin flow (settings → write-only key → PDF upload → background OCR → key → commit)
 // against a local mock of the Farazin API.
-import { test, before, after } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -70,7 +70,7 @@ const seen: { key: string | undefined; body: Record<string, unknown> }[] = [];
 let mode: 'ok' | 'unauthorized' = 'ok';
 let call = 0;
 
-before(async () => {
+async function startMock(){
   mock = http.createServer((req, res) => {
     let data = '';
     req.on('data', (c) => (data += c));
@@ -84,10 +84,9 @@ before(async () => {
       res.end(JSON.stringify({ success: true, data: { text: call % 2 === 1 ? PAGE1 : PAGE2 } }));
     });
   });
-  await new Promise<void>((r) => mock.listen(0, '127.0.0.1', r));
+  await new Promise<void>((r,reject) => mock.once('error',reject).listen(0, '127.0.0.1', r));
   mockUrl = `http://127.0.0.1:${(mock.address() as AddressInfo).port}/api/v3/uncategorized/general/persian-ocr`;
-});
-after(() => mock.close());
+}
 
 // ---------- unit ----------
 test('response normalisation: text at any depth, words with several box shapes', () => {
@@ -205,6 +204,8 @@ test('image-booklet line gate: a bare variable stays text, a misread "word" stil
 // ---------- end to end ----------
 test('admin flow: write-only key, settings, background OCR of selected pages, key by booklet number, commit', async (t) => {
   if (!(await popplerVersion())) return t.skip('poppler-utils not installed');
+  await startMock();
+  t.after(()=>{mock.close()});
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mp-ocr-'));
   const cfg = { ...loadConfig({ NODE_ENV: 'test' }), dbFile: ':memory:', uploadsDir: path.join(tmp, 'uploads') };
   const db = openDb(':memory:');

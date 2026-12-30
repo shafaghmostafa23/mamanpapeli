@@ -1,3 +1,5 @@
+import {jobScope} from '../resilience.ts';
+import {limits} from '../policy.ts';
 // Question booklets («ردیف | سوال» table) exported as page pictures, with no text layer
 // (e.g. an editor's «download PDF» that draws each page as one image).
 // The layout is read from the picture itself: the table's ruling lines give one row per question,
@@ -35,7 +37,7 @@ export async function renderGray(pdfFile: string, page: number, dpi = DPI): Prom
   try {
     const prefix = path.join(dir, 'p');
     await new Promise<void>((resolve, reject) =>
-      execFile('pdftoppm', ['-f', String(page), '-l', String(page), '-r', String(dpi), '-singlefile', '-gray', pdfFile, prefix], { timeout: 60_000 }, (e) => (e ? reject(e) : resolve())),
+      execFile('pdftoppm', ['-f', String(page), '-l', String(page), '-r', String(dpi), '-singlefile', '-gray', pdfFile, prefix], { signal:jobScope.getStore(), timeout: 60_000 }, (e) => (e ? reject(e) : resolve())),
     );
     return parsePgm(fs.readFileSync(prefix + '.pgm'));
   } finally {

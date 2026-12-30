@@ -1,3 +1,5 @@
+import {publish} from '../storage.ts';
+import {admission} from '../admission.ts';
 import type { FastifyInstance } from 'fastify';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
@@ -89,13 +91,16 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
 
   const lessonInfo = (field: string | null) =>
     lessonsForField(db, field).map((l) => ({ name: l.name, seconds: l.seconds, accPts: l.acc_pts, spdPts: l.spd_pts, fields: lessonFields(l) }));
-  const cached = new Map<string | null, AppConfig>();
+  const cached = new Map<string | null, Buffer>();
+  let cachedBytes=0;
   const version = db.prepare('SELECT total_changes() AS local, data_version AS external FROM pragma_data_version');
-  let lastVersion = '';
-  const config = (field: string | null): AppConfig => {
+  let lastVersion = '',expires=0;
+  const config = (field: string | null): Buffer => {
     const current = JSON.stringify(version.get());
-    if (current !== lastVersion) {
+    if (current !== lastVersion || Date.now()>=expires) {
+      expires=Date.now()+30000;
       cached.clear();
+      cachedBytes=0;
       lastVersion = current;
     }
     const hit = cached.get(field);
@@ -119,12 +124,16 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
       kinds: { mcq: kinds.mcq ?? 0, desc: kinds.desc ?? 0 },
       signupMode: getSetting(db, 'signupMode'),
     };
-    if (cached.size < 64) cached.set(field, result);
-    return result;
+    const bytes=Buffer.from(JSON.stringify(result));
+    if(cached.size<64 && cachedBytes+bytes.length<=8*1024*1024){
+      cached.set(field,bytes);
+      cachedBytes+=bytes.length;
+    }
+    return bytes;
   };
 
   // ---------- public ----------
-  app.get('/config', async () => config(null));
+  app.get('/config', async (_,reply) => reply.type('application/json; charset=utf-8').send(config(null)));
 
   // ---------- sign-up ----------
   // checks shared by open sign-up and «finish sign-up» of an approved number
@@ -241,16 +250,20 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
     return { token: sign(s), user: studentProfile(db, s) };
   });
 
+  const chargeLogin=admission();
   app.post('/auth/login', async (req) => {
+    chargeLogin('ip:'+req.ip,120);
     const body = z.object({ phone: z.string(), password: z.string() }).parse(req.body);
     const phone = normPhone(body.phone);
     if (!body.phone) throw bad('شماره موبایل رو وارد کن.', { phone: 'شماره موبایل رو وارد کن.' });
     if (!phone) throw bad(PHONE_MSG, { phone: PHONE_MSG });
     if (!body.password) throw bad('رمز عبور رو وارد کن.', { pass: 'رمز عبور رو وارد کن.' });
+    chargeLogin('account:'+phone,12);
     const s = db.prepare('SELECT * FROM students WHERE phone = ?').get(phone) as StudentRow | undefined;
     if (!s || !(await app.checkPassword(pw(body.password), s.pass_hash))) {
       throw new HttpError(401, 'invalid_credentials', 'شماره یا رمز عبور اشتباهه.', { pass: 'شماره یا رمز عبور اشتباهه.' });
     }
+    chargeLogin('account:'+phone,0);
     return { token: sign(s), user: studentProfile(db, s) };
   });
 
@@ -260,13 +273,14 @@ export default async function studentRoutes(app: FastifyInstance, { db, uploadsD
 
     r.get('/me', async (req) => studentProfile(db, getStudent(db, req.studentId!)));
     /** Config for the signed-in student: only the lessons of their field. */
-    r.get('/me/config', async (req) => config(getStudent(db, req.studentId!).field));
+    r.get('/me/config', async (req,reply) => reply.type('application/json; charset=utf-8').send(config(req.studentField ?? null)));
 
     r.post('/me/avatar', async (req) => {
       const f = await req.file();
       if (!f) throw bad('فایلی نفرستادی.');
       if (!/^image\/(png|jpeg|webp)$/.test(f.mimetype)) throw bad('فقط عکس JPG یا PNG.');
       const p = await saveUpload(uploadsDir, 'avatars', f, 5 * 1024 * 1024, 'حجم عکس باید کمتر از ۵ مگابایت باشه');
+      await publish(db,uploadsDir,p);
       // a new photo starts centred; the crop is sent right after with PUT /me/avatar-crop
       db.prepare('UPDATE students SET avatar = ?, avatar_crop = NULL WHERE id = ?').run(p, req.studentId);
       return studentProfile(db, getStudent(db, req.studentId!));
