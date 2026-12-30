@@ -417,6 +417,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
           <span style={{ fontSize: 14, fontWeight: 800 }}>سؤال {fa(q.num)}</span>
           {job?.pages.find((x) => x.page === q.page)?.imageUrl ? <a href={fileUrl(job.pages.find((x) => x.page === q.page)!.imageUrl)!} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: '#C23174' }}>صفحه‌ی {fa(q.page)}</a> : <span style={{ fontSize: 12, color: '#857685' }}>صفحه‌ی {fa(q.page)}</span>}
           {!final ? <button onClick={() => setEdit(edit === i ? null : i)} style={{ ...linkBtn, height: 24, fontSize: 12.5 }}><Icon name="edit" size={15} />{edit === i ? 'بستن ویرایش' : 'ویرایش'}</button> : null}
+          {q.dupOf != null && <a href={'#/bank/' + q.dupOf} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13, fontWeight: 700, color: '#922052' }}>مشاهدهٔ سؤال {fa(q.dupOf)} در بانک ↗</a>}
           {chips.map(([t, bg, fg]) => <span key={t} style={{ fontSize: 11, padding: '2px 8px', borderRadius: 7, background: bg, color: fg }}>{t}</span>)}
         </div>
         {probs.length && (final || q.dupOf != null || q.dupInFile != null) ? (

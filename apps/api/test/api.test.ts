@@ -122,6 +122,25 @@ test('member scope: assigned students only; no bank access', async () => {
   assert.equal((await call('PUT', '/admin/students/1/mentor', { mentorId: 1 }, leila)).status, 403);
 });
 
+test('bank: exact question IDs across scripts, filters and both sort directions', async () => {
+  const token = await login('09121234567', true);
+  const search = (params: string) => call('GET', '/admin/questions?' + params, undefined, token);
+  const first = (await search('order=asc&limit=2')).body.items;
+  const last = (await search('limit=2')).body.items;
+  assert.ok(first[0].id < first[1].id && last[0].id > last[1].id);
+  assert.equal((await search('order=asc&offset=1&limit=1')).body.items[0].id, first[1].id);
+  const id = last[0].id;
+  for (const locale of ['en', 'fa-IR', 'ar-EG']) {
+    const value = Number(id).toLocaleString(locale, { useGrouping: false });
+    const result = await search('questionId=' + encodeURIComponent('#' + value));
+    assert.equal(result.body.total, 1);
+    assert.equal(result.body.items[0].id, id);
+  }
+  assert.equal((await search('questionId=' + id + '&q=not-a-real-question-xyz')).body.total, 0);
+  assert.equal((await search('questionId=' + (id + 1))).body.total, 0);
+  assert.equal((await search('questionId=12abc')).status, 400);
+});
+
 test('owner: bank CRUD, scoring settings, simulator', async () => {
   const owner = await login('09121234567', true);
   const list = await call('GET', '/admin/questions?grade=یازدهم&lesson=زیست‌شناسی&limit=5', undefined, owner);

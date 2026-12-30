@@ -171,13 +171,18 @@ export function Bank() {
 
 function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank: boolean; onChanged: () => void }) {
   const mobile = useMobile();
-  const { toast, fail } = useAdmin();
+  const { toast, fail, param } = useAdmin();
   const [f, setF] = useState({ d: 'all' as DateVal, k: 'all' as 'all' | 'mcq' | 'desc', g: [] as string[], l: [] as string[], c: [] as string[], s: [] as string[], y: [] as string[], df: [] as string[] });
+  const linkedId = param && /^\d+$/.test(param) ? param : '';
+  const [questionId, setQuestionId] = useState(linkedId);
+  const digits = questionId.replace(/^#\s*/, '').replace(/[۰-۹٠-٩]/g, d => String(d.charCodeAt(0) & 15));
+  const invalidId = !!questionId && (!/^\d+$/.test(digits) || !Number.isSafeInteger(Number(digits)) || Number(digits) < 1);
+  const [order, setOrder] = useState('desc');
   const [q, setQ] = useState('');
   const requestId = useRef(0);
   const [more, setMore] = useState(false);
   const [data, setData] = useState<{ total: number; items: AdminQuestionDTO[]; chapters: string[]; sources?: string[] } | null>(null);
-  const [open, setOpen] = useState<number | null>(null);
+  const [open, setOpen] = useState<number | null>(Number(linkedId) || null);
   const [modal, setModal] = useState<null | 'add' | 'xl' | 'pdf' | 'desc'>(null);
   const [sel, setSel] = useState<Set<number>>(new Set());
   const [confirm, setConfirm] = useState<null | { all: boolean; n: number; ids: number[] }>(null);
@@ -198,21 +203,23 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
       p.set('from', j2g(f.d.from.y, f.d.from.m, f.d.from.d).toISOString());
       p.set('to', new Date(j2g(f.d.to.y, f.d.to.m, f.d.to.d).getTime() + 864e5).toISOString());
     }
+    if (questionId) p.set('questionId', questionId);
     if (q) p.set('q', q);
     return p;
-  }, [f, q]);
+  }, [f, q, questionId]);
   const load = useCallback((offset = 0) => {
     const current = ++requestId.current;
     setMore(true);
     const p = filterParams();
+    p.set('order', order);
     p.set('limit', offset ? '20' : '15');
     p.set('offset', String(offset));
     get<{ total: number; items: AdminQuestionDTO[]; chapters: string[]; sources?: string[] }>('/questions?' + p.toString()).then(next => {
       if (current !== requestId.current) return;
       setData(old => offset && old ? {...next, items:[...old.items,...next.items.filter(x=>!old.items.some(y=>y.id===x.id))]} : next);
     }).catch(fail).finally(()=>{ if(current === requestId.current) setMore(false); });
-  }, [filterParams, fail]);
-  useEffect(() => setSel(new Set()), [f, q]);
+  }, [filterParams, fail, order]);
+  useEffect(() => setSel(new Set()), [f, q, questionId]);
   const doDelete = async () => {
     if (!confirm) return;
     try {
@@ -232,9 +239,10 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
   useEffect(() => {
     ++requestId.current;
     setData(null);
-    const t = setTimeout(() => load(), q ? 250 : 0);
+    if (invalidId) { setMore(false); return; }
+    const t = setTimeout(() => load(), q || questionId ? 250 : 0);
     return () => clearTimeout(t);
-  }, [load, q]);
+  }, [load, q, questionId, invalidId]);
   const items = data?.items ?? [];
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -243,6 +251,15 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="جست‌وجو در متن سؤال" style={{ ...input, height: 32, borderRadius: 14, paddingRight: 34, fontSize: 13 }} />
           <span style={{ position: 'absolute', right: 10, top: 7 }}><Icon name="search" size={18} color="#857685" /></span>
         </div>
+        <input type="search" inputMode="numeric" aria-label="جست‌وجو با شناسهٔ سؤال" placeholder="شناسهٔ سؤال" value={questionId}
+          onChange={e => setQuestionId(e.target.value.trim())}
+          style={{ ...input, width: 140, height: 32, borderRadius: 14, fontSize: 13 }} />
+        {invalidId && <span role="alert" style={{ color: '#922052', fontSize: 13 }}>شناسه را به‌صورت عدد مثبت وارد کنید.</span>}
+        <select aria-label="ترتیب شناسه‌ها" value={order} onChange={e => setOrder(e.target.value)}
+          style={{ ...input, width: 158, height: 32, padding: '0 10px', borderRadius: 14, fontSize: 13 }}>
+          <option value="desc">از آخرین شناسه</option>
+          <option value="asc">از اولین شناسه</option>
+        </select>
         <Seg items={[['all', 'همه'], ['mcq', 'تستی'], ['desc', 'تشریحی']]} value={f.k} onChange={(k) => setF({ ...f, k })} />
         <FilterRow>
           <DateFilter value={f.d} onChange={(d) => setF({ ...f, d })} onError={toast} />
@@ -308,7 +325,8 @@ function Questions({ struct, canBank, onChanged }: { struct: StructData; canBank
               <button className="hov" onClick={() => setOpen(isOpen ? null : x.id)} style={{ width: '100%', display: 'flex', gap: 14, alignItems: 'center', padding: canBank ? '13px 42px 13px 20px' : '13px 20px', border: 0, background: 'transparent', cursor: 'pointer', textAlign: 'right', color: '#2A1F2D' }}>
                 {fig ? <div style={{ flex: 'none', width: 52, height: 40, borderRadius: 9, background: `#fff center / contain no-repeat url(${fig})`, boxShadow: 'inset 0 0 0 1px rgba(42,31,45,.08)' }} /> : null}
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginBottom: 3 }}>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 3 }}>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: '#922052', background: '#FCEDF4', padding: '2px 8px', borderRadius: 7 }}>شناسه {fa(x.id)}</span>
                     <span style={{ fontSize: 11.5, fontWeight: 700, color: '#4E4250', background: 'rgba(42,31,45,.05)', padding: '2px 8px', borderRadius: 7 }}>{sourceChip(x.lesson, x.grade)}</span>
                     <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 7, color: x.kind === 'desc' ? '#1F6157' : '#4A3570', background: x.kind === 'desc' ? 'rgba(187,231,225,.6)' : 'rgba(218,191,234,.45)' }}>{x.kind === 'desc' ? 'تشریحی' : 'تستی'}</span>
                     {x.statements.length ? <span style={{ fontSize: 11, color: '#7B52B0' }}>گزاره‌ای</span> : null}

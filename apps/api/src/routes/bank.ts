@@ -416,6 +416,8 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
   const filterSchema = z.object({
     grade: z.string().optional(), lesson: z.string().optional(), chapter: z.string().optional(), src: z.string().optional(),
     year: z.string().optional(), diff: z.string().optional(), days: z.string().optional(), from: z.string().optional(), to: z.string().optional(),
+    questionId: z.string().trim().transform(v => v.replace(/^#\s*/, '').replace(/[۰-۹٠-٩]/g, d => String(d.charCodeAt(0) & 15)))
+      .pipe(z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().positive().safe())).optional(),
     q: z.string().optional(), kind: z.enum(['mcq', 'desc']).optional(), pdfImport: z.coerce.number().int().optional(),
   });
   /** WHERE clause for the bank list (also used by «delete everything this filter shows»). */
@@ -457,6 +459,10 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
       where.push('q.created_at >= ? AND q.created_at < ?');
       args.push(q.from, q.to);
     }
+    if (q.questionId != null) {
+      where.push('q.id = ?');
+      args.push(q.questionId);
+    }
     if (q.q) {
       where.push('q.text LIKE ?');
       args.push('%' + q.q + '%');
@@ -470,12 +476,12 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
 
   app.get('/questions', async (req) => {
     view(req);
-    const q = filterSchema.extend({ limit: z.coerce.number().int().min(1).max(200).default(15), offset: z.coerce.number().int().nonnegative().default(0) }).parse(req.query);
+    const q = filterSchema.extend({ order: z.enum(['asc', 'desc']).default('desc'), limit: z.coerce.number().int().min(1).max(200).default(15), offset: z.coerce.number().int().nonnegative().default(0) }).parse(req.query);
     const list = (s?: string) => (s ? s.split(',').filter(Boolean) : []);
     const { where: w, args } = questionFilter(q);
     const total = !w ? (db.prepare("SELECT COUNT(*) n FROM questions").get() as { n: number }).n : (db.prepare(`SELECT COUNT(*) n FROM questions q JOIN lessons l ON l.id = q.lesson_id LEFT JOIN chapters c ON c.id = q.chapter_id ${w}`).get(...args) as { n: number }).n;
     const rows = db
-      .prepare(`${Q_SELECT.replace('SELECT q.*', 'SELECT q.*, (SELECT COUNT(*) FROM exam_items ei WHERE ei.question_id = q.id) usage')} ${w} ORDER BY q.created_at DESC, q.id DESC LIMIT ? OFFSET ?`)
+      .prepare(`${Q_SELECT.replace('SELECT q.*', 'SELECT q.*, (SELECT COUNT(*) FROM exam_items ei WHERE ei.question_id = q.id) usage')} ${w} ORDER BY q.id ${q.order === 'asc' ? 'ASC' : 'DESC'} LIMIT ? OFFSET ?`)
       .all(...args, q.limit, q.offset) as QuestionRow[];
     const chapters = (db.prepare(`SELECT DISTINCT c.name FROM chapters c JOIN lessons l ON l.id = c.lesson_id ${list(q.grade).length || list(q.lesson).length ? 'WHERE ' + [list(q.grade).length ? `c.grade IN (${list(q.grade).map(() => '?').join(',')})` : '', list(q.lesson).length ? `l.name IN (${list(q.lesson).map(() => '?').join(',')})` : ''].filter(Boolean).join(' AND ') : ''}`).all(...list(q.grade), ...list(q.lesson)) as { name: string }[]).map((r) => r.name);
     const sources = (db.prepare("SELECT DISTINCT source FROM questions WHERE source IS NOT NULL AND source != '' ORDER BY source").all() as { source: string }[]).map((r) => r.source);
