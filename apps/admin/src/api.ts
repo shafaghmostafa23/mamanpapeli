@@ -71,3 +71,23 @@ export const upload = <T>(p: string, f: File, fields: Record<string, string> = {
     xhr.send(fd);
   });
 };
+
+// Never put a bearer token in the URL or forward it to a third-party link.
+export async function openDocument(e:{preventDefault():void},url:string){
+  e.preventDefault();
+  const doc=new URL(url,location.origin);
+  if(doc.origin!==new URL(BASE||location.origin,location.origin).origin || !/^\/uploads\/pdf(?:-pages)?\//.test(doc.pathname))return;
+  const tab=window.open('about:blank','_blank');
+  if(tab)tab.opener=null;
+  try {
+    const res=await fetch(doc,{headers:{authorization:'Bearer '+token},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(180000)});
+    if(!res.ok)throw Error();
+    const href=URL.createObjectURL(await res.blob());
+    if(tab)tab.location.replace(href);
+    else { const a=document.createElement('a');a.href=href;a.download=doc.pathname.split('/').pop()!;a.click(); }
+    setTimeout(()=>URL.revokeObjectURL(href),300000);
+  }catch{
+    tab?.close();
+    window.alert('فایل باز نشد. دسترسی و اتصال خود را بررسی کنید.');
+  }
+}

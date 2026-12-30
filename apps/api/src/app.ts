@@ -1,3 +1,4 @@
+import {protectUploads} from './media-access.ts';
 import {monitor} from './monitoring.ts';
 import {randomUUID} from 'node:crypto';
 import {limits} from './policy.ts';
@@ -36,7 +37,8 @@ export async function buildApp(db: DB, cfg: Config, opts: { logger?: boolean } =
   await app.register(cors, { origin: cfg.corsOrigins, methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] });
   await app.register(jwt, { secret: cfg.jwtSecret });
   await app.register(multipart, { limits: { fileSize: 25 * 1048576, files: 1 } });
-  await app.register(fstatic, { root: uploadsDir, prefix: '/uploads/', decorateReply: false });
+  protectUploads(app,db);
+  await app.register(fstatic, { cacheControl:false, root: uploadsDir, prefix: '/uploads/', decorateReply: false });
 
   app.setErrorHandler((err, _req, reply) => {
     const context={requestId:_req.id,service:'api',operation:_req.routeOptions.url};

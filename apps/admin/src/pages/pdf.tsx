@@ -5,7 +5,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DIFFICULTIES, GRADES, OPTION_LABELS, fa, lessonKey, lessonLabel, splitLessonKey, type ImportRowError, type OptionValue } from '@mp/shared';
 import { useAdmin } from '../app';
-import { ApiError, fileUrl, get, post, upload } from '../api';
+import { openDocument, ApiError, fileUrl, get, post, upload } from '../api';
 import { Dialog, Icon, Labeled, MultiFilter, btnGhost, btnPrimary, input, linkBtn, useMobile } from '../ui';
 import { GuideTable, QPreview, download } from './bank';
 import { RichDoc } from '../doc';
@@ -450,7 +450,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <button aria-label="انتخاب سؤال" onClick={() => upd(i, { inc: !q.inc })} style={{ flex: 'none', width: 22, height: 22, borderRadius: 6, border: 0, background: q.inc ? '#C23174' : '#fff', boxShadow: `inset 0 0 0 1.5px ${q.inc ? '#C23174' : 'rgba(42,31,45,.25)'}`, color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}><Icon name="check" size={15} /></button>
           <span style={{ fontSize: 14, fontWeight: 800 }}>سؤال {fa(q.num)}</span>
-          {job?.pages.find((x) => x.page === q.page)?.imageUrl ? <a href={fileUrl(job.pages.find((x) => x.page === q.page)!.imageUrl)!} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: '#C23174' }}>صفحه‌ی {fa(q.page)}</a> : <span style={{ fontSize: 12, color: '#857685' }}>صفحه‌ی {fa(q.page)}</span>}
+          {job?.pages.find((x) => x.page === q.page)?.imageUrl ? <a onClick={e=>void openDocument(e,e.currentTarget.href)} href={fileUrl(job.pages.find((x) => x.page === q.page)!.imageUrl)!} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: '#C23174' }}>صفحه‌ی {fa(q.page)}</a> : <span style={{ fontSize: 12, color: '#857685' }}>صفحه‌ی {fa(q.page)}</span>}
           {!final ? <button onClick={() => setEdit(edit === i ? null : i)} style={{ ...linkBtn, height: 24, fontSize: 12.5 }}><Icon name="edit" size={15} />{edit === i ? 'بستن ویرایش' : 'ویرایش'}</button> : null}
           {q.dupOf != null && <a href={'#/bank/' + q.dupOf} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13, fontWeight: 700, color: '#922052' }}>مشاهدهٔ سؤال {fa(q.dupOf)} در بانک ↗</a>}
           {chips.map(([t, bg, fg]) => <span key={t} style={{ fontSize: 11, padding: '2px 8px', borderRadius: 7, background: bg, color: fg }}>{t}</span>)}

@@ -96,7 +96,7 @@ export default async function assetRoutes(app: FastifyInstance, { db, uploadsDir
       }
       db.prepare('DELETE FROM assets WHERE id = ?').run(a.id);
     })();
-    removeUpload(uploadsDir, a.path);
+    // Published assets are retained until a separate reference audit.
     return slotDTO(db, slot);
   });
 

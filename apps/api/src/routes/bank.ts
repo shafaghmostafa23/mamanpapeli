@@ -353,32 +353,20 @@ export function readDescRows(rows: string[][]) {
   return { items, errors };
 }
 
-/**
- * Removes questions from the database for good, with their figure / formula pictures.
- * Finished exams keep their scores (stored on the exam) and lose only those items; exams still in
- * progress that used one of them are removed, since they can no longer be completed as built.
- */
+// Published media stays immutable. Reclaim only after an independent reference audit.
 export function deleteQuestions(db: DB, uploadsDir: string, ids: number[]) {
   const uniq = [...new Set(ids)];
-  const files = new Set<string>();
   let examsRemoved = 0;
   let deleted = 0;
   db.transaction(() => {
     for (let i = 0; i < uniq.length; i += 400) {
       const part = uniq.slice(i, i + 400);
       const ph = part.map(() => '?').join(',');
-      for (const r of db.prepare(`SELECT figure, text, options FROM questions WHERE id IN (${ph})`).all(...part) as { figure: string | null; text: string; options: string }[]) {
-        if (r.figure?.startsWith('figures/')) files.add(r.figure);
-        for (const m of (r.text + r.options).matchAll(/\[\[img:(figures\/[^|\]]+)\|/g)) files.add(m[1]!);
-      }
       examsRemoved += db.prepare(`DELETE FROM exams WHERE status != 'finished' AND id IN (SELECT exam_id FROM exam_items WHERE question_id IN (${ph}))`).run(...part).changes as number;
       db.prepare(`DELETE FROM exam_items WHERE question_id IN (${ph})`).run(...part);
       deleted += db.prepare(`DELETE FROM questions WHERE id IN (${ph})`).run(...part).changes as number;
     }
   })();
-  // pictures no other question uses
-  const still = db.prepare("SELECT 1 FROM questions WHERE figure = ? OR text LIKE ? OR options LIKE ? LIMIT 1");
-  for (const f of files) if (!still.get(f, '%' + f + '%', '%' + f + '%')) removeUpload(uploadsDir, f);
   return { deleted, examsRemoved };
 }
 
@@ -507,7 +495,6 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
       `UPDATE questions SET grade=?, lesson_id=?, chapter_id=?, topic_id=?, text=?, statements=?, options=?, cols=?, answer=?, explanation=?, figure=?, source=?, year=?, difficulty=?, kind=?, answer_text=?, seconds=?, years=? WHERE id=?`,
     ).run(b.grade, lid, b.chapterId ?? null, b.topicId ?? null, b.text.trim(), JSON.stringify(b.statements.filter(Boolean)), k.options, b.cols ?? null, k.answer, b.explanation?.trim() || null, b.figure ?? null, normSource(b.source), yearsIn(b)[0] ?? null, normDifficulty(b.difficulty), k.kind, k.answerText, k.seconds, JSON.stringify(yearsIn(b)), id);
     rememberMeta(db, b.source, yearsIn(b));
-    if (old.figure && old.figure !== b.figure && old.figure.startsWith('figures/')) removeUpload(uploadsDir, old.figure);
     return adminQuestionDTO(db.prepare(`${Q_SELECT} WHERE q.id = ?`).get(id) as QuestionRow);
   });
   /** Deletes questions for good (rows and their pictures). See deleteQuestions for exams that used them. */

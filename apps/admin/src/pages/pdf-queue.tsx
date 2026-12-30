@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { fa } from '@mp/shared';
-import { ApiError, del, fileUrl, get, post } from '../api';
+import { openDocument, ApiError, del, fileUrl, get, post } from '../api';
 import { linkBtn } from '../ui';
 
 export interface JobStatus {
@@ -159,7 +159,7 @@ function FileRow({job:f,openFile,refresh}:{job:Recent;openFile:(item:Recent)=>vo
       {f.status==='cancelling' && <small>بعد از توقف، می‌توانی فایل را از «بسته‌شده» حذف کنی.</small>}
       <div style={{...row,gap:6}}>
         {open && f.status!=='cancelling' && <button type="button" style={pending ? primary : neutral} onClick={()=>openFile(f)}>{open}</button>}
-        {url && <a href={url} target="_blank" rel="noopener noreferrer" style={{...button,textDecoration:'none'}}>مشاهده PDF ↗</a>}
+        {url && <a onClick={e=>void openDocument(e,url)} href={url} target="_blank" rel="noopener noreferrer" style={{...button,textDecoration:'none'}}>مشاهده PDF ↗</a>}
         {pending && <button type="button" style={neutral} onClick={()=>setAction('reject')}>رد فایل</button>}
         {removable && <button type="button" style={{...button,color:'#992538',marginInlineStart:'auto'}} onClick={()=>setAction('delete')}>حذف دائمی</button>}
       </div>

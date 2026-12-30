@@ -116,6 +116,13 @@ test('PDF inbox handles old files, rejects without publishing and purges only un
   const page='pdf-pages/'+old+'/a.jpg';
   const crop='figures/crop.png', shared='figures/shared.png', sharedPdf='figures/also-used.jpg';
   for(const rel of [pdf,page,crop,shared,sharedPdf]) write(rel);
+  for(const key of [pdf,page]){
+    const url='/uploads/'+key;
+    assert.equal((await app.inject(url)).statusCode,401);
+    const r=await app.inject({url,headers:{authorization:'Bearer '+auth.json().token,range:'bytes=0-1'}});
+    assert.equal(r.statusCode,206);
+    assert.match(String(r.headers['cache-control']),/no-store/);
+  }
   for(const rel of [crop,shared,sharedPdf]) db.prepare('INSERT INTO pdf_crops VALUES (?,?,1,0,0,1,1)').run(rel,old);
   db.prepare('UPDATE pdf_imports SET items=? WHERE id=?').run(JSON.stringify([{figure:sharedPdf}]),locked);
   db.prepare('UPDATE questions SET explanation=? WHERE id=(SELECT min(id) FROM questions)').run('[[img:'+shared+'|40|20]]');
