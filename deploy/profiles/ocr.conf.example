@@ -1,0 +1,8 @@
+[Service]
+CPUQuota=100%
+CPUWeight=10
+Nice=12
+MemoryHigh=900M
+MemoryMax=1200M
+TasksMax=48
+Environment=OMP_THREAD_LIMIT=1

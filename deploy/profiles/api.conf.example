@@ -1,0 +1,4 @@
+[Service]
+CPUWeight=200
+MemoryHigh=1500M
+MemoryMax=2G

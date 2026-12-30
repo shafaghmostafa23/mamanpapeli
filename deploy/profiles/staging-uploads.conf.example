@@ -1,0 +1,4 @@
+[Service]
+CPUQuota=25%
+CPUWeight=10
+MemoryMax=384M

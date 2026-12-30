@@ -1,0 +1,4 @@
+[Service]
+CPUQuota=50%
+CPUWeight=20
+MemoryMax=768M
