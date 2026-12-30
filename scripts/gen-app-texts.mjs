@@ -5,7 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-const require = createRequire(import.meta.url);
+const require = createRequire(new URL('../apps/api/package.json', import.meta.url));
 const ts = require('typescript');
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -96,6 +96,7 @@ for (const file of files) {
   visit(sf);
 }
 
+for (const key of ["(برای خودت)", "هدفت از این آزمون چیه؟ یه جمله کافیه."]) add("builder", key); // legacy custom text keys
 const pages = PAGES.map(([id, name, screen]) => ({ id, name, screen }));
 const texts = [];
 for (const [id] of PAGES) for (const t of [...(seen.get(id) ?? [])].sort((a, b) => a.localeCompare(b, 'fa'))) texts.push({ page: id, text: t });

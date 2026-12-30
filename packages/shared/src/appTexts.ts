@@ -134,11 +134,47 @@ export const APP_TEXTS: { page: string; text: string }[] = [
  },
  {
   "page": "auth",
+  "text": "(تلگرام: @"
+ },
+ {
+  "page": "auth",
   "text": "۰۹۱۲۳۴۵۶۷۸۹"
  },
  {
   "page": "auth",
+  "text": "ادامه"
+ },
+ {
+  "page": "auth",
+  "text": "ارسال درخواست"
+ },
+ {
+  "page": "auth",
+  "text": "از «ورود» با شماره و رمزت وارد شو."
+ },
+ {
+  "page": "auth",
+  "text": "اسم و شماره‌ات رو بفرست؛ وقتی تیم مامان پاپلی تأیید کرد، با همین شماره وارد می‌شی."
+ },
+ {
+  "page": "auth",
+  "text": "اگه فکر می‌کنی اشتباه شده، به پشتیبانی پیام بده"
+ },
+ {
+  "page": "auth",
   "text": "انتخاب روز، ماه و سال"
+ },
+ {
+  "page": "auth",
+  "text": "اول با همین شماره درخواست عضویت بفرست."
+ },
+ {
+  "page": "auth",
+  "text": "این شماره هنوز ثبت نشده"
+ },
+ {
+  "page": "auth",
+  "text": "با این شماره قبلاً ثبت‌نام کردی"
  },
  {
   "page": "auth",
@@ -174,6 +210,10 @@ export const APP_TEXTS: { page: string; text: string }[] = [
  },
  {
   "page": "auth",
+  "text": "ثبت‌نامت رو کامل کن"
+ },
+ {
+  "page": "auth",
   "text": "چند تا اطلاعات ساده و آماده‌ای."
  },
  {
@@ -190,7 +230,31 @@ export const APP_TEXTS: { page: string; text: string }[] = [
  },
  {
   "page": "auth",
+  "text": "درخواست عضویت"
+ },
+ {
+  "page": "auth",
+  "text": "درخواست عضویت با همین شماره"
+ },
+ {
+  "page": "auth",
+  "text": "درخواستت تأیید نشد"
+ },
+ {
+  "page": "auth",
+  "text": "درخواستت ثبت شد"
+ },
+ {
+  "page": "auth",
+  "text": "درخواستت ثبت شده و هنوز تأیید نشده. وقتی تأیید شد، همین‌جا با شماره‌ات وارد شو و رمزت رو بساز."
+ },
+ {
+  "page": "auth",
   "text": "رشته"
+ },
+ {
+  "page": "auth",
+  "text": "رفتن به ورود"
  },
  {
   "page": "auth",
@@ -214,6 +278,10 @@ export const APP_TEXTS: { page: string; text: string }[] = [
  },
  {
   "page": "auth",
+  "text": "ساخت حساب"
+ },
+ {
+  "page": "auth",
   "text": "شماره باید ۱۱ رقم باشه و با ۰۹ شروع بشه."
  },
  {
@@ -223,6 +291,14 @@ export const APP_TEXTS: { page: string; text: string }[] = [
  {
   "page": "auth",
   "text": "شماره موبایل رو وارد کن."
+ },
+ {
+  "page": "auth",
+  "text": "شماره موبایلت رو بزن."
+ },
+ {
+  "page": "auth",
+  "text": "شماره‌ات تأیید شده؛ رمز و چند تا اطلاعات ساده و تمومه."
  },
  {
   "page": "auth",
@@ -247,6 +323,18 @@ export const APP_TEXTS: { page: string; text: string }[] = [
  {
   "page": "auth",
   "text": "ورود"
+ },
+ {
+  "page": "auth",
+  "text": "وقتی تیم مامان پاپلی تأییدت کرد، از «ورود» با همین شماره وارد شو و رمزت رو بساز."
+ },
+ {
+  "page": "auth",
+  "text": "هنوز منتظر تأییدی"
+ },
+ {
+  "page": "auth",
+  "text": "یه رمز عبور برای خودت بساز"
  },
  {
   "page": "auth",
@@ -407,6 +495,10 @@ export const APP_TEXTS: { page: string; text: string }[] = [
  {
   "page": "exams",
   "text": "هنوز آزمونی نساختی. اولین آزمونت رو از کارت بالا بساز."
+ },
+ {
+  "page": "builder",
+  "text": "(اختیاری · برای خودت)"
  },
  {
   "page": "builder",

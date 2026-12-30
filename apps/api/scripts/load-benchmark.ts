@@ -82,7 +82,7 @@ try {
   await batch('config',configs());
   lag.enable();
   const files=process.argv[2] ? uploads(process.argv[2]) : Promise.resolve();
-  const logins=batch('login',students.map(phone=>()=>app.inject({method:'POST',url:'/api/v1/auth/login',payload:{phone,password:DEMO_PASSWORD}})));
+  const logins=batch('login',students.slice(0,Number(process.env.BENCH_LOGINS || 1000)).map(phone=>()=>app.inject({method:'POST',url:'/api/v1/auth/login',payload:{phone,password:DEMO_PASSWORD}})));
   const start=performance.now();
   await new Promise(r=>setTimeout(r,100));
   console.log({probeStartDelayMs:Math.round(performance.now()-start-100)});
