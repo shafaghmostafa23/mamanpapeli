@@ -39,7 +39,7 @@ import { extractPdf, type ExtractedQuestion } from '../pdf.ts';
 import type { Config } from '../core.ts';
 import { engineOf, getOcrSettings } from '../ocr/config.ts';
 import { parsePageList, rememberCrop, type ImportItem, type ImportMeta } from '../ocr/jobs.ts';
-import { bankKeys, normKey, suggestChapters } from '../ocr/lessons.ts';
+import { descriptiveKey, descriptiveKeys, duplicates, suggestChapters } from '../ocr/lessons.ts';
 import { pageCount, pageSize, renderPage, PopplerMissing } from '../ocr/poppler.ts';
 
 const optionSchema = z.union([z.string(), z.tuple([z.string(), z.string()])]);
@@ -729,12 +729,11 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     const label = (x: { num?: number | null }, i: number) => 'سؤال ' + fa(x.num ?? i + 1);
     const empty = b.items.map((x, i) => (!x.text.trim() ? label(x, i) + ' متن نداره' : !x.answer.trim() ? label(x, i) + ' جواب نداره' : null)).filter(Boolean);
     if (empty.length) throw bad(empty.slice(0, 6).join('، ') + (empty.length > 6 ? ' و …' : '') + '.');
-    const bank = bankKeys(db);
+    const bank = descriptiveKeys(db);
     const seen = new Map<string, string>();
     const dups: string[] = [];
     b.items.forEach((x, i) => {
-      const k = normKey(x.text, []);
-      if (k.length <= 8) return;
+      const k = descriptiveKey(x.text, x.answer);
       if (bank.has(k)) dups.push(`${label(x, i)} (قبلاً در بانک)`);
       else if (seen.has(k)) dups.push(`${label(x, i)} (همون ${seen.get(k)})`);
       else seen.set(k, label(x, i));
@@ -1215,19 +1214,15 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     return importDTO(id);
   });
 
-  function importDTO(id: number) {
+  async function importDTO(id: number) {
     const r = db.prepare('SELECT id,file,status,items,meta,error FROM pdf_imports WHERE id = ?').get(id) as { id: number; file: string; status: string; items: string; meta: string; error: string | null } | undefined;
     if (!r) throw notFound();
     const meta = j<ImportMeta>(r.meta, { grade: '', lesson: '', pages: [] });
     const items = r.status === 'processing' ? [] : j<ImportItem[]>(r.items, []);
     // duplicates: against the bank and inside this file
-    const bank = items.length ? bankKeys(db) : new Map<string, number>();
-    const seen = new Map<string, number>();
+    const matches = await duplicates(db, uploadsDir, items);
     const sugg = items.length ? suggestChapters(db, items) : [];
     const out = items.map((q, i) => {
-      const k = normKey(q.text, q.options);
-      const dupInFile = seen.has(k) ? seen.get(k)! : null;
-      if (!seen.has(k)) seen.set(k, q.srcNum ?? i + 1);
       return {
         ...q,
         num: q.srcNum ?? i + 1,
@@ -1236,8 +1231,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
         hasFormula: q.hasFormula ?? false,
         figureUrl: q.figure ? '/uploads/' + q.figure : null,
         srcImageUrl: q.srcImage ? '/uploads/' + q.srcImage : null,
-        dupOf: k.length > 8 ? (bank.get(k) ?? null) : null,
-        dupInFile,
+        ...matches[i]!,
         suggestion: sugg[i] ?? null,
       };
     });
@@ -1328,7 +1322,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
   });
 
   /** Step 3: commit the reviewed questions. Blocked while any is incomplete, unanswered or a duplicate. */
-  app.post('/pdf-imports/:id/commit', async (req) => {
+  for (const action of ['check', 'commit']) app.post('/pdf-imports/:id/' + action, async (req) => {
     full(req);
     const id = Number((req.params as { id: string }).id);
     const imp = db.prepare("SELECT * FROM pdf_imports WHERE id = ? AND created_by = ? AND status = 'extracted'").get(id,req.staff!.id) as { id: number } | undefined;
@@ -1347,6 +1341,7 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
         ),
       })
       .parse(req.body);
+    if (action === 'check') return { matches: await duplicates(db, uploadsDir, b.items) };
     if (!b.items.length) throw bad('سؤالی انتخاب نشده');
     const known = new Set(getSetting(db, 'taxonomy').fields);
     const badField = b.items.flatMap((x) => x.fields ?? []).find((f) => !known.has(f));
@@ -1359,18 +1354,24 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
       if (!x.text.trim() || x.options.length !== 4 || x.options.some((o) => (Array.isArray(o) ? !o[0]?.trim() || !o[1]?.trim() : !o.trim())))
         throw bad(`${label(x, i)} متن یا چهار گزینه‌ی کامل نداره.`);
     });
-    const bank = bankKeys(db);
-    const seen = new Map<string, string>();
+    // Image reads yield to other requests. Recheck if another writer committed while we waited.
+    const snapshot = () => (db.prepare('SELECT total_changes() n').get() as {n:number}).n;
+    let before = snapshot();
+    let matches = await duplicates(db, uploadsDir, b.items);
+    if (snapshot() !== before) {
+      before = snapshot();
+      matches = await duplicates(db, uploadsDir, b.items);
+      if (snapshot() !== before) throw bad('اطلاعات تغییر کرد. لطفاً دوباره تأیید کن.');
+    }
     const dups: string[] = [];
-    b.items.forEach((x, i) => {
-      const k = normKey(x.text, x.options);
-      if (k.length <= 8) return;
-      if (bank.has(k)) dups.push(`${label(x, i)} (قبلاً در بانک با شناسه‌ی ${fa(bank.get(k)!)})`);
-      else if (seen.has(k)) dups.push(`${label(x, i)} (همون ${seen.get(k)})`);
-      else seen.set(k, label(x, i));
+    matches.forEach(({ dupOf, dupInFile }, i) => {
+      const name = label(b.items[i]!, i);
+      if (dupOf != null) dups.push(name + ' (قبلاً در بانک با شناسه‌ی ' + fa(dupOf) + ')');
+      else if (dupInFile != null) dups.push(name + ' (همون سؤال ' + fa(dupInFile) + ')');
     });
     if (dups.length) throw bad('سؤال تکراری: ' + dups.slice(0, 6).join('، ') + (dups.length > 6 ? ' و …' : '') + '. تکراری‌ها رو از انتخاب دربیار.');
     const n = db.transaction(() => {
+      if (!db.prepare("SELECT 1 FROM pdf_imports WHERE id=? AND created_by=? AND status='extracted'").get(id, req.staff!.id)) throw notFound();
       const ids = b.items.map((q, i) => {
         const lid = lessonId(db, q.lesson);
         if (!lid || !(GRADES as readonly string[]).includes(q.grade)) throw bad(`درس یا مقطع ${label(q, i)} معتبر نیست.`);

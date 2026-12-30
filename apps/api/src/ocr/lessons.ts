@@ -1,6 +1,9 @@
 // Review helpers for imported questions: lesson/grade from a printed heading, chapter/topic
 // suggestions from questions already in the bank, and duplicate detection.
-import { GRADES, plainText, type OptionValue } from '@mp/shared';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import path from 'node:path';
+import { GRADES, imgTokens, plainText, type OptionValue } from '@mp/shared';
 import type { DB } from '../db.ts';
 import { j } from '../db.ts';
 
@@ -27,29 +30,108 @@ export function lessonFromHeading(heading: string, lessons: string[]): { lesson:
 
 // ---------- duplicates ----------
 
-/** Text reduced to what identifies a question: no spaces, punctuation, pictures or letter variants. */
-export function normKey(text: string, options: OptionValue[]): string {
-  const n = (s: string) =>
-    plainText(s, '')
-      .replace(/ي|ى/g, 'ی')
-      .replace(/ك/g, 'ک')
-      .replace(/[ة]/g, 'ه')
-      .replace(/[۰-۹]/g, (d) => String(FA.indexOf(d)))
-      .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
-      .replace(/[\s‌‏‎ـ.,،؛:;!?؟«»"'()[\]{}\-–—_/\\]+/g, '')
-      .toLowerCase();
-  return n(text) + '|' + options.map((o) => n(Array.isArray(o) ? o.join('/') : o)).join('|');
+// Compare the actual question, never its source page, OCR metadata or upload name.
+type Content = {
+  text: string; statements?: string[]; options: OptionValue[]; figure?: string | null;
+  answer: number | null; explanation?: string | null; srcNum?: number | null; num?: number | null;
+};
+function normalize(s: string) {
+  return s.normalize('NFC').replace(/[يى]/g, 'ی').replace(/ك/g, 'ک')
+    .replace(/[۰-۹٠-٩]/g, d => String(d.charCodeAt(0) & 15))
+    .replace(/[\s‌‏‎ـ]+/g, '').replace(/[؟?]$/, '');
 }
 
-/** Map of normKey → id for every question in the bank. */
-export function bankKeys(db: DB): Map<string, number> {
-  const m = new Map<string, number>();
-  for (const r of db.prepare('SELECT id, text, options FROM questions').all() as { id: number; text: string; options: string }[]) {
-    const k = normKey(r.text, j<OptionValue[]>(r.options, []));
-    if (k.length > 8 && !m.has(k)) m.set(k, r.id);
-  }
-  return m;
+export function normKey(q: Content, image: (file: string) => string = file => file) {
+  // Keep image positions and option boundaries. Display sizes do not change identity.
+  const part = (s: string) => {
+    const pieces: string[] = [];
+    let start = 0;
+    for (const token of imgTokens(s)) {
+      pieces.push(normalize(s.slice(start, token.index)), image(token.path));
+      start = token.index + token.token.length;
+    }
+    return [...pieces, normalize(s.slice(start))];
+  };
+  return JSON.stringify([part(q.text), (q.statements ?? []).filter(s => s.trim()).map(part),
+    q.options.map(o => part(Array.isArray(o) ? o.join('/') : o)), q.figure ? image(q.figure) : null,
+    part(q.explanation ?? ''), q.answer]);
 }
+
+export const descriptiveKey = (text: string, answer: string) => JSON.stringify([normalize(text), normalize(answer)]);
+
+export function descriptiveKeys(db: DB) {
+  const keys = new Map<string, number>();
+  for (const r of db.prepare("SELECT id,text,answer_text FROM questions WHERE kind='desc'").all() as {id:number;text:string;answer_text:string}[]) {
+    keys.set(descriptiveKey(r.text, r.answer_text ?? ''), r.id);
+  }
+  return keys;
+}
+
+type Row = Omit<Content, 'options' | 'statements'> & { id: number; options: string; statements: string };
+export async function duplicates(db: DB, dir: string, items: Content[]) {
+  if (!items.length) return [];
+  // Only inspect image bytes for otherwise matching questions. Never scan the uploads directory.
+  const stem = (text: string) => normalize(plainText(text, '□'));
+  const stems = new Set(items.map(x => stem(x.text)));
+  const shape = (q: Content) => normKey({ ...q, answer: null }, () => '*');
+  const shapes = items.map(shape);
+  const wanted = new Set(shapes);
+  const candidates: (Content & {id: number})[] = [];
+  const repeated = new Set<string>();
+  const seen = new Set<string>();
+  for (const k of shapes) {
+    if (seen.has(k)) repeated.add(k);
+    seen.add(k);
+  }
+  const detail = db.prepare('SELECT id,text,statements,options,figure,answer,explanation FROM questions WHERE id=?');
+  const sql = "SELECT id,text FROM questions WHERE kind='mcq' ORDER BY id";
+  for (const entry of db.prepare(sql).all() as {id: number; text: string}[]) {
+    if (!stems.has(stem(entry.text))) continue;
+    const row = detail.get(entry.id) as Row;
+    const q = { ...row, statements: j<string[]>(row.statements, []), options: j<OptionValue[]>(row.options, []) };
+    const k = shape(q);
+    if (wanted.has(k)) {
+      candidates.push(q);
+      repeated.add(k);
+    }
+  }
+  const files = new Set<string>();
+  const collect = (file: string) => { files.add(file); return file; };
+  candidates.forEach(q => normKey(q, collect));
+  items.forEach((q,i) => { if (repeated.has(shapes[i]!)) normKey(q, collect); });
+  const digests = new Map<string,string>();
+  const queue = files.values();
+  async function worker() {
+    for (const file of queue) {
+      if (!/^(figures|formulas|sample)\/[\w-]+\.(png|jpe?g|webp|svg)$/i.test(file)) continue;
+      try {
+        const hash = createHash('sha256');
+        for await (const chunk of createReadStream(path.join(dir, file))) hash.update(chunk);
+        digests.set(file, hash.digest('hex'));
+      } catch {
+        // Missing files with different paths are never evidence of a match.
+      }
+    }
+  }
+  if (files.size) await Promise.all([worker(), worker(), worker(), worker()]);
+  const image = (file: string) => digests.get(file) ?? 'path:' + file;
+  const bank = new Map<string, number>();
+  const possible = new Map<string, number>();
+  const local = new Map<string, number>();
+  for (const q of candidates) {
+    bank.set(normKey(q, image), q.id);
+    possible.set(normKey({ ...q, answer: null }, image), q.id);
+  }
+  return items.map((q, i) => {
+    const k = normKey(q, image);
+    const pending = q.answer == null;
+    const dupInFile = pending ? null : local.get(k) ?? null;
+    if (!pending && dupInFile == null) local.set(k, q.srcNum ?? q.num ?? i + 1);
+    return { dupOf: pending ? null : bank.get(k) ?? null, dupInFile,
+      possibleDup: pending ? possible.get(k) ?? null : null };
+  });
+}
+
 
 // ---------- chapter / topic suggestions ----------
 

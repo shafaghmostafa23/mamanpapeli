@@ -93,7 +93,7 @@ export function QPreview({ q, mark }: { q: { grade: string; lesson: string; text
           {q.statements.map((t, i) => (
             <div key={i} style={{ display: 'flex', gap: 6, fontSize: 12, lineHeight: 1.8 }}>
               <b style={{ color: '#7B52B0' }}>{STATEMENT_LABELS[i]})</b>
-              <span>{t}</span>
+              <span style={{ minWidth: 0 }}><RichStem text={t} /></span>
             </div>
           ))}
         </div>

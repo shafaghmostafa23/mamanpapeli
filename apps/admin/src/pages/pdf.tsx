@@ -20,7 +20,7 @@ interface Suggestion { chapterId: number; topicId: number | null; score: number 
 interface ApiItem {
   num: number; page: number; grade: string; lesson: string; text: string; statements: string[]; options: OptionValue[]; cols: number | null;
   figure: string | null; figureUrl: string | null; srcImageUrl: string | null; answer: number | null; explanation: string; warnings: string[];
-  hasImage: boolean; hasFormula: boolean; heading?: string | null; source?: string | null; year?: string | null; years?: string[]; fields?: string[]; dupOf: number | null; dupInFile: number | null; suggestion: Suggestion | null;
+  hasImage: boolean; hasFormula: boolean; heading?: string | null; source?: string | null; year?: string | null; years?: string[]; fields?: string[]; possibleDup?: number | null; dupOf: number | null; dupInFile: number | null; suggestion: Suggestion | null;
 }
 interface Item extends ApiItem { inc: boolean; chapterId: number | null; topicId: number | null; difficulty: string; suggested: boolean; fields: string[] }
 interface PageState { page: number; status: 'waiting' | 'done' | 'failed'; source?: 'text' | 'ocr'; ms?: number; chars?: number; error?: string; imageUrl: string | null }
@@ -192,7 +192,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
     if (!f || id == null) return;
     try {
       const r = await upload<{ file: string; matched: number; missing: number; missingNums?: number[]; errors: ImportRowError[]; keys: Record<number, { k: number; exp: string }> }>(`/pdf-imports/${id}/key`, f);
-      setItems((xs) => xs.map((q) => (r.keys[q.num] ? { ...q, answer: r.keys[q.num]!.k, explanation: r.keys[q.num]!.exp || q.explanation } : q)));
+      setItems((xs) => xs.map((q) => (r.keys[q.num] ? { ...q, dupOf: null, dupInFile: null, possibleDup: null, answer: r.keys[q.num]!.k, explanation: r.keys[q.num]!.exp || q.explanation } : q)));
       setKr(r);
       setErr(null);
     } catch (x) {
@@ -215,7 +215,13 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
       setErr(x instanceof ApiError ? x.message : 'شکل بارگذاری نشد.');
     }
   };
-  const upd = (i: number, o: Partial<Item>) => setItems((xs) => xs.map((x, j) => (j === i ? { ...x, ...o } : x)));
+  const upd = (i: number, o: Partial<Item>) => {
+    const changed = ['answer', 'explanation', 'text', 'statements', 'options', 'figure'].some(key => key in o);
+    setItems(xs => xs.map((x, j) => {
+      if (j === i) return changed ? { ...x, ...o, dupOf: null, dupInFile: null, possibleDup: null } : { ...x, ...o };
+      return (changed || o.inc === false) && x.dupInFile === xs[i]?.num ? { ...x, dupInFile: null } : x;
+    }));
+  };
 
   const inc = items.filter((x) => x.inc);
   const problems: Problem[] = inc.flatMap((q) => problemsOf(q, lessons).map((t) => ({ num: q.num, text: t })));
@@ -350,6 +356,35 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
     toast('مشخصات برای همه‌ی ' + fa(items.length) + ' سؤال این فایل ذخیره شد');
   };
 
+  // Compare only selected questions, using their edited content and the actual answer key.
+  const checkBody = step === 'final' && inc.length ? JSON.stringify(inc.map(({num, grade, lesson, text, statements, options, figure, answer, explanation}) =>
+    ({num, grade, lesson, text, statements, options, figure, answer, explanation}))) : '';
+  const [checked, setChecked] = useState('');
+  const checking = !!checkBody && checked !== checkBody;
+  useEffect(() => {
+    setChecked('');
+    if (!checkBody || id == null) return;
+    let stale = false;
+    const timer = setTimeout(async () => {
+      try {
+        const { matches } = await post<{ matches: Pick<ApiItem, 'dupOf' | 'dupInFile' | 'possibleDup'>[] }>(
+          '/pdf-imports/' + id + '/check', { items: JSON.parse(checkBody) });
+        if (stale) return;
+        setItems(xs => {
+          let i = 0;
+          return xs.map(x => x.inc ? { ...x, ...matches[i++] } : x);
+        });
+        setChecked(checkBody);
+      } catch {
+        if (!stale) {
+          setErr('بررسی تکراری‌ها انجام نشد. موقع ثبت دوباره بررسی می‌شود.');
+          setChecked(checkBody);
+        }
+      }
+    }, 250);
+    return () => { stale = true; clearTimeout(timer); };
+  }, [checkBody, id]);
+
   const commit = async () => {
     if (!inc.length || id == null) return;
     if (problems.length) return toast(fa(blocked.size) + ' سؤال انتخاب‌شده هنوز ایراد داره');
@@ -420,6 +455,9 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
           {q.dupOf != null && <a href={'#/bank/' + q.dupOf} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13, fontWeight: 700, color: '#922052' }}>مشاهدهٔ سؤال {fa(q.dupOf)} در بانک ↗</a>}
           {chips.map(([t, bg, fg]) => <span key={t} style={{ fontSize: 11, padding: '2px 8px', borderRadius: 7, background: bg, color: fg }}>{t}</span>)}
         </div>
+        {q.possibleDup != null && q.answer == null && <div style={{ fontSize: 13, color: '#765116' }}>
+          شبیه <a href={'#/bank/' + q.possibleDup} target="_blank" rel="noopener noreferrer">سؤال {fa(q.possibleDup)}</a> است. بعد از وارد کردن کلید، در مرحلهٔ نهایی بررسی می‌شود.
+        </div>}
         {probs.length && (final || q.dupOf != null || q.dupInFile != null) ? (
           <div style={{ fontSize: 12.5, color: '#9A2E48', background: 'rgba(154,46,72,.07)', borderRadius: 10, padding: '6px 10px', lineHeight: 1.8 }}>{probs.join(' · ')}</div>
         ) : !q.inc && (q.dupOf != null || q.dupInFile != null) ? (
@@ -793,7 +831,7 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '12px 14px', borderRadius: 14, background: problems.length ? 'rgba(154,46,72,.06)' : 'rgba(187,231,225,.35)' }}>
             <Icon name={problems.length ? 'error' : 'check_circle'} size={22} color={problems.length ? '#9A2E48' : '#2E8478'} />
             <span style={{ fontSize: 14, fontWeight: 700, flex: 1 }}>
-              {fa(inc.length)} سؤال انتخاب شده · {problems.length ? fa(blocked.size) + ' سؤال هنوز ایراد داره و تا رفع نشه تأیید ممکن نیست' : 'همه آماده‌ی ورود به بانک'}
+              {fa(inc.length)} سؤال انتخاب شده · {checking ? 'در حال بررسی تکراری‌ها…' : problems.length ? fa(blocked.size) + ' سؤال هنوز ایراد داره و تا رفع نشه تأیید ممکن نیست' : 'همه آماده‌ی ورود به بانک'}
             </span>
           </div>
           {problems.length ? (
@@ -810,8 +848,8 @@ export function PdfModal({ lessons, tree = [], fields = [], lessonFields = {}, q
           {err ? <div style={{ fontSize: 13, color: '#9A2E48', lineHeight: 1.8 }}>{err}</div> : null}
           <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', position: 'sticky', bottom: -22, background: '#fff', padding: '10px 0' }}>
             <button onClick={() => go('key')} style={btnGhost}>برگشت</button>
-            <button onClick={commit} disabled={busy || !inc.length || problems.length > 0} title={problems.length ? 'اول ایرادها رو برطرف کن' : undefined} style={{ ...btnPrimary, opacity: !busy && inc.length && !problems.length ? 1 : 0.45, cursor: problems.length ? 'not-allowed' : 'pointer' }}>
-              {busy ? 'در حال ثبت…' : inc.length ? 'تأیید و افزودن ' + fa(inc.length) + ' سؤال به بانک' : 'سؤالی انتخاب نشده'}
+            <button onClick={commit} disabled={busy || checking || !inc.length || problems.length > 0} title={problems.length ? 'اول ایرادها رو برطرف کن' : undefined} style={{ ...btnPrimary, opacity: !busy && inc.length && !problems.length ? 1 : 0.45, cursor: problems.length ? 'not-allowed' : 'pointer' }}>
+              {checking ? 'در حال بررسی…' : busy ? 'در حال ثبت…' : inc.length ? 'تأیید و افزودن ' + fa(inc.length) + ' سؤال به بانک' : 'سؤالی انتخاب نشده'}
             </button>
           </div>
         </div>

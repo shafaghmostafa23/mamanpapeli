@@ -56,11 +56,15 @@ test('lesson and grade from a printed heading', () => {
   assert.equal(lessonFromHeading('جغرافیا', LESSONS).lesson, null);
 });
 
-test('duplicate key ignores spacing, letter variants, digits and pictures', () => {
-  const a = normKey('كدام  گزينه درست است؟ [[img:figures/a.png|20|10]]', ['۱', '۲', ['۳', '۴'], 'د']);
-  const b = normKey('کدام گزینه‌ درست است', ['1', '2', '3/4', 'د']);
-  assert.equal(a, b);
-  assert.notEqual(a, normKey('کدام گزینه نادرست است', ['1', '2', '3/4', 'د']));
+test('duplicate key preserves statements, images, math, option order and answers', () => {
+  const q = { text: 'كدام  گزينه درست است؟', statements: ['اثر جهش', 'آب'], options: ['۱','۲','۳/۴','د'], answer: 0 };
+  const key = normKey(q);
+  assert.equal(key, normKey({ ...q, text: 'کدام گزینه‌ درست است', options: ['1','2',['۳','۴'],'د'] }));
+  for (const change of [{statements:['کم‌خونی','آب']}, {statements:['آب','اثر جهش']}, {options:['۲','۱','۳/۴','د']},
+    {options:['۱','۲','۳۴','د']}, {options:['۱','-۲','۳/۴','د']}, {answer:1}, {explanation:'توضیح'},
+    {figure:'figures/a.png'}, {text:q.text + ' [[img:figures/a.png|20|10]]'}]) {
+    assert.notEqual(key, normKey({...q, ...change}));
+  }
 });
 
 test('pictures inside text (shared helpers)', () => {
@@ -156,11 +160,20 @@ test('admin flow: import a text PDF with no OCR engine, stats, key, duplicates b
 
     // the same PDF again: every question is flagged and approval is refused
     const again = await run();
-    assert.equal(again.stats.duplicates, 3);
-    assert.ok(again.items.every((q: { dupOf: number | null }) => q.dupOf != null));
+    assert.equal(again.stats.duplicates, 0);
+    assert.ok(again.items.every((q: { possibleDup: number | null }) => q.possibleDup != null));
+    const reviewed = again.items.map((q: object, i: number) => ({...q, answer: i % 4}));
+    const check = await req('POST', '/pdf-imports/' + again.id + '/check', {items:reviewed}, owner);
+    assert.ok(check.body.matches.every((q: {dupOf: number | null}) => q.dupOf != null));
+    const changed = [{...reviewed[0], answer: 1}, {...reviewed[1], statements:['گزاره جدید']}, {...reviewed[2], options:['1','2','3','4']}];
+    const different = await req('POST', '/pdf-imports/' + again.id + '/check', {items:changed}, owner);
+    assert.ok(different.body.matches.every((q: {dupOf: number | null}) => q.dupOf == null));
     const dup = await req('POST', `/pdf-imports/${again.id}/commit`, { items: again.items.map((q: object) => ({ ...q, answer: 0 })) }, owner);
     assert.equal(dup.status, 400);
     assert.match(dup.body.message, /تکراری/);
+
+    const newQuestions = await req('POST', '/pdf-imports/' + again.id + '/commit', { items: changed }, owner);
+    assert.equal(newQuestions.body.created, 3, JSON.stringify(newQuestions.body));
 
     // live test without OCR: the text layer and the booklet summary
     const b = '----mpt';
