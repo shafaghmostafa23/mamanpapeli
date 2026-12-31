@@ -26,12 +26,27 @@ import { startQueue } from './ocr/queue.ts';
 export async function buildApp(db: DB, cfg: Config, opts: { logger?: boolean } = {}) {
   // only nginx on this machine is trusted for the visitor's address (X-Forwarded-For): the API listens on localhost
   const app = Fastify({ requestTimeout:limits.upload, genReqId:()=>randomUUID(),logController:new LogController({disableRequestLogging:true}), logger: opts.logger ?? false, bodyLimit: 2 * 1048576, trustProxy: ['127.0.0.1', '::1'] });
-  app.addHook('onRoute', route => {
-    if (!route.url.startsWith('/api/v1/')) return;
-    const upload = route.method === 'POST' && route.url.endsWith('/pdf-imports');
-    route.handlerTimeout ??= upload ? limits.upload : route.url.startsWith('/api/v1/admin/') ? limits.admin : limits.standard;
+  // IncomingMessage closes on normal body EOF. Keep work alive until the
+  // response finishes, the peer disconnects, or the operation exceeds its budget.
+  app.addHook('onRequest',(req,reply,done)=>{
+    const url=req.routeOptions.url;
+    if(!url?.startsWith('/api/v1/'))return done();
+    const upload=req.method==='POST' && url.endsWith('/pdf-imports');
+    const budget=upload?limits.upload:url.startsWith('/api/v1/admin/')?limits.admin:limits.standard;
+    const ctl=new AbortController();
+    const timeout=setTimeout(()=>{
+      if(reply.sent || reply.raw.writableEnded)return;
+      ctl.abort();
+      if(reply.raw.headersSent)reply.raw.destroy();
+      else reply.send(new HttpError(503,'deadline','زمان درخواست تمام شد. قبل از تکرار، وضعیت را بررسی کن.'));
+    },budget).unref();
+    reply.raw.once('finish',()=>clearTimeout(timeout));
+    reply.raw.once('close',()=>{
+      clearTimeout(timeout);
+      if(!reply.raw.writableFinished)ctl.abort();
+    });
+    jobScope.run(ctl.signal,done);
   });
-  app.addHook('onRequest',(req,_reply,done)=>jobScope.run(req.signal,done));
   registerPasswords(app);
   let timer:NodeJS.Timeout;
   const fill=()=>{

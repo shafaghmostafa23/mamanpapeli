@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {buildApp} from '../src/app.ts';
+import {openDb} from '../src/db.ts';
+import {loadConfig} from '../src/core.ts';
+import {seed} from '../src/seed.ts';
+
+test('real HTTP upload survives normal request EOF and queues intact PDF',async t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'mp-real-http-'));
+  const cfg=loadConfig({NODE_ENV:'test',OCR_EXTERNAL:'1',PDF_EXTRACTOR:'tesseract',UPLOADS_DIR:root,DB_FILE:':memory:'});
+  const db=openDb(cfg.dbFile);
+  await seed(db,cfg);
+  const app=await buildApp(db,cfg);
+  t.after(async()=>{await app.close();db.close();fs.rmSync(root,{recursive:true,force:true})});
+  const origin=await app.listen({host:'127.0.0.1',port:0});
+  const auth=app.jwt.sign({kind:'staff',id:1,v:0});
+  const bytes=fs.readFileSync(process.env.TEST_PDF||'test/fixtures/booklet.pdf');
+  const form=new FormData();
+  form.append('draft',JSON.stringify({grade:'یازدهم',lesson:'زیست‌شناسی',diff:'ساده',picks:['فیزیک@دوازدهم'],fields:['تجربی'],source:'قلم‌چی',years:['1402'],chapterId:'26',topicId:'319'}));
+  form.append('grade','دوازدهم');
+  form.append('lesson','فیزیک');
+  form.append('picks','["فیزیک@دوازدهم"]');
+  form.append('fields','["تجربی"]');
+  form.append('file',new Blob([bytes],{type:'application/pdf'}),'نمونه فیزیک (۱).pdf');
+  const response=await fetch(origin+'/api/v1/admin/pdf-imports',{method:'POST',headers:{authorization:'Bearer '+auth},body:form,signal:AbortSignal.timeout(45000)});
+  const result=await response.json() as {id:number;message?:string};
+  assert.equal(response.status,200,result.message);
+  const row=db.prepare("SELECT path, status,json_array_length(meta,'$.pages') pages FROM pdf_imports WHERE id=?").get(result.id) as {path:string;status:string;pages:number};
+  assert.equal(row.status,'queued');
+  assert.ok(row.pages>0);
+  assert.ok(bytes.equals(fs.readFileSync(path.join(root,row.path))));
+  console.log({http:response.status,pages:row.pages,bytes:bytes.length,identical:true});
+});
