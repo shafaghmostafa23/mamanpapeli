@@ -1,6 +1,22 @@
 # Stabilization on the upgraded host
 
-Branch feat/stabilization-4vcpu from 6c5ff8b. Release blocked pending acceptance. The profiles under deploy/profiles are examples only. No service changes, live load tests, data migration or removal. Do not use the existing staging union mount for testing. It includes production files. Use synthetic data and dedicated staging credentials.
+Branch feat/stabilization-4vcpu from 6c5ff8b. The initial lab notes below predate the owner-approved production rollout. Keep the old staging union mount out of isolated tests.
+
+## Production release and PDF upload incident
+
+Released e96d3c1 and then 2f61b1c. API memory limit 2 GiB, CPU weight 200, two password workers. One OCR dispatcher, 100% CPU and 1200 MiB. Local files remain authoritative. Replica activation and independent encrypted backups are separate from this deployment.
+
+The mixed isolated run with 1,000 logins in groups of ten and 20 admin uploads completed all exams and extractions. Total runtime fell from 115,928 to 75,874 ms. The p95 times in ms were login 1089 → 858, config 6 → 2, exam creation 40 → 32, progress 6 → 14, submission 4 → 14, review 2 → 3 and bank 6 → 6. A separate simultaneous burst from a shared IP admitted 98 of 1000 logins and returned 902 HTTP 429 responses. This is an outstanding capacity limitation. These isolated measurements do not establish live throughput.
+
+The first release coupled child-process cancellation to request stream close. A completed HTTP body could cancel pdfinfo and yield a false 400 before enqueueing. In-process injection missed it. The fix ties cancellation to an unfinished response disconnect or deadline. The same 1,158,094-byte five-page input went from HTTP 400 to 200, queued, identical bytes. Verified over loopback on the production host with isolated DB and uploads. Both local and HTTPS readiness passed. No sample questions were published.
+
+Run from apps/api with Node 22 and Poppler installed:
+
+```sh
+node --import tsx --test test/http-upload.test.ts
+```
+
+Set TEST_PDF to a local sample to repeat with other inputs. Check live POST status codes and queue progress separately. Before rollback drain requests, preserve the verified pre-hotfix SQLite snapshot and current writes, and restart only the API with a compatible build. Reverting to e96d3c1 reintroduces the upload fault. Never overwrite the live database with the snapshot.
 
 ## Capacity decision
 
