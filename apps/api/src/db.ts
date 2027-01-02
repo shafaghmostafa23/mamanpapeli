@@ -314,6 +314,7 @@ export function openDb(file: string, worker = false): DB {
   const driver = process.env.SQLITE_DRIVER ?? 'node';
   const db = driver === 'better' ? openBetter(file) : openNode(file);
   db.exec('PRAGMA busy_timeout = '+limits.lock);
+  db.exec('PRAGMA recursive_triggers = ON');
   if (worker) {
     db.exec('PRAGMA foreign_keys = ON');
     db.prepare('SELECT attempts FROM pdf_imports LIMIT 0').all();
@@ -321,6 +322,9 @@ export function openDb(file: string, worker = false): DB {
   }
   db.exec(SCHEMA);
   migrate(db);
+  // Defense in depth: no SQL DELETE from the question bank, including accidental app mutations.
+  db.exec(`CREATE TRIGGER IF NOT EXISTS protect_questions_delete BEFORE DELETE ON questions
+    BEGIN SELECT RAISE(ABORT, 'Permanent question deletion is disabled'); END;`);
   db.exec(`CREATE TRIGGER IF NOT EXISTS job_start AFTER INSERT ON pdf_imports BEGIN
      INSERT INTO job_event(job_id,status) VALUES(NEW.id,NEW.status);
    END;

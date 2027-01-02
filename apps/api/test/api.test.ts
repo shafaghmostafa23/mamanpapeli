@@ -412,45 +412,36 @@ test('weekly competition history: past weeks ranked, visible to the student and 
   assert.equal((await call('GET', '/admin/competition/history?group=g:9999', undefined, a)).status, 404);
 });
 
-test('deleting questions removes them from the database; finished exams keep their score', async () => {
+test('archive is reversible; hard delete is refused and historical exams retain their items', async () => {
   const owner = await login('09121234567', true);
   const st = await login('09123456789');
-  // a finished exam and one in progress, both using bank questions
-  const mk = async () => (await call('POST', '/exams', { name: 'حذف', goal: 'تست', grades: ['یازدهم'], lessons: ['زیست‌شناسی'], count: 5 }, st)).body;
+  const mk = async () => (await call('POST', '/exams', { name: 'بایگانی', goal: 'تست', grades: ['یازدهم'], lessons: ['زیست‌شناسی'], count: 5 }, st)).body;
   const done = await mk();
-  const doneQ = done.questions.map((q: { id: number }) => q.id) as number[];
   await call('POST', `/exams/${done.id}/submit`, { answers: [0, 1, 2, 3, 0], elapsed: 60 }, st);
   const running = await mk();
-  const victim = doneQ[1]!;
-  const runningUsesIt = running.questions.some((q: { id: number }) => q.id === victim);
-
-  const before = (DBX.prepare('SELECT c, w, b FROM exams WHERE id = ?').get(done.id) as object);
-  const r = await call('DELETE', '/admin/questions/' + victim, undefined, owner);
-  assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.equal(r.body.deleted, 1);
-  assert.equal((DBX.prepare('SELECT COUNT(*) n FROM questions WHERE id = ?').get(victim) as { n: number }).n, 0);
-  assert.equal((DBX.prepare('SELECT COUNT(*) n FROM exam_items WHERE question_id = ?').get(victim) as { n: number }).n, 0);
-  // the finished exam is still there with its score; review shows the other four with their answers
-  assert.deepEqual(DBX.prepare('SELECT c, w, b FROM exams WHERE id = ?').get(done.id), before);
-  const rv = (await call('GET', `/exams/${done.id}/session`, undefined, st)).body;
-  assert.equal(rv.questions.length, 4);
-  assert.deepEqual(rv.answers, [0, 2, 3, 0]);
-  if (runningUsesIt) assert.equal((DBX.prepare('SELECT COUNT(*) n FROM exams WHERE id = ?').get(running.id) as { n: number }).n, 0);
-
-  // bulk: chosen ids, and «everything this filter shows» guarded by the expected count
-  const two = (DBX.prepare("SELECT id FROM questions WHERE kind = 'mcq' LIMIT 2").all() as { id: number }[]).map((x) => x.id);
-  const b1 = await call('POST', '/admin/questions/delete', { ids: two }, owner);
-  assert.equal(b1.body.deleted, 2);
-  const lesson = (DBX.prepare('SELECT l.name FROM questions q JOIN lessons l ON l.id = q.lesson_id LIMIT 1').get() as { name: string }).name;
-  const n = (DBX.prepare('SELECT COUNT(*) n FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE l.name = ?').get(lesson) as { n: number }).n;
-  const wrong = await call('POST', '/admin/questions/delete', { all: true, expect: n + 1, filter: { lesson } }, owner);
-  assert.equal(wrong.status, 400);
-  const all = await call('POST', '/admin/questions/delete', { all: true, expect: n, filter: { lesson } }, owner);
-  assert.equal(all.body.deleted, n);
-  assert.equal((DBX.prepare('SELECT COUNT(*) n FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE l.name = ?').get(lesson) as { n: number }).n, 0);
-  // viewers can't delete
+  const id = done.questions[1].id as number;
+  const before = DBX.prepare('SELECT * FROM questions WHERE id = ?').get(id);
+  const items = DBX.prepare('SELECT * FROM exam_items WHERE question_id = ? ORDER BY exam_id,idx').all(id);
+  const score = DBX.prepare('SELECT c,w,b FROM exams WHERE id = ?').get(done.id);
+  assert.equal((await call('DELETE', '/admin/questions/' + id, undefined, owner)).status, 409);
+  assert.equal((await call('POST', '/admin/questions/delete', { all: true }, owner)).status, 409);
+  assert.throws(() => DBX.prepare('DELETE FROM questions WHERE id = ?').run(id), /Permanent question deletion is disabled/);
   const member = await login('09353334455', true);
-  assert.equal((await call('POST', '/admin/questions/delete', { ids: [1] }, member)).status, 403);
+  assert.equal((await call('POST', '/admin/questions/' + id + '/archive', {}, member)).status, 403);
+  assert.equal((await call('POST', '/admin/questions/' + id + '/archive', {}, owner)).status, 200);
+  assert.deepEqual(DBX.prepare('SELECT * FROM exam_items WHERE question_id = ? ORDER BY exam_id,idx').all(id), items);
+  assert.deepEqual(DBX.prepare('SELECT c,w,b FROM exams WHERE id = ?').get(done.id), score);
+  const active = await call('GET', '/admin/questions?questionId=' + id, undefined, owner);
+  assert.equal(active.body.total, 0);
+  const archived = await call('GET', '/admin/questions?archive=archived&questionId=' + id, undefined, owner);
+  assert.equal(archived.body.total, 1);
+  assert.equal((await call('GET', `/exams/${done.id}/session`, undefined, st)).body.questions.length, 5);
+  assert.equal((await call('GET', `/exams/${running.id}/session`, undefined, st)).body.questions.length, 5);
+  assert.ok(!(await mk()).questions.some((q: { id: number }) => q.id === id));
+  assert.equal((await call('POST', '/admin/questions/' + id + '/restore', {}, member)).status, 403);
+  assert.equal((await call('POST', '/admin/questions/' + id + '/restore', {}, owner)).status, 200);
+  assert.deepEqual(DBX.prepare('SELECT * FROM questions WHERE id = ?').get(id), before);
+  assert.equal((await call('GET', '/admin/questions?questionId=' + id, undefined, owner)).body.total, 1);
 });
 
 test('structure: Excel per field and for everything, order, move and delete', async () => {
@@ -494,13 +485,16 @@ test('structure: Excel per field and for everything, order, move and delete', as
   const topic = ch[2].topics[1];
   assert.equal((await call('POST', '/admin/structure/delete', { kind: 'topic', id: topic.id }, owner)).status, 200);
   assert.equal((await call('POST', '/admin/structure/delete', { kind: 'chapter', id: ch[0].id }, owner)).status, 200);
-  // a lesson goes with its questions
+  // a lesson with questions cannot be removed, even after archiving
   const lid = (DBX.prepare("SELECT id FROM lessons WHERE name = 'هنر'").get() as { id: number }).id;
   DBX.prepare("INSERT INTO questions(grade, lesson_id, text, options, answer) VALUES ('دهم', ?, 'سؤال هنر', '[\"a\",\"b\",\"c\",\"d\"]', 0)").run(lid);
   const dl = await call('POST', '/admin/structure/delete', { kind: 'lesson', name: 'هنر' }, owner);
-  assert.equal(dl.body.deleted, 1);
-  assert.ok(!(await tree()).lessons.includes('هنر'));
-  assert.equal((DBX.prepare('SELECT COUNT(*) n FROM questions WHERE lesson_id = ?').get(lid) as { n: number }).n, 0);
+  assert.equal(dl.status, 409);
+  assert.ok((await tree()).lessons.includes('هنر'));
+  const q = DBX.prepare('SELECT id FROM questions WHERE lesson_id = ?').get(lid) as { id: number };
+  assert.equal((await call('POST', '/admin/questions/' + q.id + '/archive', {}, owner)).status, 200);
+  assert.equal((await call('POST', '/admin/structure/delete', { kind: 'lesson', name: 'هنر' }, owner)).status, 409);
+  assert.equal((DBX.prepare('SELECT COUNT(*) n FROM questions WHERE lesson_id = ?').get(lid) as { n: number }).n, 1);
 });
 
 test('«ترکیبی» is built by the app: skipped on import, per-chapter combined in the builder', async () => {
@@ -601,15 +595,12 @@ test('lesson + grade: builder picks one grade, renames keep exams working, delet
   assert.equal(fr.status, 200);
   assert.equal((DBX.prepare("SELECT COUNT(*) n FROM students WHERE field = 'تجربی'").get() as { n: number }).n, 0);
 
-  // delete «زیست» from دهم only
-  const before11 = (DBX.prepare("SELECT COUNT(*) n FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE l.name = 'زیست' AND q.grade = 'یازدهم'").get() as { n: number }).n;
-  const d = await call('POST', '/admin/structure/delete', { kind: 'lesson', name: 'زیست', grade: 'دهم' }, owner);
-  assert.equal(d.status, 200, JSON.stringify(d.body));
-  assert.equal((DBX.prepare("SELECT COUNT(*) n FROM chapters c JOIN lessons l ON l.id = c.lesson_id WHERE l.name = 'زیست' AND c.grade = 'دهم'").get() as { n: number }).n, 0);
-  assert.equal((DBX.prepare("SELECT COUNT(*) n FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE l.name = 'زیست' AND q.grade = 'دهم'").get() as { n: number }).n, 0);
-  assert.equal((DBX.prepare("SELECT COUNT(*) n FROM questions q JOIN lessons l ON l.id = q.lesson_id WHERE l.name = 'زیست' AND q.grade = 'یازدهم'").get() as { n: number }).n, before11);
-  const av2 = (await call('POST', '/builder/availability', { grades: ['دهم', 'یازدهم'], lessons: [] }, st)).body;
-  assert.ok(!av2.lessonGrades['زیست']?.includes('دهم') && av2.lessonGrades['زیست'].includes('یازدهم'));
+  // A grade containing questions cannot be deleted; other grades and exams stay intact.
+  const before = DBX.prepare("SELECT COUNT(*) n FROM questions q JOIN lessons l ON l.id=q.lesson_id WHERE l.name='زیست'").get();
+  const grade = (DBX.prepare("SELECT q.grade FROM questions q JOIN lessons l ON l.id=q.lesson_id WHERE l.name='زیست' LIMIT 1").get() as { grade: string }).grade;
+  const d = await call('POST', '/admin/structure/delete', { kind: 'lesson', name: 'زیست', grade }, owner);
+  assert.equal(d.status, 409, JSON.stringify(d.body));
+  assert.deepEqual(DBX.prepare("SELECT COUNT(*) n FROM questions q JOIN lessons l ON l.id=q.lesson_id WHERE l.name='زیست'").get(), before);
 });
 
 test('formula editor: LaTeX (and \\ce chemistry) → stored SVG token; broken LaTeX is refused', async () => {

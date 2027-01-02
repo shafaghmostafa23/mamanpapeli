@@ -356,23 +356,7 @@ export function readDescRows(rows: string[][]) {
   return { items, errors };
 }
 
-// Published media stays immutable. Reclaim only after an independent reference audit.
-export function deleteQuestions(db: DB, uploadsDir: string, ids: number[]) {
-  const uniq = [...new Set(ids)];
-  let examsRemoved = 0;
-  let deleted = 0;
-  db.transaction(() => {
-    for (let i = 0; i < uniq.length; i += 400) {
-      const part = uniq.slice(i, i + 400);
-      const ph = part.map(() => '?').join(',');
-      examsRemoved += db.prepare(`DELETE FROM exams WHERE status != 'finished' AND id IN (SELECT exam_id FROM exam_items WHERE question_id IN (${ph}))`).run(...part).changes as number;
-      db.prepare(`DELETE FROM exam_items WHERE question_id IN (${ph})`).run(...part);
-      deleted += db.prepare(`DELETE FROM questions WHERE id IN (${ph})`).run(...part).changes as number;
-    }
-  })();
-  return { deleted, examsRemoved };
-}
-
+// Questions are archived, never physically removed; historical exam items and media stay intact.
 export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir, cfg }: { db: DB; uploadsDir: string; cfg: Config }) {
   const charge=admission();
   const { staff } = makeGuards(db);
@@ -412,12 +396,12 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     year: z.string().optional(), diff: z.string().optional(), days: z.string().optional(), from: z.string().optional(), to: z.string().optional(),
     questionId: z.string().trim().transform(v => v.replace(/^#\s*/, '').replace(/[۰-۹٠-٩]/g, d => String(d.charCodeAt(0) & 15)))
       .pipe(z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().positive().safe())).optional(),
-    q: z.string().optional(), kind: z.enum(['mcq', 'desc']).optional(), pdfImport: z.coerce.number().int().optional(),
+    q: z.string().optional(), kind: z.enum(['mcq', 'desc']).optional(), pdfImport: z.coerce.number().int().optional(), archive: z.enum(['active', 'archived']).optional(),
   });
-  /** WHERE clause for the bank list (also used by «delete everything this filter shows»). */
+  /** The archive is opt-in; regular bank searches and bulk metadata edits exclude archived questions. */
   const questionFilter = (q: z.infer<typeof filterSchema>) => {
     const list = (s?: string) => (s ? s.split(',').filter(Boolean) : []);
-    const where: string[] = [];
+    const where: string[] = [q.archive === 'archived' ? "q.status = 'archived'" : "q.status <> 'archived'"];
     const args: unknown[] = [];
     const inList = (col: string, vals: string[]) => {
       if (!vals.length) return;
@@ -474,13 +458,16 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     const q = filterSchema.extend({ order: z.enum(['asc', 'desc']).default('desc'), limit: z.coerce.number().int().min(1).max(200).default(15), offset: z.coerce.number().int().nonnegative().default(0) }).parse(req.query);
     const list = (s?: string) => (s ? s.split(',').filter(Boolean) : []);
     const { where: w, args } = questionFilter(q);
-    const total = !w ? (db.prepare("SELECT COUNT(*) n FROM questions").get() as { n: number }).n : (db.prepare(`SELECT COUNT(*) n FROM questions q JOIN lessons l ON l.id = q.lesson_id LEFT JOIN chapters c ON c.id = q.chapter_id ${w}`).get(...args) as { n: number }).n;
+    const onlyArchiveFilter = w === (q.archive === 'archived' ? "WHERE q.status = 'archived'" : "WHERE q.status <> 'archived'");
+    const total = (db.prepare(onlyArchiveFilter
+      ? `SELECT COUNT(*) n FROM questions q ${w}`
+      : `SELECT COUNT(*) n FROM questions q JOIN lessons l ON l.id = q.lesson_id LEFT JOIN chapters c ON c.id = q.chapter_id ${w}`).get(...args) as { n: number }).n;
     const rows = db
       .prepare(`${Q_SELECT.replace('SELECT q.*', 'SELECT q.*, (SELECT COUNT(*) FROM exam_items ei WHERE ei.question_id = q.id) usage')} ${w} ORDER BY q.id ${q.order === 'asc' ? 'ASC' : 'DESC'} LIMIT ? OFFSET ?`)
       .all(...args, q.limit, q.offset) as QuestionRow[];
     const chapters = (db.prepare(`SELECT DISTINCT c.name FROM chapters c JOIN lessons l ON l.id = c.lesson_id ${list(q.grade).length || list(q.lesson).length ? 'WHERE ' + [list(q.grade).length ? `c.grade IN (${list(q.grade).map(() => '?').join(',')})` : '', list(q.lesson).length ? `l.name IN (${list(q.lesson).map(() => '?').join(',')})` : ''].filter(Boolean).join(' AND ') : ''}`).all(...list(q.grade), ...list(q.lesson)) as { name: string }[]).map((r) => r.name);
     const sources = (db.prepare("SELECT DISTINCT source FROM questions WHERE source IS NOT NULL AND source != '' ORDER BY source").all() as { source: string }[]).map((r) => r.source);
-    return { total, items: rows.map(adminQuestionDTO), chapters, sources, bankTotal: (db.prepare('SELECT COUNT(*) n FROM questions').get() as { n: number }).n };
+    return { total, items: rows.map(adminQuestionDTO), chapters, sources, bankTotal: onlyArchiveFilter && q.archive !== 'archived' ? total : (db.prepare("SELECT COUNT(*) n FROM questions WHERE status <> 'archived'").get() as { n: number }).n };
   });
 
   app.post('/questions', async (req) => {
@@ -504,26 +491,35 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     rememberMeta(db, b.source, yearsIn(b));
     return adminQuestionDTO(db.prepare(`${Q_SELECT} WHERE q.id = ?`).get(id) as QuestionRow);
   });
-  /** Deletes questions for good (rows and their pictures). See deleteQuestions for exams that used them. */
+  // Fail closed for stale clients, including the former all-filter bulk delete.
   app.delete('/questions/:id', async (req) => {
     full(req);
-    const id = Number((req.params as { id: string }).id);
-    if (!db.prepare('SELECT 1 FROM questions WHERE id = ?').get(id)) throw notFound('سؤال پیدا نشد.');
-    return { ok: true, ...deleteQuestions(db, uploadsDir, [id]) };
+    throw new HttpError(409, 'question_delete_disabled', 'حذف دائمی سؤال غیرفعال است؛ از بایگانی استفاده کنید.');
   });
-  /** Bulk delete: chosen ids, or everything the given filter shows (all: true). */
   app.post('/questions/delete', async (req) => {
     full(req);
-    const b = z.object({ ids: z.array(z.number().int()).max(5000).optional(), all: z.boolean().optional(), filter: filterSchema.optional(), expect: z.number().int().optional() }).parse(req.body);
-    let ids: number[];
-    if (b.all) {
-      const { where, args } = questionFilter(b.filter ?? {});
-      ids = (db.prepare(`SELECT q.id FROM questions q JOIN lessons l ON l.id = q.lesson_id LEFT JOIN chapters c ON c.id = q.chapter_id ${where}`).all(...args) as { id: number }[]).map((r) => r.id);
-      // the admin confirmed a number: refuse if the filter now matches something else
-      if (b.expect != null && b.expect !== ids.length) throw bad(`تعداد سؤال‌های این فیلتر عوض شده (${fa(ids.length)}). صفحه رو تازه کن و دوباره امتحان کن.`);
-    } else ids = b.ids ?? [];
-    if (!ids.length) throw bad('سؤالی انتخاب نشده.');
-    return { ok: true, ...deleteQuestions(db, uploadsDir, ids) };
+    throw new HttpError(409, 'question_delete_disabled', 'حذف دائمی سؤال غیرفعال است؛ از بایگانی استفاده کنید.');
+  });
+
+  // One explicit question per request. No bulk/filter archive route.
+  const archiveQuestion = (id: number, archive: boolean) => db.transaction(() => {
+    const row = db.prepare('SELECT status FROM questions WHERE id = ?').get(id) as { status: string } | undefined;
+    if (!row) throw notFound('سؤال پیدا نشد.');
+    const next = archive ? 'archived' : 'approved';
+    if (row.status === next) return { ok: true, changed: false };
+    if (row.status !== (archive ? 'approved' : 'archived')) throw bad('وضعیت فعلی سؤال اجازه این عملیات را نمی‌دهد.');
+    db.prepare('UPDATE questions SET status = ? WHERE id = ?').run(next, id);
+    return { ok: true, changed: true };
+  })();
+  app.post('/questions/:id/archive', async req => {
+    full(req);
+    const { id } = z.object({ id: z.coerce.number().int().positive().safe() }).parse(req.params);
+    return archiveQuestion(id, true);
+  });
+  app.post('/questions/:id/restore', async req => {
+    full(req);
+    const { id } = z.object({ id: z.coerce.number().int().positive().safe() }).parse(req.params);
+    return archiveQuestion(id, false);
   });
 
   /** Source and / or years of many questions at once (selected ids, or everything a filter shows). */
@@ -865,8 +861,8 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     return { ok: true };
   });
   /**
-   * Deletes a lesson (with its chapters, topics and every question in it), a chapter (with its
-   * topics; its questions stay, without a chapter) or a topic (its questions stay, without a topic).
+   * Empty lessons can be removed; a lesson with any question, including archived ones, cannot be removed.
+   * Chapter and topic deletion retains question rows.
    */
   app.post('/structure/delete', async (req) => {
     full(req);
@@ -876,19 +872,23 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
       const lid = b.id ?? (b.name ? lessonId(db, b.name) : null);
       if (!lid) throw notFound('درس پیدا نشد.');
       if (!(GRADES as readonly string[]).includes(b.grade)) throw bad('مقطع معتبر نیست.');
-      const qids = (db.prepare('SELECT id FROM questions WHERE lesson_id = ? AND grade = ?').all(lid, b.grade) as { id: number }[]).map((r) => r.id);
-      const r = qids.length ? deleteQuestions(db, uploadsDir, qids) : { deleted: 0, examsRemoved: 0 };
-      const ch = db.prepare('DELETE FROM chapters WHERE lesson_id = ? AND grade = ?').run(lid, b.grade).changes;
-      return { ok: true, ...r, chapters: ch };
+      return db.transaction(() => {
+        if (db.prepare('SELECT 1 FROM questions WHERE lesson_id = ? AND grade = ? LIMIT 1').get(lid, b.grade))
+          throw new HttpError(409, 'lesson_contains_questions', 'این درس سؤال دارد؛ حتی سؤال‌های بایگانی‌شده باید حفظ شوند.');
+        const ch = db.prepare('DELETE FROM chapters WHERE lesson_id = ? AND grade = ?').run(lid, b.grade).changes;
+        return { ok: true, deleted: 0, chapters: ch };
+      })();
     }
     if (b.kind === 'lesson') {
       const lid = b.id ?? (b.name ? lessonId(db, b.name) : null);
       if (!lid) throw notFound('درس پیدا نشد.');
       if ((db.prepare('SELECT COUNT(*) n FROM lessons').get() as { n: number }).n <= 1) throw bad('حداقل یه درس باید بمونه.');
-      const qids = (db.prepare('SELECT id FROM questions WHERE lesson_id = ?').all(lid) as { id: number }[]).map((r) => r.id);
-      const r = qids.length ? deleteQuestions(db, uploadsDir, qids) : { deleted: 0, examsRemoved: 0 };
-      db.prepare('DELETE FROM lessons WHERE id = ?').run(lid);
-      return { ok: true, ...r };
+      return db.transaction(() => {
+        if (db.prepare('SELECT 1 FROM questions WHERE lesson_id = ? LIMIT 1').get(lid))
+          throw new HttpError(409, 'lesson_contains_questions', 'این درس سؤال دارد؛ حتی سؤال‌های بایگانی‌شده باید حفظ شوند.');
+        db.prepare('DELETE FROM lessons WHERE id = ?').run(lid);
+        return { ok: true, deleted: 0 };
+      })();
     }
     if (b.kind === 'chapter') {
       if (!b.id || !db.prepare('SELECT 1 FROM chapters WHERE id = ?').get(b.id)) throw notFound('فصل پیدا نشد.');

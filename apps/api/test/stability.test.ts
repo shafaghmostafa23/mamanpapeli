@@ -134,7 +134,8 @@ test('curriculum cache remains scoped and sees edits across DB connections',asyn
  assert.deepEqual(ids('arts'),[]);
  other.exec("UPDATE questions SET fields='[]'");
  assert.deepEqual(ids('arts'),[1]);
- other.exec("DELETE FROM questions");
+ assert.throws(()=>other.exec("DELETE FROM questions"),/Permanent question deletion is disabled/);
+ other.exec("UPDATE questions SET status='archived'");
  assert.deepEqual(ids('science'),[]);
 });
 
