@@ -458,13 +458,16 @@ export default async function bankRoutes(app: FastifyInstance, { db, uploadsDir,
     const q = filterSchema.extend({ order: z.enum(['asc', 'desc']).default('desc'), limit: z.coerce.number().int().min(1).max(200).default(15), offset: z.coerce.number().int().nonnegative().default(0) }).parse(req.query);
     const list = (s?: string) => (s ? s.split(',').filter(Boolean) : []);
     const { where: w, args } = questionFilter(q);
-    const total = !w ? (db.prepare("SELECT COUNT(*) n FROM questions").get() as { n: number }).n : (db.prepare(`SELECT COUNT(*) n FROM questions q JOIN lessons l ON l.id = q.lesson_id LEFT JOIN chapters c ON c.id = q.chapter_id ${w}`).get(...args) as { n: number }).n;
+    const onlyArchiveFilter = w === (q.archive === 'archived' ? "WHERE q.status = 'archived'" : "WHERE q.status <> 'archived'");
+    const total = (db.prepare(onlyArchiveFilter
+      ? `SELECT COUNT(*) n FROM questions q ${w}`
+      : `SELECT COUNT(*) n FROM questions q JOIN lessons l ON l.id = q.lesson_id LEFT JOIN chapters c ON c.id = q.chapter_id ${w}`).get(...args) as { n: number }).n;
     const rows = db
       .prepare(`${Q_SELECT.replace('SELECT q.*', 'SELECT q.*, (SELECT COUNT(*) FROM exam_items ei WHERE ei.question_id = q.id) usage')} ${w} ORDER BY q.id ${q.order === 'asc' ? 'ASC' : 'DESC'} LIMIT ? OFFSET ?`)
       .all(...args, q.limit, q.offset) as QuestionRow[];
     const chapters = (db.prepare(`SELECT DISTINCT c.name FROM chapters c JOIN lessons l ON l.id = c.lesson_id ${list(q.grade).length || list(q.lesson).length ? 'WHERE ' + [list(q.grade).length ? `c.grade IN (${list(q.grade).map(() => '?').join(',')})` : '', list(q.lesson).length ? `l.name IN (${list(q.lesson).map(() => '?').join(',')})` : ''].filter(Boolean).join(' AND ') : ''}`).all(...list(q.grade), ...list(q.lesson)) as { name: string }[]).map((r) => r.name);
     const sources = (db.prepare("SELECT DISTINCT source FROM questions WHERE source IS NOT NULL AND source != '' ORDER BY source").all() as { source: string }[]).map((r) => r.source);
-    return { total, items: rows.map(adminQuestionDTO), chapters, sources, bankTotal: (db.prepare("SELECT COUNT(*) n FROM questions WHERE status <> 'archived'").get() as { n: number }).n };
+    return { total, items: rows.map(adminQuestionDTO), chapters, sources, bankTotal: onlyArchiveFilter && q.archive !== 'archived' ? total : (db.prepare("SELECT COUNT(*) n FROM questions WHERE status <> 'archived'").get() as { n: number }).n };
   });
 
   app.post('/questions', async (req) => {
